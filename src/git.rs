@@ -3,13 +3,13 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cache::CachePaths,
+    cache::{CachePaths, unix_now},
     error::{GitxError, Result},
     report,
     source::{RefSpec, Source},
@@ -319,13 +319,6 @@ fn sweep_abandoned_work(remote_dir: &Path) {
 
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
 }
 
 /// Fetch a single commit into a fresh workspace and check it out,

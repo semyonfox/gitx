@@ -1,6 +1,9 @@
 use std::io::{self, IsTerminal, Write};
 
-use crate::error::{GitxError, Result};
+use crate::{
+    error::{GitxError, Result},
+    preflight::Warning,
+};
 
 /// What the user is consenting to when a preflight produced warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,7 @@ impl ConfirmAction {
 
 /// Ask for confirmation when a preflight produced warnings.
 /// Non-interactive sessions must opt in with --yes instead.
-pub fn confirm_if_needed(warnings: &[String], yes: bool, action: ConfirmAction) -> Result<()> {
+pub fn confirm_if_needed(warnings: &[Warning], yes: bool, action: ConfirmAction) -> Result<()> {
     if warnings.is_empty() || yes {
         return Ok(());
     }

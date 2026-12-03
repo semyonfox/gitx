@@ -12,12 +12,6 @@ pub struct ToolchainStatus {
     pub version: Option<String>,
 }
 
-impl ToolchainStatus {
-    pub fn available(&self) -> bool {
-        self.version.is_some()
-    }
-}
-
 pub fn detect_all() -> Vec<ToolchainStatus> {
     [
         "git", "node", "bun", "deno", "python3", "python", "npm", "pnpm", "yarn",

@@ -5,18 +5,19 @@ use std::{
     io::Write,
     path::Path,
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cache::CachePaths,
+    cache::{CachePaths, unix_now},
     catalog::{Compatibility, CompatibilityStatus, HostPlatform},
     catalog_providers,
     display::terminal_safe,
     error::{GitxError, Result},
-    http, prompt, report,
+    http,
+    preflight::{self, Severity, Warning},
+    prompt, report,
     scanner::{self, NpmPackageScanInput},
     toolchain,
 };
@@ -332,13 +333,6 @@ struct PackageTagCache {
     tags: HashMap<String, String>,
 }
 
-pub fn search_registry(query: &str, limit: usize) -> Result<Vec<PackageSearchMatch>> {
-    search_registry_at(DEFAULT_REGISTRY, query, limit)
-}
-
-/// Search any npm-compatible registry that implements the standard v1 search
-/// endpoint. Callers must keep cache and execution policy separate when they
-/// use a non-default registry.
 pub fn search_registry_at(
     registry: &str,
     query: &str,
@@ -525,18 +519,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     );
 
     report::step("Checking package metadata and lifecycle policy");
-    print_preflight(
-        &resolved,
-        PackagePreflight {
-            backend,
-            paths: &paths,
-            command_name: &command_name,
-            warnings: &warnings,
-            has_deny_findings,
-            incompatible_packages: &incompatible_packages,
-            allow_dangerous_scripts: request.allow_dangerous_scripts,
-        },
-    );
+    print_preflight(&resolved, backend, &paths, &command_name, &warnings);
     if request.preview {
         return Ok(());
     }
@@ -593,9 +576,8 @@ pub struct PackageInspection {
     pub requirements: Vec<String>,
     pub compatibility: Compatibility,
     pub integrity: Option<String>,
-    pub was_mutable: bool,
     pub has_deny_findings: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
@@ -607,7 +589,7 @@ pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
     let bin = infer_bin_name(&resolved.version, None).ok();
     let bins = bin_names(&resolved.version);
     let resolved_packages = std::slice::from_ref(&resolved);
-    let warnings = metadata_warnings(resolved_packages);
+    let warnings = metadata_warnings(resolved_packages, false);
     let has_deny_findings = has_deny_scan_findings(resolved_packages);
 
     Ok(PackageInspection {
@@ -622,7 +604,6 @@ pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
         requirements: engine_requirements(&resolved.version),
         compatibility: resolved.compatibility.clone(),
         integrity: resolved.version.dist.integrity.clone(),
-        was_mutable: resolved.requested_was_mutable,
         has_deny_findings,
         warnings,
     })
@@ -1247,56 +1228,66 @@ fn package_warnings(
     backend: PackageBackend,
     allow_scripts: bool,
     allow_dangerous_scripts: bool,
-) -> Vec<String> {
-    let mut warnings = metadata_warnings(resolved);
+) -> Vec<Warning> {
+    let mut warnings = metadata_warnings(resolved, allow_dangerous_scripts);
     let lifecycle_packages = lifecycle_script_packages(resolved);
 
     if allow_scripts {
-        warnings.push("Install lifecycle scripts are explicitly allowed for this run.".to_string());
+        warnings.push(Warning::caution(
+            "Install lifecycle scripts are explicitly allowed for this run.",
+        ));
     } else if !lifecycle_packages.is_empty() && backend == PackageBackend::Npm {
-        warnings.push(
-            "npm strict script policy will refuse unapproved install lifecycle scripts."
-                .to_string(),
-        );
+        warnings.push(Warning::caution(
+            "npm strict script policy will refuse unapproved install lifecycle scripts.",
+        ));
     } else if !lifecycle_packages.is_empty() && backend == PackageBackend::Pnpm {
-        warnings.push("pnpm install lifecycle scripts will be disabled for this run.".to_string());
+        warnings.push(Warning::caution(
+            "pnpm install lifecycle scripts will be disabled for this run.",
+        ));
     }
 
     if !allow_scripts && backend == PackageBackend::Bun {
-        warnings.push(
-            "bunx does not expose a reliable per-run script-blocking flag; execution requires --allow-scripts."
-                .to_string(),
-        );
+        warnings.push(Warning::caution(
+            "bunx does not expose a reliable per-run script-blocking flag; execution requires --allow-scripts.",
+        ));
     }
 
     if allow_dangerous_scripts {
-        warnings
-            .push("Deny-level lifecycle-script findings are explicitly overridden.".to_string());
+        warnings.push(Warning::caution(
+            "Deny-level lifecycle-script findings are explicitly overridden.",
+        ));
     }
 
-    warnings.sort();
-    warnings.dedup();
+    preflight::normalize(&mut warnings);
     warnings
 }
 
-fn metadata_warnings(resolved: &[ResolvedPackage]) -> Vec<String> {
+fn metadata_warnings(resolved: &[ResolvedPackage], deny_overridden: bool) -> Vec<Warning> {
     let mut warnings = Vec::new();
 
     for package in resolved {
         if package.requested_was_mutable {
-            warnings.push(format!(
+            warnings.push(Warning::caution(format!(
                 "`{}@{}` resolved through a mutable dist-tag; exact version is {}",
                 package.spec.name,
                 package.spec.requested.as_deref().unwrap_or("latest"),
                 package.version.version
+            )));
+        }
+        if package.compatibility.status == CompatibilityStatus::Incompatible {
+            warnings.push(Warning::new(
+                Severity::Deny,
+                format!(
+                    "`{}@{}` is incompatible with this host: {}",
+                    package.version.name, package.version.version, package.compatibility.summary
+                ),
             ));
         }
 
-        warnings.extend(package.scan.warning_lines());
+        warnings.extend(package.scan.warnings(deny_overridden));
     }
 
-    warnings.sort();
-    warnings.dedup();
+    preflight::normalize(&mut warnings);
     warnings
 }
 
@@ -1570,24 +1561,20 @@ fn run_command(mut command: Command, display_name: &str) -> Result<()> {
     }
 }
 
-struct PackagePreflight<'a> {
+fn print_preflight(
+    resolved: &[ResolvedPackage],
     backend: PackageBackend,
-    paths: &'a CachePaths,
-    command_name: &'a str,
-    warnings: &'a [String],
-    has_deny_findings: bool,
-    incompatible_packages: &'a [String],
-    allow_dangerous_scripts: bool,
-}
-
-fn print_preflight(resolved: &[ResolvedPackage], preflight: PackagePreflight<'_>) {
+    paths: &CachePaths,
+    command_name: &str,
+    warnings: &[Warning],
+) {
     eprintln!("GitX package preflight");
-    eprintln!("Backend: {}", backend_name(preflight.backend));
+    eprintln!("Backend: {}", backend_name(backend));
     eprintln!(
         "Cache: {}",
-        terminal_safe(&preflight.paths.root().display().to_string())
+        terminal_safe(&paths.root().display().to_string())
     );
-    eprintln!("Command: {}", terminal_safe(preflight.command_name));
+    eprintln!("Command: {}", terminal_safe(command_name));
     for package in resolved {
         eprintln!(
             "Package: {}@{}",
@@ -1655,45 +1642,7 @@ fn print_preflight(resolved: &[ResolvedPackage], preflight: PackagePreflight<'_>
         }
     }
 
-    let (risk, policy) = package_risk_and_policy(
-        preflight.warnings,
-        preflight.has_deny_findings,
-        !preflight.incompatible_packages.is_empty(),
-        preflight.allow_dangerous_scripts,
-    );
-    eprintln!("Risk: {risk}");
-    eprintln!("Policy: {policy}");
-    if !preflight.warnings.is_empty() {
-        eprintln!("Warnings:");
-        for warning in preflight.warnings {
-            eprintln!("  - {}", terminal_safe(warning));
-        }
-    }
-}
-
-fn package_risk_and_policy(
-    warnings: &[String],
-    has_deny_findings: bool,
-    has_platform_incompatibility: bool,
-    allow_dangerous_scripts: bool,
-) -> (&'static str, &'static str) {
-    let risk = if has_deny_findings || has_platform_incompatibility {
-        "high"
-    } else if warnings.is_empty() {
-        "low"
-    } else {
-        "unknown"
-    };
-    let policy = if has_platform_incompatibility || (has_deny_findings && !allow_dangerous_scripts)
-    {
-        "deny"
-    } else if warnings.is_empty() {
-        "allow"
-    } else {
-        "ask"
-    };
-
-    (risk, policy)
+    preflight::print(warnings);
 }
 
 fn package_matches(version: &PackageVersion, normalized_query: &str) -> bool {
@@ -1767,21 +1716,14 @@ impl ResolutionCacheStatus {
     }
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::HashMap, fs};
 
     use super::{
         BinField, PackageDist, PackageSpec, PackageVersion, PackageVersionCache, lifecycle_scripts,
-        looks_like_exact_version, package_compatibility, package_risk_and_policy,
-        parse_package_spec, read_version_cache, validate_command_name, write_version_cache,
+        looks_like_exact_version, package_compatibility, parse_package_spec, read_version_cache,
+        validate_command_name, write_version_cache,
     };
     use crate::{
         cache::CachePaths,
@@ -1955,28 +1897,6 @@ mod tests {
         assert_eq!(
             super::engine_requirements(version),
             vec!["node >=20.19.4".to_string()]
-        );
-    }
-
-    #[test]
-    fn reports_deny_findings_as_high_risk_until_explicitly_overridden() {
-        let warnings = vec!["deny: suspicious install script".to_string()];
-
-        assert_eq!(
-            package_risk_and_policy(&warnings, true, false, false),
-            ("high", "deny")
-        );
-        assert_eq!(
-            package_risk_and_policy(&warnings, true, false, true),
-            ("high", "ask")
-        );
-        assert_eq!(
-            package_risk_and_policy(&[], false, false, false),
-            ("low", "allow")
-        );
-        assert_eq!(
-            package_risk_and_policy(&[], false, true, true),
-            ("high", "deny")
         );
     }
 

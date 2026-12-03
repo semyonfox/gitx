@@ -625,7 +625,7 @@ fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                 };
                 let mut information = BTreeMap::new();
                 information.insert("Pinned".to_string(), tool.pinned.clone());
-                information.insert("Kind".to_string(), tool.kind.clone());
+                information.insert("Kind".to_string(), tool.kind.to_string());
                 if let Some(runtime) = &tool.runtime {
                     information.insert("Runtime".to_string(), runtime.clone());
                 }

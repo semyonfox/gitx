@@ -3,6 +3,7 @@ use std::{
     io::Write,
     path::{Component, Path, PathBuf},
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
@@ -11,7 +12,9 @@ use crate::{
     artifact::{self, ImportOutcome},
     display::terminal_safe,
     error::{GitxError, Result},
-    git, source,
+    git,
+    npm::{self, PackageSpec},
+    source,
 };
 
 const CACHE_MARKER: &str = ".gitx-cache-v1";
@@ -152,7 +155,7 @@ impl CachePaths {
     /// Validate an existing cache for a read or a removal without creating
     /// anything. Returns false when there is no cache yet.
     fn validate_existing(&self) -> Result<bool> {
-        validate_cache_root_for_use(&self.root)?;
+        validate_managed_root(&self.root, "cache root")?;
         let root_metadata = match fs::symlink_metadata(&self.root) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -194,7 +197,7 @@ impl CachePaths {
     }
 
     fn ensure_cache_root(&self) -> Result<()> {
-        validate_cache_root_for_use(&self.root)?;
+        validate_managed_root(&self.root, "cache root")?;
         fs::create_dir_all(&self.root).map_err(|source| GitxError::Io {
             context: format!("creating cache root {}", self.root.display()),
             source,
@@ -586,7 +589,7 @@ fn file_name_string(path: &Path) -> String {
 
 pub fn clear_cache() -> Result<String> {
     let paths = CachePaths::discover()?;
-    validate_cache_root_for_use(paths.root())?;
+    validate_managed_root(paths.root(), "cache root")?;
 
     if paths.root().exists() {
         validate_cache_root_for_removal(paths.root())?;
@@ -624,8 +627,12 @@ pub fn remove_cache_key(key: &str) -> Result<String> {
 }
 
 fn remove_matching_entries(paths: &CachePaths, key: &str, removed: &mut Vec<String>) -> Result<()> {
-    if let Some((package, version)) = split_package_version_key(key) {
-        let version_path = paths.package_version_path(package, version);
+    if let Ok(PackageSpec {
+        name: package,
+        requested: Some(version),
+    }) = npm::parse_package_spec(key)
+    {
+        let version_path = paths.package_version_path(&package, &version);
         if version_path.exists() {
             fs::remove_file(&version_path).map_err(|source| GitxError::Io {
                 context: format!("removing cache file {}", version_path.display()),
@@ -883,14 +890,26 @@ fn remove_snapshots_by_prefix(
 }
 
 fn remote_cache_key(remote: &str) -> String {
+    hex_encode(&Sha256::digest(remote.as_bytes()))
+}
+
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Sha256::digest(remote.as_bytes());
-    let mut encoded = String::with_capacity(digest.len() * 2);
-    for byte in digest {
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         encoded.push(HEX[(byte >> 4) as usize] as char);
         encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
+}
+
+/// Seconds since the epoch for cache and install records. A clock before
+/// 1970 records zero rather than failing the write.
+pub(crate) fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default()
 }
 
 pub fn sanitize_key(key: &str) -> String {
@@ -912,7 +931,7 @@ pub fn sanitize_key(key: &str) -> String {
 }
 
 fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
-    validate_cache_root_for_use(root)?;
+    validate_managed_root(root, "cache root")?;
 
     let canonical = root.canonicalize().map_err(|source| GitxError::Io {
         context: format!("resolving cache root {}", root.display()),
@@ -964,34 +983,45 @@ pub(crate) fn home_dir(override_variable: &str) -> Result<PathBuf> {
         })
 }
 
-fn validate_cache_root_for_use(root: &Path) -> Result<()> {
-    if root.as_os_str().is_empty()
-        || root.to_string_lossy().chars().any(char::is_control)
-        || root
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(GitxError::Message(format!(
-            "refusing unsafe cache root {}",
+/// Refuse a managed root that is empty, has control characters or `..`, or
+/// resolves to the filesystem root, the current directory or the home
+/// directory. `name` is how the error names the root, such as `GITX_HOME`.
+pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
+    let refuse = |reason: &str| {
+        GitxError::Message(format!(
+            "refusing unsafe {name} {}: {reason}",
             root.display()
-        )));
+        ))
+    };
+    if root.as_os_str().is_empty() {
+        return Err(refuse("it is empty"));
+    }
+    if root.to_string_lossy().chars().any(char::is_control) {
+        return Err(refuse("it contains control characters"));
+    }
+    if root
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(refuse("it contains `..`"));
     }
 
+    let current_dir = || {
+        env::current_dir().map_err(|source| GitxError::Io {
+            context: format!("resolving current directory for {name}"),
+            source,
+        })
+    };
     let absolute = if root.is_absolute() {
         root.to_path_buf()
     } else {
-        env::current_dir()
-            .map_err(|source| GitxError::Io {
-                context: "resolving current directory for cache root".to_string(),
-                source,
-            })?
-            .join(root)
+        current_dir()?.join(root)
     };
     let resolved = resolve_with_existing_ancestor(&absolute)?;
-    let current = env::current_dir()
-        .and_then(|path| path.canonicalize())
+    let current = current_dir()?
+        .canonicalize()
         .map_err(|source| GitxError::Io {
-            context: "resolving current directory for cache root".to_string(),
+            context: format!("resolving current directory for {name}"),
             source,
         })?;
     let home = env::var_os("HOME")
@@ -1003,51 +1033,36 @@ fn validate_cache_root_for_use(root: &Path) -> Result<()> {
         || resolved == current
         || home.as_ref().is_some_and(|home| resolved == *home)
     {
-        return Err(GitxError::Message(format!(
-            "refusing unsafe cache root {}",
-            root.display()
-        )));
+        return Err(refuse(
+            "it is the filesystem root, the current directory or your home directory",
+        ));
     }
 
     Ok(())
 }
 
+/// Canonicalise the deepest existing ancestor and append the rest, so a path
+/// that does not exist yet still resolves through symlinks above it.
 fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf> {
+    let unresolvable = || GitxError::Message(format!("cannot resolve path {}", path.display()));
     let mut ancestor = path;
     while !ancestor.exists() {
-        ancestor = ancestor.parent().ok_or_else(|| {
-            GitxError::Message(format!("cannot resolve cache path {}", path.display()))
-        })?;
+        ancestor = ancestor.parent().ok_or_else(unresolvable)?;
     }
 
     let canonical_ancestor = ancestor.canonicalize().map_err(|source| GitxError::Io {
-        context: format!("resolving cache path ancestor {}", ancestor.display()),
+        context: format!("resolving path ancestor {}", ancestor.display()),
         source,
     })?;
-    let tail = path
-        .strip_prefix(ancestor)
-        .map_err(|_| GitxError::Message(format!("cannot resolve cache path {}", path.display())))?;
+    let tail = path.strip_prefix(ancestor).map_err(|_| unresolvable())?;
 
     Ok(canonical_ancestor.join(tail))
-}
-
-fn split_package_version_key(key: &str) -> Option<(&str, &str)> {
-    let index = key.rfind('@').filter(|index| *index > 0)?;
-    let (package, version_with_at) = key.split_at(index);
-    let version = version_with_at.strip_prefix('@')?;
-
-    if package.is_empty() || version.is_empty() {
-        None
-    } else {
-        Some((package, version))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         CachePaths, ExternalCacheKind, npm_cacache_content_path, remote_cache_key, sanitize_key,
-        split_package_version_key,
     };
     use std::path::Path;
 
@@ -1090,14 +1105,6 @@ mod tests {
 
         assert!(paths.ensure_base_dirs().is_err());
         assert!(fs::read_dir(outside).unwrap().next().is_none());
-    }
-
-    #[test]
-    fn splits_scoped_package_version_keys() {
-        assert_eq!(
-            split_package_version_key("@eslint/js@9.30.0"),
-            Some(("@eslint/js", "9.30.0"))
-        );
     }
 
     #[test]

@@ -201,12 +201,26 @@ pub(crate) fn shell_quote(value: &str) -> String {
         return value.to_string();
     }
 
+    single_quote(value)
+}
+
+pub(crate) fn display_list(values: &[String]) -> String {
+    if values.is_empty() {
+        "none".to_string()
+    } else {
+        values.join(", ")
+    }
+}
+
+/// Always single-quote, for generated scripts that GitX later recognises by
+/// their quoted arguments.
+pub(crate) fn single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{shell_quote, terminal_safe, truncate};
+    use super::{shell_quote, single_quote, terminal_safe, truncate};
 
     #[test]
     fn truncates_to_a_character_width() {
@@ -228,5 +242,6 @@ mod tests {
         assert_eq!(shell_quote("npm:demo@1.2.3"), "npm:demo@1.2.3");
         assert_eq!(shell_quote("demo; rm -rf /"), "'demo; rm -rf /'");
         assert_eq!(shell_quote("it's"), "'it'\"'\"'s'");
+        assert_eq!(single_quote("npm:demo@1.2.3"), "'npm:demo@1.2.3'");
     }
 }

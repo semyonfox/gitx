@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::error::{GitxError, Result};
+use crate::{
+    error::{GitxError, Result},
+    npm,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -273,19 +276,14 @@ fn is_bare_repository(path: &Path) -> bool {
 }
 
 fn parse_npm(input: &str) -> Result<Source> {
-    let body = input
-        .strip_prefix("npm:")
-        .expect("caller checked npm prefix");
-    let Some((package, version)) = split_npm_package_version(body) else {
-        return Err(GitxError::InvalidNpmSource {
-            input: input.to_string(),
-        });
-    };
+    let spec = npm::parse_package_spec(input).map_err(|_| GitxError::InvalidNpmSource {
+        input: input.to_string(),
+    })?;
 
     Ok(Source::Npm {
         raw: input.to_string(),
-        package: package.to_string(),
-        version: version.map(str::to_string),
+        package: spec.name,
+        version: spec.requested,
     })
 }
 
@@ -327,38 +325,6 @@ fn parse_commit(commit: &str) -> Result<String> {
             "`#{commit}` is not a full commit hash; pin the full 40-character hash"
         )))
     }
-}
-
-fn split_npm_package_version(input: &str) -> Option<(&str, Option<&str>)> {
-    if input.is_empty() {
-        return None;
-    }
-
-    let version_separator = input.rfind('@').filter(|index| *index > 0);
-    let (package, version) = match version_separator {
-        Some(index) => {
-            let (package, version_with_at) = input.split_at(index);
-            let version = version_with_at.strip_prefix('@')?;
-            if version.is_empty() {
-                return None;
-            }
-            (package, Some(version))
-        }
-        None => (input, None),
-    };
-
-    if package.is_empty() {
-        return None;
-    }
-
-    if package.starts_with('@') {
-        let (_, name) = package.split_once('/')?;
-        if name.is_empty() {
-            return None;
-        }
-    }
-
-    Some((package, version))
 }
 
 fn looks_like_git_url(input: &str) -> bool {

@@ -1,20 +1,20 @@
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env, fmt, fs,
     io::Write,
-    path::{Component, Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cache::{CachePaths, home_dir, sanitize_key},
-    display::{is_hidden_char, outln, terminal_safe},
+    cache::{CachePaths, home_dir, sanitize_key, unix_now, validate_managed_root},
+    display::{is_hidden_char, outln, single_quote, terminal_safe},
     error::{GitxError, Result},
     git, inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
     npm,
+    preflight::{self, Warning},
     prompt::{self, ConfirmAction},
     report,
     source::Source,
@@ -105,89 +105,37 @@ impl InstallPaths {
     }
 
     fn validate_root(&self) -> Result<()> {
-        if self.home.as_os_str().is_empty() {
-            return Err(GitxError::Message(
-                "GITX_HOME cannot be an empty path".to_string(),
-            ));
-        }
-
-        if self.home.to_string_lossy().chars().any(char::is_control) {
-            return Err(GitxError::Message(
-                "GITX_HOME cannot contain control characters".to_string(),
-            ));
-        }
-
-        if self
-            .home
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err(GitxError::Message(format!(
-                "GITX_HOME cannot contain parent-directory traversal: {}",
-                self.home.display()
-            )));
-        }
-
-        let absolute = if self.home.is_absolute() {
-            self.home.clone()
-        } else {
-            env::current_dir()
-                .map_err(|source| GitxError::Io {
-                    context: "resolving current directory for GITX_HOME".to_string(),
-                    source,
-                })?
-                .join(&self.home)
-        };
-        let resolved = resolve_with_existing_ancestor(&absolute)?;
-        let current = env::current_dir()
-            .and_then(|path| path.canonicalize())
-            .map_err(|source| GitxError::Io {
-                context: "resolving current directory for GITX_HOME".to_string(),
-                source,
-            })?;
-        let user_home = env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|path| resolve_with_existing_ancestor(&path))
-            .transpose()?;
-
-        if resolved.parent().is_none()
-            || resolved == current
-            || user_home.as_ref().is_some_and(|home| resolved == *home)
-        {
-            return Err(GitxError::Message(format!(
-                "refusing unsafe GITX_HOME {}",
-                self.home.display()
-            )));
-        }
-
-        Ok(())
+        validate_managed_root(&self.home, "GITX_HOME")
     }
 }
 
-fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf> {
-    let mut ancestor = path;
-    while !ancestor.exists() {
-        ancestor = ancestor.parent().ok_or_else(|| {
-            GitxError::Message(format!("cannot resolve install path {}", path.display()))
-        })?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallKind {
+    Npm,
+    Git,
+}
+
+impl InstallKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Git => "git",
+        }
     }
+}
 
-    let canonical_ancestor = ancestor.canonicalize().map_err(|source| GitxError::Io {
-        context: format!("resolving install path ancestor {}", ancestor.display()),
-        source,
-    })?;
-    let tail = path.strip_prefix(ancestor).map_err(|_| {
-        GitxError::Message(format!("cannot resolve install path {}", path.display()))
-    })?;
-
-    Ok(canonical_ancestor.join(tail))
+impl fmt::Display for InstallKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.pad(self.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InstallRecord {
     name: String,
-    kind: String,
+    kind: InstallKind,
     source: String,
     pinned: String,
     runtime: Option<String>,
@@ -215,7 +163,7 @@ struct InstallRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledToolMatch {
     pub name: String,
-    pub kind: String,
+    pub kind: InstallKind,
     pub pinned: String,
     pub description: Option<String>,
     pub homepage: Option<String>,
@@ -725,7 +673,7 @@ pub fn list() -> Result<String> {
         output.push(format!(
             "{:<24} {:<6} {}",
             terminal_safe(&record.name),
-            terminal_safe(&record.kind),
+            record.kind,
             terminal_safe(&record.pinned)
         ));
     }
@@ -737,7 +685,7 @@ pub fn list() -> Result<String> {
 /// before it is written.
 struct ResolvedInstall {
     record: InstallRecord,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 fn resolve_install_record(source: &Source) -> Result<ResolvedInstall> {
@@ -805,12 +753,6 @@ fn read_record_with_body(path: &Path) -> Result<(InstallRecord, Vec<u8>)> {
 
 fn validate_record(record: &InstallRecord) -> Result<()> {
     validate_tool_name(&record.name)?;
-    if !matches!(record.kind.as_str(), "npm" | "git") {
-        return Err(GitxError::Message(format!(
-            "invalid installed tool kind `{}`",
-            record.kind
-        )));
-    }
     if record.source.trim().is_empty()
         || record.pinned.trim().is_empty()
         || record.source.chars().any(is_hidden_char)
@@ -888,7 +830,12 @@ impl UpdateChange {
 
 fn record_changes(current: &InstallRecord, resolved: &InstallRecord) -> Vec<UpdateChange> {
     let mut changes = Vec::new();
-    add_change(&mut changes, "Kind", &current.kind, &resolved.kind);
+    add_change(
+        &mut changes,
+        "Kind",
+        current.kind.as_str(),
+        resolved.kind.as_str(),
+    );
     add_change(&mut changes, "Pin", &current.pinned, &resolved.pinned);
     add_optional_change(
         &mut changes,
@@ -1036,7 +983,7 @@ fn install_npm(raw: &str) -> Result<ResolvedInstall> {
 
     let record = InstallRecord {
         name: sanitize_key(&name),
-        kind: "npm".to_string(),
+        kind: InstallKind::Npm,
         source: raw.to_string(),
         pinned: format!("npm:{}@{}", inspection.package, inspection.version),
         runtime: Some("node".to_string()),
@@ -1067,10 +1014,10 @@ fn install_git(source: &Source) -> Result<ResolvedInstall> {
 
     let mut warnings = Vec::new();
     if let Some(name) = &checkout.requested_ref {
-        warnings.push(format!(
+        warnings.push(Warning::caution(format!(
             "Ref `{name}` is mutable; this install is pinned to commit {}.",
             checkout.commit
-        ));
+        )));
     }
     warnings.extend(inspect::transport_warnings(source));
     warnings.extend(inspect::manifest_warnings(&manifest));
@@ -1084,7 +1031,7 @@ fn install_git(source: &Source) -> Result<ResolvedInstall> {
 
     let record = InstallRecord {
         name: sanitize_key(&manifest.name),
-        kind: "git".to_string(),
+        kind: InstallKind::Git,
         source: source.raw().to_string(),
         pinned,
         runtime: Some(manifest.runtime.clone()),
@@ -1118,7 +1065,7 @@ fn install_git(source: &Source) -> Result<ResolvedInstall> {
     Ok(ResolvedInstall { record, warnings })
 }
 
-fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warnings: &[String]) {
+fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warnings: &[Warning]) {
     eprintln!("{heading}");
     eprintln!("Source: {}", terminal_safe(&record.source));
     eprintln!("Pinned: {}", terminal_safe(&record.pinned));
@@ -1130,19 +1077,7 @@ fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warn
     if let Some(runtime) = &record.runtime {
         eprintln!("Runtime: {}", terminal_safe(runtime));
     }
-    eprintln!("Risk: {}", inspect::risk_level(warnings));
-    eprintln!(
-        "Policy: {}",
-        if warnings.is_empty() { "allow" } else { "ask" }
-    );
-    if warnings.is_empty() {
-        eprintln!("Warnings: none");
-    } else {
-        eprintln!("Warnings:");
-        for warning in warnings {
-            eprintln!("  - {}", terminal_safe(warning));
-        }
-    }
+    preflight::print(warnings);
 }
 
 fn parse_install_source(input: &str) -> Result<Source> {
@@ -1167,21 +1102,17 @@ fn shim_command(record: &InstallRecord) -> Result<String> {
             gitx.display()
         ))
     })?;
-    let gitx = shell_quote(gitx);
-    Ok(match record.kind.as_str() {
-        "npm" => format!(
+    let gitx = single_quote(gitx);
+    Ok(match record.kind {
+        InstallKind::Npm => format!(
             "exec {gitx} exec {} --yes -- \"$@\"",
-            shell_quote(record.pinned.trim_start_matches("npm:"))
+            single_quote(record.pinned.trim_start_matches("npm:"))
         ),
-        _ => format!(
+        InstallKind::Git => format!(
             "exec {gitx} run {} --yes -- \"$@\"",
-            shell_quote(&record.pinned)
+            single_quote(&record.pinned)
         ),
     })
-}
-
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 fn validate_tool_name(name: &str) -> Result<()> {
@@ -1334,30 +1265,11 @@ fn path_env_contains(dir: &Path) -> bool {
     env::split_paths(&paths).any(|entry| entry == dir)
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use std::{env, fs};
 
-    use super::{InstallPaths, shell_quote, validate_tool_name, write_atomic_new};
-
-    #[test]
-    fn shell_quotes_pinned_sources_without_command_injection() {
-        assert_eq!(
-            shell_quote("github:owner/repo#abc"),
-            "'github:owner/repo#abc'"
-        );
-        assert_eq!(
-            shell_quote("file:///tmp/it's-a-tool#abc"),
-            "'file:///tmp/it'\"'\"'s-a-tool#abc'"
-        );
-    }
+    use super::{InstallPaths, validate_tool_name, write_atomic_new};
 
     #[test]
     fn installed_tool_names_cannot_escape_managed_directories() {

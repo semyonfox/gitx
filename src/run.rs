@@ -5,12 +5,13 @@ use std::{
 
 use crate::{
     cache::CachePaths,
-    display::terminal_safe,
+    display::{display_list, terminal_safe},
     error::{GitxError, Result},
     git::{self, GitCheckout},
     inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
     npm::{self, PackageBackend, PackageRunRequest},
+    preflight::{self, Warning},
     prompt, report,
     source::{Source, SourceKind},
     toolchain,
@@ -75,10 +76,10 @@ fn run_tool(
     if let Some(checkout) = checkout
         && let Some(name) = &checkout.requested_ref
     {
-        warnings.push(format!(
+        warnings.push(Warning::caution(format!(
             "Ref `{name}` is mutable; this run is pinned to commit {}.",
             checkout.commit
-        ));
+        )));
     }
     warnings.extend(inspect::transport_warnings(source));
     warnings.extend(inspect::manifest_warnings(&manifest));
@@ -143,7 +144,7 @@ fn print_preflight(
     dir: &Path,
     checkout: Option<&GitCheckout>,
     manifest: &Manifest,
-    warnings: &[String],
+    warnings: &[Warning],
 ) {
     eprintln!("GitX run preflight");
     eprintln!("Source: {}", terminal_safe(source.raw()));
@@ -173,26 +174,5 @@ fn print_preflight(
     eprintln!("  write: {}", display_list(&manifest.permissions.write));
     eprintln!("  env: {}", display_list(&manifest.permissions.env));
     eprintln!("  subprocess: {}", manifest.permissions.subprocess);
-    eprintln!("Risk: {}", inspect::risk_level(warnings));
-    eprintln!(
-        "Policy: {}",
-        if warnings.is_empty() { "allow" } else { "ask" }
-    );
-
-    if warnings.is_empty() {
-        eprintln!("Warnings: none");
-    } else {
-        eprintln!("Warnings:");
-        for warning in warnings {
-            eprintln!("  - {}", terminal_safe(warning));
-        }
-    }
-}
-
-fn display_list(values: &[String]) -> String {
-    if values.is_empty() {
-        "none".to_string()
-    } else {
-        values.join(", ")
-    }
+    preflight::print(warnings);
 }

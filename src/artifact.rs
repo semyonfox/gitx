@@ -8,8 +8,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 
 use crate::{
+    cache::hex_encode,
     error::{GitxError, Result},
-    http, report,
+    report,
 };
 
 const SHA512_LEN: usize = 64;
@@ -18,51 +19,6 @@ const SHA512_LEN: usize = 64;
 pub enum ImportOutcome {
     AlreadyCached(PathBuf),
     Imported(PathBuf),
-}
-
-pub fn ensure_tarball(
-    cache_root: impl AsRef<Path>,
-    tarball_url: &str,
-    integrity: &str,
-) -> Result<PathBuf> {
-    let path = tarball_path(cache_root, integrity)?;
-
-    if path.exists() {
-        match verify_file(&path, integrity) {
-            Ok(()) => return Ok(path),
-            Err(_) => fs::remove_file(&path).map_err(|source| GitxError::Io {
-                context: format!("removing corrupt cached tarball {}", path.display()),
-                source,
-            })?,
-        }
-    }
-
-    let parent = path
-        .parent()
-        .ok_or_else(|| GitxError::Message(format!("invalid cache path {}", path.display())))?;
-    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
-        context: format!("creating artifact cache directory {}", parent.display()),
-        source,
-    })?;
-
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
-            context: format!("creating temporary tarball in {}", parent.display()),
-            source,
-        })?;
-    let temporary_path = temporary.path().to_path_buf();
-    download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|source| GitxError::Io {
-            context: format!("syncing temporary tarball {}", temporary_path.display()),
-            source,
-        })?;
-    verify_file(&temporary_path, integrity)?;
-    persist_verified(temporary, &path, integrity)?;
-
-    Ok(path)
 }
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
@@ -176,28 +132,6 @@ fn stable_filename(integrity: &str) -> Result<String> {
     Ok(format!("sha512-{}.tgz", hex_encode(&digest)))
 }
 
-fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Result<()> {
-    let mut response = http::client()?
-        .get(tarball_url)
-        .send()
-        .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|source| GitxError::Http {
-            context: format!("downloading tarball {tarball_url}"),
-            source,
-        })?;
-
-    report::step("Downloading a package tarball into the GitX cache");
-    let total = response.content_length();
-    copy_with_progress(&mut response, writer, total, "Downloading package tarball").map_err(
-        |source| GitxError::Io {
-            context: format!("writing temporary tarball {}", path.display()),
-            source,
-        },
-    )?;
-
-    Ok(())
-}
-
 fn copy_with_progress(
     reader: &mut impl Read,
     writer: &mut impl Write,
@@ -276,18 +210,6 @@ fn sha512_integrity_digest(integrity: &str) -> Result<[u8; SHA512_LEN]> {
     Ok(digest)
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-
-    for byte in bytes {
-        encoded.push(HEX[(byte >> 4) as usize] as char);
-        encoded.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-
-    encoded
-}
-
 fn sha512_reader(reader: &mut impl Read) -> io::Result<[u8; SHA512_LEN]> {
     let mut hasher = Sha512::new();
     let mut buffer = [0; 32 * 1024];
@@ -307,19 +229,11 @@ fn sha512_reader(reader: &mut impl Read) -> io::Result<[u8; SHA512_LEN]> {
 mod tests {
     use std::{
         fs,
-        io::{Read, Write},
-        net::TcpListener,
-        sync::{
-            Arc, Barrier,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::{Arc, Barrier},
         thread,
     };
 
-    use super::{
-        ImportOutcome, ensure_tarball, import_verified_tarball, sha512_reader, tarball_path,
-        verify_file,
-    };
+    use super::{ImportOutcome, import_verified_tarball, sha512_reader, tarball_path, verify_file};
 
     const HELLO_INTEGRITY: &str = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
     const HELLO_SHA512_HEX: &str = "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043";
@@ -370,21 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn downloads_tarball_once_and_reuses_verified_cache() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let (url, requests, handle) = serve_once(b"hello".to_vec());
-
-        let first = ensure_tarball(tempdir.path(), &url, HELLO_INTEGRITY).unwrap();
-        let second = ensure_tarball(tempdir.path(), &url, HELLO_INTEGRITY).unwrap();
-
-        assert_eq!(first, second);
-        assert_eq!(fs::read(&first).unwrap(), b"hello");
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-
-        handle.join().unwrap();
-    }
-
-    #[test]
     fn imports_verified_tarball_by_copy() {
         let tempdir = tempfile::tempdir().unwrap();
         let source = tempdir.path().join("source.tgz");
@@ -431,31 +330,6 @@ mod tests {
             HELLO_INTEGRITY,
         )
         .unwrap();
-    }
-
-    fn serve_once(body: Vec<u8>) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = Arc::new(AtomicUsize::new(0));
-        let thread_requests = Arc::clone(&requests);
-
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            thread_requests.fetch_add(1, Ordering::SeqCst);
-
-            let mut request_buffer = [0; 1024];
-            let _ = stream.read(&mut request_buffer).unwrap();
-
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            stream.write_all(&body).unwrap();
-        });
-
-        (format!("http://{address}/package.tgz"), requests, handle)
     }
 
     fn hex_for_test(bytes: &[u8]) -> String {

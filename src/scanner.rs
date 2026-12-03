@@ -2,6 +2,8 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 
+use crate::preflight::{Severity, Warning};
+
 pub const HIGH_DEPENDENCY_COUNT: usize = 75;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -81,15 +83,20 @@ impl ScanReport {
         Self { findings }
     }
 
-    pub fn highest_severity(&self) -> Option<ScanSeverity> {
-        self.findings.iter().map(|finding| finding.severity).max()
-    }
-
-    pub fn warning_lines(&self) -> Vec<String> {
+    /// Preflight warnings for the non-info findings. An explicit override
+    /// keeps deny findings at high risk but stops them refusing the run.
+    pub fn warnings(&self, deny_overridden: bool) -> Vec<Warning> {
         self.findings
             .iter()
-            .filter(|finding| finding.severity != ScanSeverity::Info)
-            .map(ScanFinding::warning_line)
+            .filter_map(|finding| {
+                let severity = match finding.severity {
+                    ScanSeverity::Info => return None,
+                    ScanSeverity::Warn => Severity::Caution,
+                    ScanSeverity::Deny if deny_overridden => Severity::High,
+                    ScanSeverity::Deny => Severity::Deny,
+                };
+                Some(Warning::new(severity, finding.warning_line()))
+            })
             .collect()
     }
 
@@ -141,15 +148,6 @@ pub struct TarballFileSummary {
     pub size_bytes: Option<u64>,
     pub executable: bool,
     pub first_line: Option<String>,
-}
-
-impl TarballFileSummary {
-    pub fn new(path: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            ..Self::default()
-        }
-    }
 }
 
 pub fn scan_npm_package(input: &NpmPackageScanInput) -> ScanReport {
@@ -450,7 +448,7 @@ fn name_tokens(name: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        HIGH_DEPENDENCY_COUNT, NpmPackageScanInput, ScanCategory, ScanSeverity, TarballFileSummary,
+        HIGH_DEPENDENCY_COUNT, NpmPackageScanInput, ScanCategory, TarballFileSummary,
         looks_suspicious_install_command, scan_npm_package,
     };
 
@@ -462,9 +460,13 @@ mod tests {
             .insert("postinstall".to_string(), "node install.js".to_string());
 
         let report = scan_npm_package(&input);
-        let warnings = report.warning_lines();
+        let warnings: Vec<_> = report
+            .warnings(false)
+            .into_iter()
+            .map(|warning| warning.text)
+            .collect();
 
-        assert_eq!(report.highest_severity(), Some(ScanSeverity::Warn));
+        assert!(!report.has_deny_findings());
         assert!(warnings.iter().any(|line| line.contains("integrity hash")));
         assert!(
             warnings
@@ -536,7 +538,7 @@ mod tests {
 
         let report = scan_npm_package(&input);
 
-        assert_eq!(report.highest_severity(), Some(ScanSeverity::Warn));
+        assert!(!report.has_deny_findings());
         assert!(report.findings.iter().any(|finding| {
             finding.category == ScanCategory::DependencyCount
                 && finding.message.contains(&HIGH_DEPENDENCY_COUNT.to_string())
@@ -548,8 +550,14 @@ mod tests {
         let mut input = NpmPackageScanInput::new("@rollup/rollup-linux-x64-gnu", "4.0.0");
         input.integrity = Some("sha512-example".to_string());
         input.file_summaries = vec![
-            TarballFileSummary::new("package/rollup.linux-x64-gnu.node"),
-            TarballFileSummary::new("package/vendor/libhelper.so"),
+            TarballFileSummary {
+                path: "package/rollup.linux-x64-gnu.node".to_string(),
+                ..TarballFileSummary::default()
+            },
+            TarballFileSummary {
+                path: "package/vendor/libhelper.so".to_string(),
+                ..TarballFileSummary::default()
+            },
         ];
 
         let report = scan_npm_package(&input);
@@ -568,7 +576,10 @@ mod tests {
         let mut input = NpmPackageScanInput::new("shell-tool", "1.0.0");
         input.integrity = Some("sha512-example".to_string());
         input.file_summaries = vec![
-            TarballFileSummary::new("package/scripts/bootstrap.sh"),
+            TarballFileSummary {
+                path: "package/scripts/bootstrap.sh".to_string(),
+                ..TarballFileSummary::default()
+            },
             TarballFileSummary {
                 path: "package/bin/tool".to_string(),
                 size_bytes: None,
@@ -594,6 +605,6 @@ mod tests {
         let report = scan_npm_package(&input);
 
         assert!(report.findings.is_empty());
-        assert!(report.warning_lines().is_empty());
+        assert!(report.warnings(false).is_empty());
     }
 }
