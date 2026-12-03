@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
@@ -83,13 +83,13 @@ enum Command {
 
     /// Install a source as a persistent GitX-managed shim.
     #[command(
-        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool"
+        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim then runs with --yes and never asks again. It trusts the registry to keep serving the same tarball for the pinned npm version, and the cached Git snapshot to stay as it was fetched."
     )]
     Install(InstallCommand),
 
     /// Re-resolve an installed tool and show its exact update diff.
     #[command(
-        after_help = "Examples:\n  gitx update prettier\n  gitx update repo-tool --check\n  gitx update --all\n  gitx update --all --check\n\n`--check` resolves and compares without writing the install record or shim. `--all` re-resolves every installed tool and continues past individual failures."
+        after_help = "Examples:\n  gitx update prettier\n  gitx update repo-tool --check\n  gitx update --all\n  gitx update --all --check\n\n`--check` resolves and compares without writing the install record or shim. `--all` re-resolves every installed tool and continues past individual failures. A changed pin shows a preflight and asks before writing when it has warnings; pass --yes to accept non-interactively."
     )]
     Update(UpdateCommand),
 
@@ -296,6 +296,10 @@ struct InstallCommand {
     /// Name of the generated shim; defaults to the tool or binary name.
     #[arg(long = "as", value_name = "NAME")]
     name: Option<String>,
+
+    /// Install without an interactive confirmation prompt.
+    #[arg(short = 'y', long)]
+    yes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -311,6 +315,10 @@ struct UpdateCommand {
     /// Resolve and show the update diff without changing the installed tool.
     #[arg(long)]
     check: bool,
+
+    /// Apply a changed pin without an interactive confirmation prompt.
+    #[arg(short = 'y', long)]
+    yes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -382,7 +390,7 @@ pub fn run() -> Result<()> {
     let output = execute(cli)?;
 
     if let Some(output) = output {
-        println!("{output}");
+        display::outln!("{output}")?;
     }
 
     Ok(())
@@ -488,19 +496,19 @@ fn execute(cli: Cli) -> Result<Option<String>> {
                 "Preparing {} for managed installation",
                 command.source
             ));
-            install::install(&command.source, command.name.as_deref()).map(Some)
+            install::install(&command.source, command.name.as_deref(), command.yes).map(Some)
         }
         Command::Update(command) => {
             if command.all {
                 report::step("Resolving updates for every installed tool");
-                install::update_all(command.check).map(|_| None)
+                install::update_all(command.check, command.yes).map(|_| None)
             } else {
                 let tool = command
                     .tool
                     .as_deref()
                     .expect("clap enforces tool or --all");
                 report::step(format!("Resolving update for {tool}"));
-                install::update(tool, command.check).map(Some)
+                install::update(tool, command.check, command.yes).map(Some)
             }
         }
         Command::List => {
@@ -521,8 +529,11 @@ fn execute(cli: Cli) -> Result<Option<String>> {
         }
         Command::Completion(command) => {
             let mut cli = Cli::command();
-            generate(command.shell, &mut cli, "gitx", &mut io::stdout());
-            Ok(None)
+            let mut script = Vec::new();
+            generate(command.shell, &mut cli, "gitx", &mut script);
+            Ok(Some(
+                String::from_utf8_lossy(&script).trim_end().to_string(),
+            ))
         }
     }
 }

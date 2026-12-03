@@ -1,1 +1,1 @@
-attribution: on
+attribution: off

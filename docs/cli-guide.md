@@ -37,8 +37,8 @@ gitx [--color auto|always|never] [-v...] [--progress auto|always|never]
 │   [--source SOURCE[,SOURCE]...] [--project DIR]
 │   [--select SELECTION | --interactive | --details RESULT]
 │   [--offline | --device] [--catalog ID[,ID]...] [--format text|json]
-├── install SOURCE [--as NAME]
-├── update TOOL [--check]
+├── install SOURCE [--as NAME] [--yes]
+├── update TOOL|--all [--check] [--yes]
 ├── list
 ├── remove TOOL
 ├── cache
@@ -100,7 +100,7 @@ gitx inspect github:owner/repo@v1.2.0
 gitx inspect gitlab:group/project@main
 gitx inspect codeberg:owner/repo@main
 gitx inspect gitea:git.example.com/owner/repo@main
-gitx inspect forgejo:http://10.0.0.5:3000/owner/repo#abc1234
+gitx inspect forgejo:http://10.0.0.5:3000/owner/repo#0123456789abcdef0123456789abcdef01234567
 gitx inspect npm:prettier@3.6.2
 
 gitx run ./tool -- --fix
@@ -111,8 +111,10 @@ gitx exec prettier@3.6.2 --preview
 gitx exec prettier@3.6.2 --yes -- --check README.md
 ```
 
-For a remote repo, GitX resolves the ref to a commit before it runs. A local
-directory runs in place. `run` is for a repo-defined command. `exec` is for an
+For a remote repo, GitX resolves the ref to a commit before it runs. To pin a
+commit yourself, use the full 40-character hash after `#`. Short hashes are
+refused. A local directory runs in place, and a path needs to start with `./`,
+`../` or `/` so a bare name is never mistaken for a folder. `run` is for a repo-defined command. `exec` is for an
 npm package binary.
 
 ## `inspect`
@@ -189,17 +191,19 @@ scan extracted files, the full dependency tree, or advisory databases.
 
 ### Backend choice
 
-`auto` chooses a concrete backend before showing the preflight:
+`auto` tries npm, then pnpm, before showing the preflight. An explicit
+backend never falls back to another one.
 
-| Condition | Backend order |
-| --- | --- |
-| Default script policy | npm, then pnpm |
-| `--allow-scripts` with one package | npm, Bun, then pnpm |
-| More than one `--package` | npm, then pnpm |
+`--backend bun` is refused. `bunx` reuses an earlier `bunx-*` install in
+`TMPDIR` whatever registry filled it, and scoped registries in
+`~/.bunfig.toml` override `BUN_CONFIG_REGISTRY`. So GitX cannot make it run
+the package it inspected.
 
-An explicit backend never falls back to another one. Bun only supports one
-explicit package. Bun execution requires `--allow-scripts` because `bunx` has
-no equivalent per-run script-blocking switch.
+npm refuses to start when `node_modules/.bin` in the current directory or
+any parent holds an executable called `node`, `nodejs`, `sh`, `bash`, `dash`,
+`zsh`, `env` or `npm`. npm puts those directories first on the tool's
+`PATH`, so a checked-in `node_modules/.bin/node` would run instead of the
+real runtime. The error names the file.
 
 ## `search`
 
@@ -270,8 +274,8 @@ participate. Pacman, AUR, and Flatpak do not.
 ## `install`, `update`, `list`, and `remove`
 
 ```text
-gitx install SOURCE [--as NAME]
-gitx update TOOL [--check]
+gitx install SOURCE [--as NAME] [--yes]
+gitx update TOOL|--all [--check] [--yes]
 gitx list
 gitx remove TOOL
 ```
@@ -279,19 +283,56 @@ gitx remove TOOL
 `install` resolves mutable input now and writes a persistent GitX shim. npm
 installs pin an exact version and integrity value. Git installs pin a commit.
 
+Before it writes anything, `install` prints an install preflight on standard
+error: the source, the pinned target, the shim name and path, the risk, and
+the same warnings `run` and `exec` would show, and for a Git tool its
+entrypoint and declared permissions. When there are warnings it asks
+`Install? [y/N]`. Without a terminal it refuses unless `--yes` is present.
+
+The shim itself passes `--yes`, so later runs never ask. The pin it passes
+cannot change without `gitx update`, but the bytes behind it are not
+re-checked on each run:
+
+- an npm shim runs `gitx exec <name>@<version>`, and npm downloads that version
+  from the registry again. It trusts the registry, or `GITX_NPM_REGISTRY`, to
+  keep serving the tarball whose integrity install recorded.
+- a Git shim runs `gitx run <remote>#<commit>` from the cached snapshot. It
+  trusts that snapshot to stay as it was fetched, and a tool can rewrite its
+  own snapshot.
+
+`update` prints the preflight and asks the same way whenever the pin changes,
+including when the same npm version now has a different integrity. Repairing a
+shim written before install asked for consent also shows the preflight and
+asks. A metadata-only change, or repairing a newer shim, keeps the existing
+pin and does not ask.
+
+The shim calls the `gitx` that wrote it by its absolute path, using the
+`PATH` entry when that is the same binary, so a Homebrew, Nix or mise upgrade
+keeps it working. The name `gitx`
+is reserved. When the repo or package picks a name that already runs something
+on your `PATH`, such as `git`, install refuses and asks for `--as NAME`. Passing
+`--as` with that same name shadows it on purpose. `remove` only deletes a shim
+GitX wrote, and `update` puts back a shim that was deleted.
+
 | Command or option | Meaning |
 | --- | --- |
 | `gitx install SOURCE` | Create a managed shim. |
 | `install --as NAME` | Use `NAME` for the shim instead of the inferred tool name. |
+| `install --yes` | Accept the install preflight without a prompt. |
 | `gitx update TOOL` | Resolve the original source again. It shows old and new pins and then writes only if something changed. |
-| `update --check` | Show the same diff without changing the record or shim. |
+| `update --check` | Show the same diff without changing the record or shim. It never asks. |
+| `update --yes` | Accept a changed pin without a prompt. |
 | `gitx list` | Show managed shims. |
 | `gitx remove TOOL` | Remove one GitX-managed shim and its record. |
 
 Updates compare the pin, integrity, description, homepage, license, entry
 point, binary names, platform rules, runtime requirements, and manifest
 metadata. A metadata-only change updates the record without rewriting the
-shim. A changed pin replaces the record and shim atomically.
+shim. A changed pin replaces the record and shim in separate file operations.
+If the process stops between those writes, the record and shim can disagree.
+The next successful `gitx update` checks the shim against the resolved record
+and repairs a mismatch, even when the pin is already current. If the shim no
+longer has GitX's generated format, the update stops rather than replacing it.
 
 Records live under `$GITX_HOME/installed` and shims under `$GITX_HOME/bin`.
 The default `GITX_HOME` is `~/.gitx`.
@@ -314,6 +355,10 @@ gitx cache import PACKAGE [--from auto|all|npm|pnpm|bun]
 | `--from auto` | Try npm first and stop after the first import. |
 | `--from all` | Look in npm, Bun, and pnpm caches. |
 | `--from npm|pnpm|bun` | Read only that manager cache. |
+
+`GITX_NPM_REGISTRY` points package resolution and npm execution at another
+npm-compatible registry, such as a mirror. The default is
+`https://registry.npmjs.org`.
 
 `GITX_CACHE_DIR` overrides the GitX cache path. Without it, GitX uses
 `$XDG_CACHE_HOME/gitx` or `~/.cache/gitx`. `cache clear` does not wipe normal

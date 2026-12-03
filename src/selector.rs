@@ -2,7 +2,7 @@ use std::{collections::HashSet, error::Error, fmt};
 
 use crate::{
     catalog::CompatibilityStatus,
-    display::{Style, colorize, terminal_safe, terminal_width, visible_width},
+    display::{Style, colorize, terminal_safe, terminal_width, truncate, visible_width},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,8 @@ impl fmt::Display for SelectionError {
 impl Error for SelectionError {}
 
 pub type SelectionResult<T> = std::result::Result<T, SelectionError>;
+
+const LIST_DESCRIPTION_LIMIT: usize = 200;
 
 pub fn render_candidates(
     candidates: &[SelectionCandidate],
@@ -190,7 +192,9 @@ fn render_candidate(
     }
 
     if let Some(description) = &candidate.description {
-        append_wrapped(output, &indent, "", description.trim(), width, None);
+        // the list is for choosing, `--details` and JSON keep the full text
+        let description = truncate(description.trim(), LIST_DESCRIPTION_LIMIT);
+        append_wrapped(output, &indent, "", &description, width, None);
     }
     if let Some(origin) = &candidate.origin {
         append_wrapped(

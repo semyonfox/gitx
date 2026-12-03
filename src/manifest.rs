@@ -1,14 +1,19 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{GitxError, Result};
+use crate::{
+    display::is_hidden_char,
+    error::{GitxError, Result},
+};
 
 pub const MANIFEST_FILE: &str = "gitx.toml";
+const MANIFEST_LIMIT: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,17 +62,38 @@ struct RawPermissions {
 impl Manifest {
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-
-        if !path.exists() {
-            return Err(GitxError::ManifestMissing {
-                path: path.to_path_buf(),
-            });
-        }
-
-        let contents = fs::read_to_string(path).map_err(|source| GitxError::ReadManifest {
+        let read_error = |source| GitxError::ReadManifest {
             path: path.to_path_buf(),
             source,
-        })?;
+        };
+
+        // a symlink could point anywhere on disk and leak it into errors
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(GitxError::ManifestMissing {
+                    path: path.to_path_buf(),
+                });
+            }
+            Err(source) => return Err(read_error(source)),
+        };
+        if !metadata.is_file() {
+            return Err(invalid_manifest(
+                path,
+                "the manifest must be a regular file, not a symlink or directory".to_string(),
+            ));
+        }
+
+        let mut contents = String::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(MANIFEST_LIMIT + 1).read_to_string(&mut contents))
+            .map_err(read_error)?;
+        if contents.len() as u64 > MANIFEST_LIMIT {
+            return Err(invalid_manifest(
+                path,
+                format!("the manifest is larger than {} KiB", MANIFEST_LIMIT / 1024),
+            ));
+        }
 
         let raw = toml::from_str::<RawManifest>(&contents).map_err(|source| {
             GitxError::ParseManifest {
@@ -147,6 +173,16 @@ fn validate_manifest_text(manifest: &Manifest, path: &Path) -> Result<()> {
         ));
     }
 
+    // `description` and `[metadata]` are free text: line breaks, ZWJ emoji
+    // and Persian ZWNJ are fine there. Display escapes them and install
+    // folds them onto one line before writing its record.
+    if manifest.metadata.keys().any(|key| key.trim().is_empty()) {
+        return Err(invalid_manifest(
+            path,
+            "`[metadata]` keys cannot be empty".to_string(),
+        ));
+    }
+
     for (field, values) in [
         ("permissions.read", &manifest.permissions.read),
         ("permissions.write", &manifest.permissions.write),
@@ -161,10 +197,10 @@ fn validate_manifest_text(manifest: &Manifest, path: &Path) -> Result<()> {
 }
 
 fn validate_single_line(field: &str, value: &str, path: &Path) -> Result<()> {
-    if value.chars().any(char::is_control) {
+    if value.chars().any(is_hidden_char) {
         return Err(invalid_manifest(
             path,
-            format!("field `{field}` cannot contain control characters"),
+            format!("field `{field}` cannot contain control or invisible formatting characters"),
         ));
     }
     Ok(())
@@ -282,6 +318,28 @@ mod tests {
                 .to_string()
                 .contains("field `name` cannot be empty")
         );
+    }
+
+    #[test]
+    fn hidden_characters_are_refused_in_identifiers_but_not_in_free_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = |name: &str, extra: &str| {
+            let path = temp.path().join("gitx.toml");
+            fs::write(
+                &path,
+                format!("schema = 1\nname = \"{name}\"\nruntime = \"node\"\nentry = \"index.js\"\n{extra}"),
+            )
+            .unwrap();
+            Manifest::from_path(path)
+        };
+
+        let free_text = "description = \"\"\"two\nlines \u{1f468}\u{200d}\u{1f469} \u{0645}\u{06cc}\u{200c}\u{062e}\"\"\"\n[metadata]\nnotes = \"a\\tb\"\n";
+        let parsed = manifest("demo", free_text).unwrap();
+        assert!(parsed.description.unwrap().contains('\u{200d}'));
+        assert_eq!(parsed.metadata["notes"], "a\tb");
+
+        assert!(manifest("demo\u{202e}", "").is_err());
+        assert!(manifest("demo", "[permissions]\nenv = [\"TOKEN\u{200b}\"]\n").is_err());
     }
 
     #[test]

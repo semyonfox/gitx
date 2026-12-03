@@ -4,12 +4,13 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     thread,
     time::Duration,
 };
 
-use crate::display::{Style, colorize_stderr, terminal_safe, terminal_width};
+use crate::display::{Style, colorize_stderr, terminal_safe, terminal_width, truncate};
 
 /// Progress policy selected by the root CLI flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,9 @@ static STDERR_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 const MARCHING_MARKER: [&str; 4] = ["C---", "-C--", "--C-", "---C"];
 const PROGRESS_TICK: Duration = Duration::from_millis(90);
+/// Work that finishes sooner than this never draws, so a cached run does not
+/// flash a spinner.
+const FIRST_DRAW_DELAY: Duration = Duration::from_millis(120);
 
 pub(crate) fn set_progress_mode(mode: ProgressMode) {
     let value = match mode {
@@ -79,6 +83,9 @@ pub(crate) fn transfer(label: impl AsRef<str>, total: Option<u64>) -> Progress {
 
 pub(crate) struct Progress {
     state: Option<Arc<ProgressState>>,
+    // dropping the sender wakes the worker at once, so stopping never waits
+    // for the rest of a tick
+    stop_signal: Option<mpsc::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -86,7 +93,7 @@ struct ProgressState {
     label: String,
     total: Option<u64>,
     transferred: AtomicU64,
-    active: AtomicBool,
+    drawn: AtomicBool,
 }
 
 impl Progress {
@@ -94,6 +101,7 @@ impl Progress {
         if !progress_enabled() {
             return Self {
                 state: None,
+                stop_signal: None,
                 worker: None,
             };
         }
@@ -102,24 +110,25 @@ impl Progress {
             label: terminal_safe(label),
             total,
             transferred: AtomicU64::new(0),
-            active: AtomicBool::new(true),
+            drawn: AtomicBool::new(false),
         });
-        render_progress(&state, 0);
+        let (stop_signal, stopped) = mpsc::channel::<()>();
 
         let worker_state = Arc::clone(&state);
         let worker = thread::spawn(move || {
-            let mut frame = 1;
-            while worker_state.active.load(Ordering::Acquire) {
-                thread::sleep(PROGRESS_TICK);
-                if worker_state.active.load(Ordering::Acquire) {
-                    render_progress(&worker_state, frame);
-                    frame = (frame + 1) % MARCHING_MARKER.len();
-                }
+            let mut frame = 0;
+            let mut wait = FIRST_DRAW_DELAY;
+            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(wait) {
+                render_progress(&worker_state, frame);
+                worker_state.drawn.store(true, Ordering::Release);
+                frame = (frame + 1) % MARCHING_MARKER.len();
+                wait = PROGRESS_TICK;
             }
         });
 
         Self {
             state: Some(state),
+            stop_signal: Some(stop_signal),
             worker: Some(worker),
         }
     }
@@ -157,11 +166,13 @@ impl Progress {
 
     fn stop(&mut self) -> Option<Arc<ProgressState>> {
         let state = self.state.take()?;
-        state.active.store(false, Ordering::Release);
+        drop(self.stop_signal.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        clear_progress_line();
+        if state.drawn.load(Ordering::Acquire) {
+            clear_progress_line();
+        }
         Some(state)
     }
 }
@@ -248,16 +259,6 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn truncate(value: &str, width: usize) -> String {
-    if value.chars().count() <= width {
-        return value.to_string();
-    }
-    if width <= 3 {
-        return value.chars().take(width).collect();
-    }
-    format!("{}...", value.chars().take(width - 3).collect::<String>())
-}
-
 fn write_line(value: &str) {
     write_raw(&format!("{value}\n"));
 }
@@ -277,7 +278,7 @@ fn write_raw(value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_bytes, percentage, render_indicator, truncate};
+    use super::{format_bytes, percentage, render_indicator};
 
     #[test]
     fn renders_a_pacman_style_marker_and_byte_bar() {
@@ -294,11 +295,5 @@ mod tests {
         assert_eq!(format_bytes(1024), "1.0 KiB");
         assert_eq!(format_bytes(10 * 1024 * 1024), "10 MiB");
         assert_eq!(percentage(75, 100), 75);
-    }
-
-    #[test]
-    fn truncates_a_progress_label_to_the_available_terminal_width() {
-        assert_eq!(truncate("download package", 9), "downlo...");
-        assert_eq!(truncate("download", 12), "download");
     }
 }

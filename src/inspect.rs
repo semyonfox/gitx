@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::{
     cache::CachePaths,
-    catalog::{Compatibility, CompatibilityStatus},
-    display::terminal_safe,
+    catalog::Compatibility,
+    display::{display_list, terminal_safe},
     error::{GitxError, Result},
     git,
     manifest::{MANIFEST_FILE, Manifest, Permissions, resolve_entry},
-    npm, report,
+    npm,
+    preflight::{self, Policy, Warning},
+    report,
     source::{RefSpec, Source, SourceKind},
 };
 
@@ -33,9 +35,10 @@ pub struct InspectReport {
     pub permission_enforcement: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<Compatibility>,
-    pub warnings: Vec<String>,
-    pub risk_level: String,
-    pub policy_decision: String,
+    #[serde(serialize_with = "warning_texts")]
+    pub warnings: Vec<Warning>,
+    pub risk_level: &'static str,
+    pub policy_decision: &'static str,
     pub requires_confirmation: bool,
 }
 
@@ -54,13 +57,13 @@ pub fn inspect_source(input: &str, json: bool) -> Result<String> {
 pub fn build_report(input: &str) -> Result<InspectReport> {
     let source = Source::parse(input)?;
     let mut warnings = source_warnings(&source);
-    let mut resolved_commit = source.resolved_commit().map(str::to_string);
+    // only a successful checkout proves the commit exists on the remote
+    let mut resolved_commit = None;
     let mut package = source.npm_package().map(str::to_string);
     let mut package_version = source.npm_version().map(str::to_string);
     let mut tool_name = None;
     let mut entrypoint = None;
     let mut runtime = None;
-    let mut has_deny_findings = false;
     let mut compatibility = None;
 
     let (manifest, manifest_path, manifest_found) = match source.kind() {
@@ -74,10 +77,10 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
         }
         SourceKind::Github | SourceKind::Git => {
             report::step("Resolving the Git source for inspection");
-            let paths = CachePaths::discover();
-            let checkout = paths
-                .ensure_base_dirs()
-                .and_then(|()| git::checkout_source(&paths, &source));
+            let checkout = CachePaths::discover().and_then(|paths| {
+                paths.ensure_base_dirs()?;
+                git::checkout_source(&paths, &source)
+            });
 
             match checkout {
                 Ok(checkout) => {
@@ -88,16 +91,18 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
                             (Some(manifest), Some(MANIFEST_FILE.to_string()), true)
                         }
                         Err(GitxError::ManifestMissing { .. }) => {
-                            warnings.push(
-                                "No gitx.toml manifest found at the resolved commit.".to_string(),
-                            );
+                            warnings.push(Warning::caution(
+                                "No gitx.toml manifest found at the resolved commit.",
+                            ));
                             (None, Some(MANIFEST_FILE.to_string()), false)
                         }
                         Err(error) => return Err(error),
                     }
                 }
                 Err(error) => {
-                    warnings.push(format!("Could not resolve remote source: {error}"));
+                    warnings.push(Warning::caution(format!(
+                        "Could not resolve remote source: {error}"
+                    )));
                     (None, Some(MANIFEST_FILE.to_string()), false)
                 }
             }
@@ -111,19 +116,13 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
                     tool_name = Some(inspection.package.clone());
                     runtime = Some("node".to_string());
                     entrypoint = inspection.bin.clone();
-                    has_deny_findings = inspection.has_deny_findings
-                        || inspection.compatibility.status == CompatibilityStatus::Incompatible;
-                    if inspection.compatibility.status == CompatibilityStatus::Incompatible {
-                        warnings.push(format!(
-                            "Package is incompatible with this host: {}",
-                            inspection.compatibility.summary
-                        ));
-                    }
                     compatibility = Some(inspection.compatibility);
                     warnings.extend(inspection.warnings);
                 }
                 Err(error) => {
-                    warnings.push(format!("Could not resolve npm package: {error}"));
+                    warnings.push(Warning::caution(format!(
+                        "Could not resolve npm package: {error}"
+                    )));
                 }
             }
             (None, None, false)
@@ -141,18 +140,8 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
         .as_ref()
         .map(|manifest| manifest.permissions.clone())
         .unwrap_or_default();
-    let risk_level = if has_deny_findings {
-        "high"
-    } else {
-        risk_level(&warnings)
-    };
-    let policy_decision = if has_deny_findings {
-        "deny"
-    } else if warnings.is_empty() {
-        "allow"
-    } else {
-        "ask"
-    };
+    let risk_level = preflight::risk(&warnings).as_str();
+    let policy = preflight::policy(&warnings);
 
     Ok(InspectReport {
         schema_version: 1,
@@ -172,24 +161,32 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
         permission_enforcement: "none".to_string(),
         compatibility,
         warnings,
-        risk_level: risk_level.to_string(),
-        policy_decision: policy_decision.to_string(),
-        requires_confirmation: policy_decision == "ask",
+        risk_level,
+        policy_decision: policy.as_str(),
+        requires_confirmation: policy == Policy::Ask,
     })
 }
 
-fn source_warnings(source: &Source) -> Vec<String> {
+// the json report keeps warnings as plain strings, risk and policy carry the weight
+fn warning_texts<S: Serializer>(
+    warnings: &[Warning],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(warnings.iter().map(|warning| &warning.text))
+}
+
+fn source_warnings(source: &Source) -> Vec<Warning> {
     let mut warnings = Vec::new();
 
     match source.reference() {
         Some(RefSpec::Named(name)) => {
-            warnings.push(format!(
+            warnings.push(Warning::caution(format!(
                 "Ref `{name}` is mutable; it may point at a different commit later."
-            ));
+            )));
         }
         Some(RefSpec::Commit(_)) => {}
         None if matches!(source.kind(), SourceKind::Github | SourceKind::Git) => {
-            warnings.push("Source is not pinned to a ref or commit.".to_string());
+            warnings.push(Warning::caution("Source is not pinned to a ref or commit."));
         }
         None => {}
     }
@@ -199,48 +196,97 @@ fn source_warnings(source: &Source) -> Vec<String> {
     warnings
 }
 
-pub(crate) fn transport_warnings(source: &Source) -> Vec<String> {
+/// The warnings for running or installing a tool from its manifest.
+/// `resolved_ref` is the mutable ref that was asked for and the commit it
+/// resolved to.
+pub(crate) fn tool_warnings(
+    source: &Source,
+    resolved_ref: Option<(&str, &str)>,
+    manifest: &Manifest,
+) -> Vec<Warning> {
+    let mut warnings = Vec::new();
+    if let Some((name, commit)) = resolved_ref {
+        warnings.push(Warning::caution(format!(
+            "Ref `{name}` is mutable; it resolved to commit {commit}."
+        )));
+    }
+    warnings.extend(transport_warnings(source));
+    warnings.extend(manifest_warnings(manifest));
+    warnings
+}
+
+/// The tool, runtime, entrypoint and declared permissions that the run,
+/// install and update preflights all show for a manifest.
+pub(crate) fn manifest_lines(manifest: &Manifest) -> Vec<String> {
+    let permissions = &manifest.permissions;
+    vec![
+        format!("Tool: {}", terminal_safe(&manifest.name)),
+        format!("Runtime: {}", terminal_safe(&manifest.runtime)),
+        format!("Entrypoint: {}", terminal_safe(&manifest.entry)),
+        "Declared permissions (not enforced):".to_string(),
+        format!("  network: {}", permissions.network),
+        format!(
+            "  read: {}",
+            terminal_safe(&display_list(&permissions.read))
+        ),
+        format!(
+            "  write: {}",
+            terminal_safe(&display_list(&permissions.write))
+        ),
+        format!("  env: {}", terminal_safe(&display_list(&permissions.env))),
+        format!("  subprocess: {}", permissions.subprocess),
+    ]
+}
+
+pub(crate) fn transport_warnings(source: &Source) -> Vec<Warning> {
     match source.resolved_remote() {
         Some(remote) if remote.starts_with("http://") || remote.starts_with("git://") => {
-            vec!["Git source uses an unencrypted transport; prefer HTTPS or SSH.".to_string()]
+            vec![Warning::caution(
+                "Git source uses an unencrypted transport; prefer HTTPS or SSH.",
+            )]
         }
         _ => Vec::new(),
     }
 }
 
-pub(crate) fn manifest_warnings(manifest: &Manifest) -> Vec<String> {
+pub(crate) fn manifest_warnings(manifest: &Manifest) -> Vec<Warning> {
     let mut warnings = Vec::new();
 
     if !matches!(
         manifest.runtime.as_str(),
         "node" | "bun" | "deno" | "python" | "shell"
     ) {
-        warnings.push(format!("Runtime `{}` is not recognized.", manifest.runtime));
+        warnings.push(Warning::caution(format!(
+            "Runtime `{}` is not recognized.",
+            manifest.runtime
+        )));
     }
 
     if manifest.runtime == "shell" {
-        warnings.push("Shell entrypoints are high risk.".to_string());
+        warnings.push(Warning::elevated("Shell entrypoints are high risk."));
     }
 
     if manifest.permissions.network {
-        warnings.push("Manifest requests network access.".to_string());
+        warnings.push(Warning::caution("Manifest requests network access."));
     }
 
     if manifest.permissions.subprocess {
-        warnings.push("Manifest may spawn subprocesses.".to_string());
+        warnings.push(Warning::caution("Manifest may spawn subprocesses."));
     }
 
     for variable in &manifest.permissions.env {
         if is_sensitive_env(variable) {
-            warnings.push(format!("Manifest requests sensitive env var `{variable}`."));
+            warnings.push(Warning::elevated(format!(
+                "Manifest requests sensitive env var `{variable}`."
+            )));
         }
     }
 
     for path in &manifest.permissions.write {
         if path.starts_with('/') || path.contains("..") {
-            warnings.push(format!(
+            warnings.push(Warning::elevated(format!(
                 "Manifest requests write access outside a simple workspace path: `{path}`."
-            ));
+            )));
         }
     }
 
@@ -252,20 +298,6 @@ fn is_sensitive_env(variable: &str) -> bool {
     ["TOKEN", "SECRET", "PASSWORD", "PASS", "KEY", "CREDENTIAL"]
         .iter()
         .any(|needle| upper.contains(needle))
-}
-
-pub(crate) fn risk_level(warnings: &[String]) -> &'static str {
-    if warnings.iter().any(|warning| {
-        warning.contains("high risk")
-            || warning.contains("sensitive env")
-            || warning.contains("outside a simple workspace")
-    }) {
-        "medium"
-    } else if warnings.is_empty() {
-        "low"
-    } else {
-        "unknown"
-    }
 }
 
 fn render_human(report: &InspectReport) -> String {
@@ -368,30 +400,9 @@ fn render_human(report: &InspectReport) -> String {
     ));
     output.push(format!("  env: {}", display_list(&report.permissions.env)));
     output.push(format!("  subprocess: {}", report.permissions.subprocess));
-    output.push(format!("Risk: {}", report.risk_level));
-    output.push(format!("Policy: {}", report.policy_decision));
-
-    if report.warnings.is_empty() {
-        output.push("Warnings: none".to_string());
-    } else {
-        output.push("Warnings:".to_string());
-        output.extend(
-            report
-                .warnings
-                .iter()
-                .map(|warning| format!("  - {}", terminal_safe(warning))),
-        );
-    }
+    output.extend(preflight::render(&report.warnings));
 
     output.join("\n")
-}
-
-fn display_list(values: &[String]) -> String {
-    if values.is_empty() {
-        "none".to_string()
-    } else {
-        values.join(", ")
-    }
 }
 
 fn display_path(path: PathBuf) -> String {

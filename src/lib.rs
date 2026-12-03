@@ -1,26 +1,27 @@
-pub mod artifact;
-pub mod cache;
-pub mod catalog;
+mod artifact;
+mod cache;
+mod catalog;
 mod catalog_config;
 mod catalog_local;
 mod catalog_providers;
 pub mod cli;
 mod display;
 pub mod error;
-pub mod git;
+mod git;
 mod http;
-pub mod inspect;
-pub mod install;
-pub mod manifest;
-pub mod npm;
-pub mod prompt;
-pub mod report;
-pub mod run;
-pub mod scanner;
-pub mod search;
-pub mod selector;
-pub mod source;
-pub mod toolchain;
+mod inspect;
+mod install;
+mod manifest;
+mod npm;
+mod preflight;
+mod prompt;
+mod report;
+mod run;
+mod scanner;
+mod search;
+mod selector;
+mod source;
+mod toolchain;
 
 /// Render an error without allowing untrusted source, path, or subprocess text
 /// to inject terminal control sequences into the CLI's stderr output.

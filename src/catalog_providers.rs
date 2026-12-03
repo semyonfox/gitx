@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use reqwest::blocking::{RequestBuilder, Response};
 use serde::Deserialize;
 
 use crate::{
@@ -17,6 +18,9 @@ const GITHUB_API: &str = "https://api.github.com";
 const GITLAB_API: &str = "https://gitlab.com/api/v4";
 const CODEBERG_API: &str = "https://codeberg.org/api/v1";
 const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
+/// How many results to ask each remote for. Larger than any `--limit`, so the
+/// exact match a forge ranks low still reaches gitx's own ranking.
+const REMOTE_PAGE_SIZE: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryProfile {
@@ -134,17 +138,13 @@ fn apply_registry_file(
     Ok(())
 }
 
-pub fn npm_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    registry_candidates(npm::DEFAULT_REGISTRY, "npm registry", "npm", query, limit)
+pub fn npm_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
+    registry_candidates(npm::DEFAULT_REGISTRY, "npm registry", "npm", query)
 }
 
-pub fn bun_candidates(
-    profile: &RegistryProfile,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+pub fn bun_candidates(profile: &RegistryProfile, query: &str) -> Result<Vec<CatalogCandidate>> {
     let source = format!("Bun registry ({})", profile.display_url());
-    let mut candidates = registry_candidates(&profile.url, &source, "bunx", query, limit)?;
+    let mut candidates = registry_candidates(&profile.url, &source, "bunx", query)?;
     for candidate in &mut candidates {
         candidate
             .information
@@ -158,7 +158,6 @@ fn registry_candidates(
     source: &str,
     preferred_runner: &str,
     query: &str,
-    limit: usize,
 ) -> Result<Vec<CatalogCandidate>> {
     let available_runners: Vec<_> = ["bunx", "npm", "pnpm"]
         .into_iter()
@@ -186,7 +185,7 @@ fn registry_candidates(
         ))
     };
 
-    npm::search_registry_at(registry, query, limit).map(|matches| {
+    npm::search_registry_at(registry, query, REMOTE_PAGE_SIZE).map(|matches| {
         matches
             .into_iter()
             .map(|package| {
@@ -231,234 +230,169 @@ fn registry_candidates(
     })
 }
 
-pub fn github_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string());
-    let origin = format!("GitHub API: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/search/repositories?q={}&per_page={limit}",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let mut request = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json");
-    if let Ok(token) = env::var("GITHUB_TOKEN") {
-        request = request.bearer_auth(token);
-    }
-    let response = request
-        .send()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitHub repositories for `{query}`"),
-            source,
-        })?
-        .error_for_status()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitHub repositories for `{query}`"),
-            source,
-        })?
-        .json::<GitHubSearchResponse>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding GitHub repository search results for `{query}`"),
-            source,
-        })?;
-
-    Ok(response
-        .items
-        .into_iter()
-        .map(|repository| {
-            let mut information = BTreeMap::new();
-            information.insert("Stars".to_string(), repository.stargazers_count.to_string());
-            information.insert("Forks".to_string(), repository.forks_count.to_string());
-            if let Some(language) = repository.language {
-                information.insert("Language".to_string(), language);
-            }
-            if repository.archived {
-                information.insert("Archived".to_string(), "yes".to_string());
-            }
-            CatalogCandidate {
-                source: "GitHub repository".to_string(),
-                origin: origin.clone(),
-                name: repository.full_name.clone(),
-                version: repository.default_branch.clone(),
-                description: repository.description,
-                homepage: Some(repository.html_url),
-                updated_at: repository.updated_at,
-                compatibility: Compatibility::unknown(
-                    "inspect gitx.toml before GitX can determine runtime and host compatibility",
-                ),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!(
-                        "gitx inspect {}",
-                        shell_quote(&format!(
-                            "github:{}@{}",
-                            repository.full_name,
-                            repository.default_branch.as_deref().unwrap_or("HEAD")
-                        ))
-                    ),
-                ),
-            }
-        })
-        .collect())
+/// The code forges GitX searches for repositories. They differ only in
+/// endpoint, auth header and response shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Forge {
+    GitHub,
+    GitLab,
+    /// any Gitea or Forgejo instance, Codeberg included, since they share the
+    /// `/api/v1/repos/search` contract
+    Gitea(GiteaInstance),
 }
 
-pub fn gitlab_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string());
-    let origin = format!("GitLab API: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/projects?search={}&simple=true&per_page={limit}&order_by=star_count&sort=desc",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let mut request = client.get(url);
-    if let Ok(token) = env::var("GITLAB_TOKEN") {
-        request = request.header("PRIVATE-TOKEN", token);
-    }
-    let response = request
-        .send()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitLab repositories for `{query}`"),
-            source,
-        })?
-        .error_for_status()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitLab repositories for `{query}`"),
-            source,
-        })?
-        .json::<Vec<GitLabProject>>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding GitLab repository search results for `{query}`"),
-            source,
-        })?;
-
-    Ok(response
-        .into_iter()
-        .map(|project| {
-            let mut information = BTreeMap::new();
-            information.insert("Stars".to_string(), project.star_count.to_string());
-            information.insert("Forks".to_string(), project.forks_count.to_string());
-            if project.archived {
-                information.insert("Archived".to_string(), "yes".to_string());
-            }
-            CatalogCandidate {
-                source: "GitLab repository".to_string(),
-                origin: origin.clone(),
-                name: project.path_with_namespace.clone(),
-                version: project.default_branch.clone(),
-                description: project.description,
-                homepage: Some(project.web_url),
-                updated_at: project.last_activity_at,
-                compatibility: Compatibility::unknown(
-                    "inspect gitx.toml before GitX can determine runtime and host compatibility",
-                ),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!(
-                        "gitx inspect {}",
-                        shell_quote(&format!(
-                            "gitlab:{}@{}",
-                            project.path_with_namespace,
-                            project.default_branch.as_deref().unwrap_or("HEAD")
-                        ))
-                    ),
-                ),
-            }
-        })
-        .collect())
-}
-
-pub fn codeberg_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    let base = env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string());
-    let token = env::var("CODEBERG_TOKEN").ok();
-    gitea_candidates(
-        &GiteaInstance {
-            label: "Codeberg",
-            api: &base,
-            token: token.as_deref(),
-            source_prefix: Some("codeberg:"),
-        },
-        query,
-        limit,
-    )
-}
-
-pub struct GiteaInstance<'a> {
-    pub label: &'a str,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GiteaInstance {
+    pub label: String,
     /// the `/api/v1` base of the instance
-    pub api: &'a str,
-    pub token: Option<&'a str>,
+    pub api: String,
+    pub token: Option<String>,
     /// a shorthand such as `codeberg:` that already names the host, otherwise
     /// actions use `gitea:` plus the repository's web URL
-    pub source_prefix: Option<&'a str>,
+    pub source_prefix: Option<String>,
 }
 
-/// Search one Gitea-compatible instance. Codeberg runs Forgejo, and Forgejo
-/// and Gitea share the `/api/v1/repos/search` contract.
-pub fn gitea_candidates(
-    instance: &GiteaInstance<'_>,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = instance.api.trim_end_matches('/');
-    let label = instance.label;
-    let origin = format!("{label} API: {base}");
-    let url = format!(
-        "{base}/repos/search?q={}&limit={limit}",
-        urlencoding::encode(query)
-    );
-    let mut request = client.get(url);
-    if let Some(token) = instance.token {
-        request = request.bearer_auth(token);
+impl GiteaInstance {
+    pub fn codeberg() -> Self {
+        Self {
+            label: "Codeberg".to_string(),
+            api: env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string()),
+            token: env::var("CODEBERG_TOKEN").ok(),
+            source_prefix: Some("codeberg:".to_string()),
+        }
     }
-    let context = format!("searching {label} repositories for `{query}`");
-    let response = request
+}
+
+impl Forge {
+    fn label(&self) -> &str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Gitea(instance) => &instance.label,
+        }
+    }
+
+    fn base_url(&self) -> String {
+        let base = match self {
+            Self::GitHub => env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string()),
+            Self::GitLab => env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string()),
+            Self::Gitea(instance) => instance.api.clone(),
+        };
+        base.trim_end_matches('/').to_string()
+    }
+
+    fn search_url(&self, base: &str, query: &str) -> String {
+        let query = urlencoding::encode(query);
+        match self {
+            Self::GitHub => {
+                format!("{base}/search/repositories?q={query}&per_page={REMOTE_PAGE_SIZE}")
+            }
+            Self::GitLab => format!(
+                "{base}/projects?search={query}&simple=true&per_page={REMOTE_PAGE_SIZE}&order_by=star_count&sort=desc"
+            ),
+            Self::Gitea(_) => format!("{base}/repos/search?q={query}&limit={REMOTE_PAGE_SIZE}"),
+        }
+    }
+
+    fn authorize(&self, request: RequestBuilder) -> RequestBuilder {
+        match self {
+            Self::GitHub => {
+                let request = request.header("Accept", "application/vnd.github+json");
+                match env::var("GITHUB_TOKEN") {
+                    Ok(token) => request.bearer_auth(token),
+                    Err(_) => request,
+                }
+            }
+            Self::GitLab => match env::var("GITLAB_TOKEN") {
+                Ok(token) => request.header("PRIVATE-TOKEN", token),
+                Err(_) => request,
+            },
+            Self::Gitea(instance) => match &instance.token {
+                Some(token) => request.bearer_auth(token),
+                None => request,
+            },
+        }
+    }
+
+    fn decode(&self, response: Response) -> reqwest::Result<Vec<ForgeRepository>> {
+        Ok(match self {
+            Self::GitHub => response.json::<ForgeSearchResponse>()?.items,
+            Self::GitLab => response
+                .json::<Vec<GitLabProject>>()?
+                .into_iter()
+                .map(ForgeRepository::from)
+                .collect(),
+            Self::Gitea(_) => {
+                let response = response.json::<ForgeSearchResponse>()?;
+                if response.data.is_empty() {
+                    response.items
+                } else {
+                    response.data
+                }
+            }
+        })
+    }
+
+    /// the `gitx inspect` source for a repository found on this forge
+    fn repository_source(&self, repository: &ForgeRepository) -> String {
+        match self {
+            Self::GitHub => format!("github:{}", repository.full_name),
+            Self::GitLab => format!("gitlab:{}", repository.full_name),
+            Self::Gitea(GiteaInstance {
+                source_prefix: Some(prefix),
+                ..
+            }) => format!("{prefix}{}", repository.full_name),
+            Self::Gitea(_) => gitea_source(&repository.html_url),
+        }
+    }
+}
+
+pub fn forge_candidates(forge: &Forge, query: &str) -> Result<Vec<CatalogCandidate>> {
+    let client = http::search_client()?;
+    let base = forge.base_url();
+    let label = forge.label();
+    let origin = format!("{label} API: {base}");
+    let searching = || format!("searching {label} repositories for `{query}`");
+    let response = forge
+        .authorize(client.get(forge.search_url(&base, query)))
         .send()
         .map_err(|source| GitxError::Http {
-            context: context.clone(),
+            context: searching(),
             source,
         })?
         .error_for_status()
         .map_err(|source| GitxError::Http {
-            context: context.clone(),
-            source,
-        })?
-        .json::<GiteaSearchResponse>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding {label} repository search results for `{query}`"),
+            context: searching(),
             source,
         })?;
+    let repositories = forge.decode(response).map_err(|source| GitxError::Http {
+        context: format!("decoding {label} repository search results for `{query}`"),
+        source,
+    })?;
 
-    let mut repositories = response.data;
-    if repositories.is_empty() {
-        repositories = response.items;
-    }
     Ok(repositories
         .into_iter()
         .map(|repository| {
             let mut information = BTreeMap::new();
             information.insert("Stars".to_string(), repository.stars_count.to_string());
             information.insert("Forks".to_string(), repository.forks_count.to_string());
-            if let Some(language) = repository.language.filter(|language| !language.is_empty()) {
+            if let Some(language) = repository
+                .language
+                .clone()
+                .filter(|language| !language.is_empty())
+            {
                 information.insert("Language".to_string(), language);
             }
             if repository.archived {
                 information.insert("Archived".to_string(), "yes".to_string());
             }
-            let repository_source = match instance.source_prefix {
-                Some(prefix) => format!("{prefix}{}", repository.full_name),
-                None => gitea_source(&repository.html_url),
-            };
             let action = CatalogAction::new(
                 "Inspect",
                 format!(
                     "gitx inspect {}",
                     shell_quote(&format!(
-                        "{repository_source}@{}",
+                        "{}@{}",
+                        forge.repository_source(&repository),
                         repository.default_branch.as_deref().unwrap_or("HEAD")
                     ))
                 ),
@@ -488,11 +422,7 @@ fn gitea_source(html_url: &str) -> String {
     format!("gitea:{location}")
 }
 
-pub fn aur_candidates(
-    host: &HostPlatform,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+pub fn aur_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = env::var("GITX_AUR_RPC").unwrap_or_else(|_| AUR_RPC.to_string());
     let origin = format!("AUR RPC: {}", base.trim_end_matches('/'));
@@ -541,7 +471,7 @@ pub fn aur_candidates(
         )
     };
 
-    let mut results: Vec<_> = response
+    let results: Vec<_> = response
         .results
         .into_iter()
         .map(|package| {
@@ -580,7 +510,6 @@ pub fn aur_candidates(
             }
         })
         .collect();
-    results.truncate(limit);
     Ok(results)
 }
 
@@ -706,7 +635,7 @@ fn normalize_scope(scope: &str) -> Option<String> {
         .then(|| scope.to_string())
 }
 
-fn validate_registry_url(input: &str) -> Result<String> {
+pub(crate) fn validate_registry_url(input: &str) -> Result<String> {
     let parsed = reqwest::Url::parse(input.trim()).map_err(|_| {
         GitxError::Message(format!(
             "invalid package registry URL `{}`",
@@ -739,21 +668,32 @@ fn redact_registry_url(input: &str) -> String {
         .unwrap_or_else(|_| "configured registry".to_string())
 }
 
+/// GitHub and Gitea wrap results in an object. Gitea has used both `data`
+/// and `items` across versions.
 #[derive(Debug, Deserialize)]
-struct GitHubSearchResponse {
-    items: Vec<GitHubRepository>,
+struct ForgeSearchResponse {
+    #[serde(default)]
+    data: Vec<ForgeRepository>,
+    #[serde(default)]
+    items: Vec<ForgeRepository>,
 }
 
+/// GitHub and Gitea repositories share field names apart from the star
+/// count. GitLab projects differ more and convert through `From`.
 #[derive(Debug, Deserialize)]
-struct GitHubRepository {
+struct ForgeRepository {
     full_name: String,
     description: Option<String>,
     html_url: String,
     default_branch: Option<String>,
     updated_at: Option<String>,
-    stargazers_count: u64,
+    #[serde(default, alias = "stargazers_count")]
+    stars_count: u64,
+    #[serde(default)]
     forks_count: u64,
+    #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
     archived: bool,
 }
 
@@ -772,28 +712,20 @@ struct GitLabProject {
     archived: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct GiteaSearchResponse {
-    #[serde(default)]
-    data: Vec<GiteaRepository>,
-    #[serde(default)]
-    items: Vec<GiteaRepository>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GiteaRepository {
-    full_name: String,
-    description: Option<String>,
-    html_url: String,
-    default_branch: Option<String>,
-    updated_at: Option<String>,
-    #[serde(default)]
-    stars_count: u64,
-    #[serde(default)]
-    forks_count: u64,
-    language: Option<String>,
-    #[serde(default)]
-    archived: bool,
+impl From<GitLabProject> for ForgeRepository {
+    fn from(project: GitLabProject) -> Self {
+        Self {
+            full_name: project.path_with_namespace,
+            description: project.description,
+            html_url: project.web_url,
+            default_branch: project.default_branch,
+            updated_at: project.last_activity_at,
+            stars_count: project.star_count,
+            forks_count: project.forks_count,
+            language: None,
+            archived: project.archived,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -8,6 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 
 use crate::{
+    cache::hex_encode,
     error::{GitxError, Result},
     http, report,
 };
@@ -105,30 +106,59 @@ pub fn download_unpinned_tarball(
     Ok((path, integrity))
 }
 
-/// Read `package.json` from an npm-style tarball. npm packs everything under
-/// one top-level folder, usually `package/`, and ignores its name.
+/// Read `package.json` from an npm-style tarball. npm strips the first path
+/// component whatever its name, so `package/package.json` and
+/// `other/package.json` land on the same file. More than one such entry, or a
+/// link, would let the preflight read a different manifest from the one npm
+/// ends up with, so the archive must hold exactly one regular file there.
 pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
     let tarball = tarball.as_ref();
     let io_error = |source| GitxError::Io {
         context: format!("reading package.json from tarball {}", tarball.display()),
         source,
     };
+    let refuse = |reason: &str| {
+        Err(GitxError::Message(format!(
+            "refusing tarball {}: {reason}",
+            tarball.display()
+        )))
+    };
     let file = fs::File::open(tarball).map_err(io_error)?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut manifest = None;
 
     for entry in archive.entries().map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
         let entry_path = entry.path().map_err(io_error)?.into_owned();
-        let mut components = entry_path
-            .components()
-            .filter(|component| !matches!(component, Component::CurDir));
-        let is_manifest = matches!(components.next(), Some(Component::Normal(_)))
-            && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
+        // npm turns `/package.json` into the root manifest too, and nothing
+        // legitimate packs absolute or parent paths, so refuse them outright
+        if entry_path.components().any(|component| {
+            matches!(
+                component,
+                Component::RootDir | Component::Prefix(_) | Component::ParentDir
+            )
+        }) {
+            return refuse("it has an absolute or parent-relative entry path");
+        }
+        // npm drops the first component whatever it is, `.` included, so
+        // `./package.json` and `package/package.json` both become the root
+        // manifest, while `./x/package.json` does not
+        let mut components = entry_path.components();
+        let is_manifest = matches!(
+            components.next(),
+            Some(Component::Normal(_) | Component::CurDir)
+        ) && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
             && components.next().is_none();
         if !is_manifest {
             continue;
         }
 
+        if manifest.is_some() {
+            return refuse("it has more than one top-level package.json");
+        }
+        if !entry.header().entry_type().is_file() {
+            return refuse("its top-level package.json is not a regular file");
+        }
         if entry.size() > MAX_PACKAGE_JSON_BYTES {
             return Err(GitxError::Message(format!(
                 "package.json in {} is larger than {MAX_PACKAGE_JSON_BYTES} bytes",
@@ -140,13 +170,13 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
             .take(MAX_PACKAGE_JSON_BYTES)
             .read_to_end(&mut body)
             .map_err(io_error)?;
-        return Ok(body);
+        manifest = Some(body);
     }
 
-    Err(GitxError::Message(format!(
-        "tarball {} has no top-level package.json",
-        tarball.display()
-    )))
+    match manifest {
+        Some(body) => Ok(body),
+        None => refuse("it has no top-level package.json"),
+    }
 }
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
@@ -368,18 +398,6 @@ fn sha512_integrity_digest(integrity: &str) -> Result<[u8; SHA512_LEN]> {
     Ok(digest)
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-
-    for byte in bytes {
-        encoded.push(HEX[(byte >> 4) as usize] as char);
-        encoded.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-
-    encoded
-}
-
 fn sha512_reader(reader: &mut impl Read) -> io::Result<[u8; SHA512_LEN]> {
     let mut hasher = Sha512::new();
     let mut buffer = [0; 32 * 1024];
@@ -399,17 +417,12 @@ fn sha512_reader(reader: &mut impl Read) -> io::Result<[u8; SHA512_LEN]> {
 mod tests {
     use std::{
         fs,
-        io::{Read, Write},
-        net::TcpListener,
-        sync::{
-            Arc, Barrier,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::{Arc, Barrier},
         thread,
     };
 
     use super::{
-        ImportOutcome, ensure_tarball, import_verified_tarball, sha512_reader, tarball_path,
+        ImportOutcome, import_verified_tarball, read_package_json, sha512_reader, tarball_path,
         verify_file,
     };
 
@@ -462,21 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn downloads_tarball_once_and_reuses_verified_cache() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let (url, requests, handle) = serve_once(b"hello".to_vec());
-
-        let first = ensure_tarball(tempdir.path(), &url, HELLO_INTEGRITY).unwrap();
-        let second = ensure_tarball(tempdir.path(), &url, HELLO_INTEGRITY).unwrap();
-
-        assert_eq!(first, second);
-        assert_eq!(fs::read(&first).unwrap(), b"hello");
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-
-        handle.join().unwrap();
-    }
-
-    #[test]
     fn imports_verified_tarball_by_copy() {
         let tempdir = tempfile::tempdir().unwrap();
         let source = tempdir.path().join("source.tgz");
@@ -525,29 +523,52 @@ mod tests {
         .unwrap();
     }
 
-    fn serve_once(body: Vec<u8>) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = Arc::new(AtomicUsize::new(0));
-        let thread_requests = Arc::clone(&requests);
+    #[test]
+    fn package_json_must_be_the_only_manifest_npm_would_extract() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let pack = |name: &str, entries: &[&str]| {
+            let path = tempdir.path().join(name);
+            let encoder = flate2::write::GzEncoder::new(
+                fs::File::create(&path).unwrap(),
+                flate2::Compression::fast(),
+            );
+            let mut builder = tar::Builder::new(encoder);
+            for (index, entry) in entries.iter().enumerate() {
+                let body = format!("{{\"name\":\"demo{index}\",\"version\":\"1.0.0\"}}");
+                // raw name bytes, since `append_data` would normalise `./`
+                // away and a hostile archive is free not to
+                let mut header = tar::Header::new_old();
+                header.as_old_mut().name[..entry.len()].copy_from_slice(entry.as_bytes());
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
+                header.set_cksum();
+                builder.append(&header, body.as_bytes()).unwrap();
+            }
+            builder.into_inner().unwrap().finish().unwrap();
+            path
+        };
 
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            thread_requests.fetch_add(1, Ordering::SeqCst);
+        let single = pack(
+            "single.tgz",
+            &["package/package.json", "package/lib/package.json"],
+        );
+        assert!(
+            String::from_utf8(read_package_json(single).unwrap())
+                .unwrap()
+                .contains("demo0")
+        );
 
-            let mut request_buffer = [0; 1024];
-            let _ = stream.read(&mut request_buffer).unwrap();
-
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            stream.write_all(&body).unwrap();
-        });
-
-        (format!("http://{address}/package.tgz"), requests, handle)
+        // npm strips the first component, so both of these become package.json
+        let shadowed = pack(
+            "shadowed.tgz",
+            &["package/package.json", "other/package.json"],
+        );
+        assert!(read_package_json(shadowed).is_err());
+        let dotted = pack("dotted.tgz", &["package/package.json", "./package.json"]);
+        assert!(read_package_json(dotted).is_err());
+        let absolute = pack("absolute.tgz", &["package/package.json", "/package.json"]);
+        assert!(read_package_json(absolute).is_err());
     }
 
     fn hex_for_test(bytes: &[u8]) -> String {

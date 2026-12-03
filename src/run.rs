@@ -11,6 +11,7 @@ use crate::{
     inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
     npm::{self, PackageBackend, PackageRunRequest},
+    preflight::{self, Warning},
     prompt, report,
     source::{Source, SourceKind},
     toolchain,
@@ -53,7 +54,7 @@ pub fn run_source(request: RunRequest) -> Result<()> {
             run_tool(&source, &dir, None, &request)
         }
         SourceKind::Github | SourceKind::Git => {
-            let paths = CachePaths::discover();
+            let paths = CachePaths::discover()?;
             paths.ensure_base_dirs()?;
             let checkout = git::checkout_source(&paths, &source)?;
             let dir = checkout.dir.clone();
@@ -71,23 +72,19 @@ fn run_tool(
     let manifest = Manifest::from_path(dir.join(MANIFEST_FILE))?;
     let entry_path = resolve_entry(dir, &manifest.entry)?;
 
-    let mut warnings = Vec::new();
-    if let Some(checkout) = checkout
-        && let Some(name) = &checkout.requested_ref
-    {
-        warnings.push(format!(
-            "Ref `{name}` is mutable; this run is pinned to commit {}.",
-            checkout.commit
-        ));
-    }
-    warnings.extend(inspect::transport_warnings(source));
-    warnings.extend(inspect::manifest_warnings(&manifest));
+    let resolved_ref = checkout.and_then(|checkout| {
+        checkout
+            .requested_ref
+            .as_deref()
+            .map(|name| (name, checkout.commit.as_str()))
+    });
+    let warnings = inspect::tool_warnings(source, resolved_ref, &manifest);
 
     print_preflight(source, dir, checkout, &manifest, &warnings);
     if request.preview {
         return Ok(());
     }
-    prompt::confirm_if_needed(&warnings, request.yes)?;
+    prompt::confirm_if_needed(&warnings, request.yes, prompt::ConfirmAction::Run)?;
     report::step(format!(
         "Starting {} with {}",
         manifest.name, manifest.runtime
@@ -143,7 +140,7 @@ fn print_preflight(
     dir: &Path,
     checkout: Option<&GitCheckout>,
     manifest: &Manifest,
-    warnings: &[String],
+    warnings: &[Warning],
 ) {
     eprintln!("GitX run preflight");
     eprintln!("Source: {}", terminal_safe(source.raw()));
@@ -164,35 +161,8 @@ fn print_preflight(
         eprintln!("Directory: {}", dir.display());
     }
 
-    eprintln!("Tool: {}", manifest.name);
-    eprintln!("Runtime: {}", manifest.runtime);
-    eprintln!("Entrypoint: {}", manifest.entry);
-    eprintln!("Declared permissions (not enforced):");
-    eprintln!("  network: {}", manifest.permissions.network);
-    eprintln!("  read: {}", display_list(&manifest.permissions.read));
-    eprintln!("  write: {}", display_list(&manifest.permissions.write));
-    eprintln!("  env: {}", display_list(&manifest.permissions.env));
-    eprintln!("  subprocess: {}", manifest.permissions.subprocess);
-    eprintln!("Risk: {}", inspect::risk_level(warnings));
-    eprintln!(
-        "Policy: {}",
-        if warnings.is_empty() { "allow" } else { "ask" }
-    );
-
-    if warnings.is_empty() {
-        eprintln!("Warnings: none");
-    } else {
-        eprintln!("Warnings:");
-        for warning in warnings {
-            eprintln!("  - {}", terminal_safe(warning));
-        }
+    for line in inspect::manifest_lines(manifest) {
+        eprintln!("{line}");
     }
-}
-
-fn display_list(values: &[String]) -> String {
-    if values.is_empty() {
-        "none".to_string()
-    } else {
-        values.join(", ")
-    }
+    preflight::print(warnings);
 }

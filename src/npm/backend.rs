@@ -1,0 +1,291 @@
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use sha2::{Digest, Sha256};
+
+use crate::{
+    cache::{CachePaths, hex_encode},
+    display::terminal_safe,
+    error::{GitxError, Result},
+    report, toolchain,
+};
+
+use super::registry::resolution_registry;
+use super::resolve::ResolvedPackage;
+use super::{PackageBackend, PackageRunRequest};
+
+impl PackageBackend {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "the automatic backend selector",
+            Self::Bun => "bunx",
+            Self::Npm => "npm",
+            Self::Pnpm => "pnpm",
+        }
+    }
+}
+
+pub(super) fn choose_backend(request: &PackageRunRequest) -> Result<PackageBackend> {
+    let candidates: &[(&str, PackageBackend)] = match request.backend {
+        PackageBackend::Auto => &[("npm", PackageBackend::Npm), ("pnpm", PackageBackend::Pnpm)],
+        PackageBackend::Npm => &[("npm", PackageBackend::Npm)],
+        PackageBackend::Pnpm => &[("pnpm", PackageBackend::Pnpm)],
+        // bunx reuses `$TMPDIR/bunx-<uid>-<name>@<version>` from any earlier
+        // run whatever registry filled it, and `~/.bunfig.toml` scopes beat
+        // BUN_CONFIG_REGISTRY, so nothing pins it to the inspected bytes
+        PackageBackend::Bun => {
+            return Err(GitxError::NpmResolution(
+                "bunx cannot be pinned to the registry GitX inspected: it reuses earlier `bunx-*` installs in TMPDIR and lets ~/.bunfig.toml scopes override the registry; use --backend npm or --backend pnpm"
+                    .to_string(),
+            ));
+        }
+    };
+
+    for (tool, backend) in candidates {
+        if toolchain::exists_on_path(tool) {
+            return Ok(*backend);
+        }
+    }
+
+    let names = candidates
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(GitxError::MissingToolchain(names))
+}
+
+pub(super) fn run_with_npm(
+    paths: &CachePaths,
+    resolved: &[ResolvedPackage],
+    command_name: &str,
+    request: &PackageRunRequest,
+) -> Result<()> {
+    let cwd = env::current_dir().map_err(|source| GitxError::Io {
+        context: "reading the current directory".to_string(),
+        source,
+    })?;
+    refuse_shadowed_runtimes(&cwd)?;
+
+    let config = probe_npm_config(paths)?;
+    if !request.allow_scripts && !config.strict_allow_scripts {
+        return Err(GitxError::NpmResolution(
+            "this npm does not support --strict-allow-scripts, so it would run install scripts GitX was asked to block; upgrade npm to 11 or later, or pass --allow-scripts"
+                .to_string(),
+        ));
+    }
+    // npm loads `.npmrc` and `node_modules` from the project it starts in, so
+    // a checked-in project could redirect the registry, approve install
+    // scripts, inject `node-options` or `script-shell`, or plant a different
+    // package under the same name. `--prefix` makes the user's own global
+    // prefix npm's project instead. That also keeps the real global npmrc and
+    // hands the tool an npm_config_prefix that still exists after this run.
+    let mut prefix_arg = OsString::from("--prefix=");
+    prefix_arg.push(&config.prefix);
+
+    // pin what npm downloads to the registry GitX inspected, including any
+    // scoped registry the user config sets for these packages
+    let registry = format!("{}/", resolution_registry()?);
+    let mut command = Command::new("npm");
+    command
+        .arg("exec")
+        .arg("--yes")
+        .arg(&prefix_arg)
+        .arg(format!("--registry={registry}"));
+    for scope in package_scopes(resolved) {
+        command.arg(format!("--{scope}:registry={registry}"));
+    }
+    if request.allow_scripts {
+        command.arg("--dangerously-allow-all-scripts");
+    } else {
+        // a user config could still switch the bypass on
+        command
+            .arg("--strict-allow-scripts")
+            .arg("--dangerously-allow-all-scripts=false");
+    }
+    for package in resolved {
+        command.arg(format!("--package={}", package.backend_spec()));
+    }
+    command.arg("--").arg(command_name).args(&request.args);
+    command.env("npm_config_cache", registry_cache_dir(paths, &registry));
+    report::detail(format!(
+        "npm argv: {:?}",
+        command.get_args().collect::<Vec<_>>()
+    ));
+    run_command(command, "npm exec")
+}
+
+/// npm reuses an unpacked `npx` install by package name and version without
+/// checking which registry it came from, so each registry gets its own cache
+fn registry_cache_dir(paths: &CachePaths, registry: &str) -> PathBuf {
+    let digest = Sha256::digest(registry.trim_end_matches('/').as_bytes());
+    paths
+        .npm_backend_cache_dir()
+        .join("registries")
+        .join(&hex_encode(&digest)[..16])
+}
+
+/// Names a shebang or the tool's own subprocesses look up on PATH. npm exec
+/// puts `node_modules/.bin` of the current directory and of every parent
+/// ahead of PATH, so a checked-in `node_modules/.bin/node` would run instead
+/// of the real runtime.
+const SHADOWABLE_RUNTIMES: &[&str] = &["node", "nodejs", "sh", "bash", "dash", "zsh", "env", "npm"];
+
+fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
+    for dir in cwd.ancestors() {
+        let bin = dir.join("node_modules").join(".bin");
+        for name in SHADOWABLE_RUNTIMES {
+            let path = bin.join(name);
+            if toolchain::is_executable(&path) {
+                return Err(GitxError::NpmResolution(format!(
+                    "refusing to run npm exec here: {} would replace `{name}` for the tool, because npm puts node_modules/.bin of this directory and every parent first on PATH; run from another directory or remove it",
+                    terminal_safe(&path.display().to_string())
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct NpmConfig {
+    prefix: PathBuf,
+    strict_allow_scripts: bool,
+}
+
+/// Ask npm for its global prefix and whether it knows
+/// `--strict-allow-scripts` (npm before 11 ignores the unknown flag and runs
+/// every install script). It runs inside the GitX cache, so a project
+/// `.npmrc` in the caller's directory cannot steer the answer.
+fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
+    let probe_dir = paths.npm_backend_cache_dir();
+    paths.ensure_managed_dir(&probe_dir)?;
+    let output = Command::new("npm")
+        .args(["config", "get", "prefix", "strict-allow-scripts"])
+        .current_dir(&probe_dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|source| GitxError::Io {
+            context: "asking npm for its configuration".to_string(),
+            source,
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value = |key: &str| {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    let prefix = value("prefix")
+        .filter(|prefix| output.status.success() && Path::new(prefix).is_absolute())
+        .ok_or_else(|| {
+            GitxError::NpmResolution(
+                "could not read npm's global prefix with `npm config get prefix`".to_string(),
+            )
+        })?;
+    Ok(NpmConfig {
+        prefix: PathBuf::from(prefix),
+        strict_allow_scripts: value("strict-allow-scripts")
+            .is_some_and(|value| value != "undefined"),
+    })
+}
+
+fn package_scopes(resolved: &[ResolvedPackage]) -> Vec<&str> {
+    let mut scopes: Vec<&str> = resolved
+        .iter()
+        .filter_map(|package| package.version.name.split_once('/'))
+        .map(|(scope, _)| scope)
+        .filter(|scope| scope.starts_with('@'))
+        .collect();
+    scopes.sort_unstable();
+    scopes.dedup();
+    scopes
+}
+
+pub(super) fn run_with_pnpm(
+    paths: &CachePaths,
+    resolved: &[ResolvedPackage],
+    command_name: &str,
+    request: &PackageRunRequest,
+) -> Result<()> {
+    // pnpm reads `.npmrc` and `pnpm-workspace.yaml` from the project it
+    // starts in. `--dir` points it at an empty GitX-owned directory instead
+    // while the tool still runs in the caller's directory, and the registry
+    // flags pin every package GitX inspected.
+    let backend_cache = paths.npm_backend_cache_dir();
+    let project = backend_cache.join("pnpm-project");
+    paths.ensure_managed_dir(&project)?;
+    let registry = format!("{}/", resolution_registry()?);
+    let mut command = Command::new("pnpm");
+    command
+        .arg("--dir")
+        .arg(&project)
+        .arg(format!("--config.registry={registry}"));
+    for scope in package_scopes(resolved) {
+        command.arg(format!("--config.{scope}:registry={registry}"));
+    }
+    if !request.allow_scripts {
+        command.arg("--config.ignore-scripts=true");
+    }
+    command.arg("dlx");
+    command.env(
+        "pnpm_config_cache_dir",
+        registry_cache_dir(paths, &registry),
+    );
+    command.env("pnpm_config_store_dir", backend_cache.join("pnpm-store"));
+    if request.allow_scripts {
+        for package in resolved {
+            command.arg("--allow-build").arg(&package.version.name);
+        }
+    }
+
+    if request.packages.is_empty() {
+        command.arg(resolved[0].backend_spec());
+    } else {
+        for package in resolved {
+            command.arg("--package").arg(package.backend_spec());
+        }
+        command.arg(command_name);
+    }
+
+    command.args(&request.args);
+    report::detail(format!(
+        "pnpm argv: {:?}",
+        command.get_args().collect::<Vec<_>>()
+    ));
+    run_command(command, "pnpm dlx")
+}
+
+pub(super) fn run_command(mut command: Command, display_name: &str) -> Result<()> {
+    let status = command
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|source| GitxError::Io {
+            context: format!("running {display_name}"),
+            source,
+        })?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(GitxError::ToolExit {
+            command: display_name.to_string(),
+            code: status.code().unwrap_or(1),
+        })
+    }
+}
+
+pub(super) fn backend_name(backend: PackageBackend) -> &'static str {
+    match backend {
+        PackageBackend::Auto => "auto",
+        PackageBackend::Bun => "bun",
+        PackageBackend::Npm => "npm",
+        PackageBackend::Pnpm => "pnpm",
+    }
+}
