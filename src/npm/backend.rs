@@ -199,9 +199,10 @@ fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
 }
 
 /// asked from the directory npm exec runs in, because a version manager such
-/// as Volta picks npm per project
+/// as Volta picks npm per project. `--global` stops npm loading that
+/// project's workspaces, which can fail before it prints the version
 fn npm_version_at_least(dir: &Path, (major, minor): (u64, u64)) -> Result<bool> {
-    let version = npm_query(dir, &["--version"])?.unwrap_or_default();
+    let version = npm_query(dir, &["--version", "--global"])?.unwrap_or_default();
     let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
     Ok(match (parts.next().flatten(), parts.next().flatten()) {
         (Some(found_major), Some(found_minor)) => (found_major, found_minor) >= (major, minor),
