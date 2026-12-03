@@ -16,7 +16,7 @@ mod version_cache;
 pub(crate) use registry::search_registry_at;
 pub(crate) use version_cache::search_cached;
 
-use backend::{backend_name, choose_backend, run_with_bun, run_with_npm, run_with_pnpm};
+use backend::{backend_name, choose_backend, run_with_npm, run_with_pnpm};
 use policy::{
     has_deny_scan_findings, incompatible_package_names, metadata_warnings, package_warnings,
 };
@@ -123,9 +123,10 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
 
     match backend {
         PackageBackend::Npm => run_with_npm(&paths, &resolved, &command_name, &request),
-        PackageBackend::Bun => run_with_bun(&paths, &resolved, &command_name, &request),
         PackageBackend::Pnpm => run_with_pnpm(&paths, &resolved, &command_name, &request),
-        PackageBackend::Auto => unreachable!("choose_backend returns a concrete backend"),
+        PackageBackend::Auto | PackageBackend::Bun => {
+            unreachable!("choose_backend returns npm or pnpm")
+        }
     }
 }
 

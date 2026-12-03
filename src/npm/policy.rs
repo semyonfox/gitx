@@ -41,12 +41,6 @@ pub(super) fn package_warnings(
         ));
     }
 
-    if !allow_scripts && backend == PackageBackend::Bun {
-        warnings.push(Warning::caution(
-            "bunx does not expose a reliable per-run script-blocking flag; execution requires --allow-scripts.",
-        ));
-    }
-
     if allow_dangerous_scripts {
         warnings.push(Warning::caution(
             "Deny-level lifecycle-script findings are explicitly overridden.",

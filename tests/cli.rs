@@ -1175,18 +1175,20 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
     let fake_bin = tempfile::tempdir().unwrap();
     let capture = project.path().join("captured");
     let npm = fake_bin.path().join("npm");
-    let gitx = |strict_setting: &str| {
+    let global_prefix = tempfile::tempdir().unwrap();
+    let gitx = |strict_setting: &str, cwd: &std::path::Path| {
         std::fs::write(
             &npm,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = config ]; then echo {strict_setting}; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n"
+                "#!/bin/sh\nif [ \"$1\" = config ]; then printf 'prefix=%s\\nstrict-allow-scripts=%s\\n' \"$FAKE_PREFIX\" {strict_setting}; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n"
             ),
         )
         .unwrap();
         std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut command = Command::cargo_bin("gitx").unwrap();
         command
-            .current_dir(project.path())
+            .current_dir(cwd)
+            .env("FAKE_PREFIX", global_prefix.path())
             .env("GITX_CACHE_DIR", cache.path())
             .env("PATH", fake_bin.path())
             .env("CAPTURE", &capture)
@@ -1194,13 +1196,14 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
         command
     };
 
-    gitx("false").assert().success();
+    gitx("false", project.path()).assert().success();
     let args = std::fs::read_to_string(&capture).unwrap();
+    // the project moves to the user's own global prefix, never the cwd
     let prefix = args
         .lines()
         .find_map(|arg| arg.strip_prefix("--prefix="))
         .expect("npm must get an explicit prefix");
-    assert_ne!(std::path::Path::new(prefix), project.path());
+    assert_eq!(std::path::Path::new(prefix), global_prefix.path());
     for expected in [
         "--registry=https://registry.npmjs.org/",
         "--strict-allow-scripts",
@@ -1215,12 +1218,33 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
 
     // an npm that does not know the strict policy would run install scripts
     std::fs::remove_file(&capture).unwrap();
-    gitx("undefined")
+    gitx("undefined", project.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains(
             "does not support --strict-allow-scripts",
         ));
+    assert!(!capture.exists());
+
+    // npm puts node_modules/.bin of the cwd and its parents first on the
+    // tool's PATH, so a planted runtime there would replace the real one
+    let bin = project.path().join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ordinary = bin.join("prettier");
+    std::fs::write(&ordinary, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&ordinary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let nested = project.path().join("packages/app");
+    std::fs::create_dir_all(&nested).unwrap();
+    gitx("false", &nested).assert().success();
+    std::fs::remove_file(&capture).unwrap();
+
+    let planted = bin.join("node");
+    std::fs::write(&planted, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&planted, std::fs::Permissions::from_mode(0o755)).unwrap();
+    gitx("false", &nested)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(planted.display().to_string()));
     assert!(!capture.exists());
 }
 
@@ -1254,9 +1278,10 @@ fn pnpm_execution_keeps_dlx_cache_and_store_inside_gitx_cache() {
     assert_eq!(
         std::fs::read_to_string(capture.path()).unwrap(),
         format!(
-            "cache={}\nstore={}\nargs=--config.ignore-scripts=true dlx demo@1.2.3\n",
+            "cache={}\nstore={}\nargs=--dir {} --config.registry=https://registry.npmjs.org/ --config.ignore-scripts=true dlx demo@1.2.3\n",
             backend_cache.display(),
             backend_cache.join("pnpm-store").display(),
+            backend_cache.join("pnpm-project").display(),
         )
     );
 }

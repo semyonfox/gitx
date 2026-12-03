@@ -184,17 +184,19 @@ scan extracted files, the full dependency tree, or advisory databases.
 
 ### Backend choice
 
-`auto` chooses a concrete backend before showing the preflight:
+`auto` tries npm, then pnpm, before showing the preflight. An explicit
+backend never falls back to another one.
 
-| Condition | Backend order |
-| --- | --- |
-| Default script policy | npm, then pnpm |
-| `--allow-scripts` with one package | npm, Bun, then pnpm |
-| More than one `--package` | npm, then pnpm |
+`--backend bun` is refused. `bunx` reuses an earlier `bunx-*` install in
+`TMPDIR` whatever registry filled it, and scoped registries in
+`~/.bunfig.toml` override `BUN_CONFIG_REGISTRY`. So GitX cannot make it run
+the package it inspected.
 
-An explicit backend never falls back to another one. Bun only supports one
-explicit package. Bun execution requires `--allow-scripts` because `bunx` has
-no equivalent per-run script-blocking switch.
+npm refuses to start when `node_modules/.bin` in the current directory or
+any parent holds an executable called `node`, `nodejs`, `sh`, `bash`, `dash`,
+`zsh`, `env` or `npm`. npm puts those directories first on the tool's
+`PATH`, so a checked-in `node_modules/.bin/node` would run instead of the
+real runtime. The error names the file.
 
 ## `search`
 
