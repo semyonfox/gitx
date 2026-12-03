@@ -87,7 +87,7 @@ when git is missing.
 | Fork-only commits presented as `owner/repo` | Needs network to verify, GitHub-specific |
 | SHA-256 repositories | No users yet |
 | `cache import` should work offline from the npm cache alone | Feature gap, not a defect |
-| Windows `.cmd` shims in `exists_on_path`, `doctor` in parallel | Cannot test Windows here, `doctor` is rare |
+| Run `doctor` probes in parallel | `doctor` runs infrequently |
 | Two processes repairing the same invalid snapshot at once can move a checkout another process just published, so one run fails | A correct fix needs a cross-process lock. `std::fs::File::lock` arrives in Rust 1.89 and the minimum is 1.88. The failure is a failed run, never uninspected code |
 | `update --check` on an exact npm pin answers from the cached version metadata, so it cannot see a registry that re-serves that version with different bytes | Fetching fresh on every update breaks the offline update path. The follow-up npm verified-tarball change pins installed shims to the exact bytes, so a re-served version cannot run from them |
 | Remote search reads one page of 50 from GitHub and GitLab, so an exact match ranked past 50 by the forge never reaches GitX's ranking | Paging costs extra requests on every search and needs a rate-limit budget |

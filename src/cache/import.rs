@@ -1,12 +1,12 @@
 use std::{
     env,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use crate::{
     artifact::{self, ImportOutcome},
     error::Result,
+    toolchain,
 };
 
 use super::{CachePaths, ExternalCacheKind, PackageArtifactImportRequest, display_path};
@@ -203,7 +203,7 @@ pub(super) fn report_unpacked_store(
 }
 
 pub(super) fn command_stdout<const N: usize>(program: &str, args: [&str; N]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let output = toolchain::command(program).ok()?.args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }

@@ -4,7 +4,10 @@ use std::{
     process::Command,
 };
 
-use crate::display::terminal_safe;
+use crate::{
+    display::terminal_safe,
+    error::{GitxError, Result},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolchainStatus {
@@ -22,10 +25,9 @@ pub fn detect_all() -> Vec<ToolchainStatus> {
 }
 
 pub fn detect(name: &'static str) -> ToolchainStatus {
-    let version = Command::new(name)
-        .arg("--version")
-        .output()
+    let version = command(name)
         .ok()
+        .and_then(|mut command| command.arg("--version").output().ok())
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|version| !version.is_empty());
@@ -39,23 +41,89 @@ pub fn exists_on_path(name: &str) -> bool {
     find_on_path(name).is_some()
 }
 
-/// The first executable called `name` on PATH, the one a shell would run.
+/// The first executable called `name` on PATH.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
+    let path = find_in_dirs(name, env::split_paths(&paths))?;
+    if cfg!(windows) {
+        return std::path::absolute(path).ok();
+    }
+    Some(path)
+}
 
-    env::split_paths(&paths).find_map(|dir| {
-        let candidate = dir.join(name);
-        if is_executable(&candidate) {
-            return Some(candidate);
+// CreateProcess only launches these, so other PATHEXT entries such as .JS
+// would be found and then fail to spawn
+const WINDOWS_LAUNCHABLE: [&str; 4] = [".COM", ".EXE", ".BAT", ".CMD"];
+
+pub(crate) fn find_in_dirs(
+    name: &str,
+    dirs: impl Iterator<Item = impl AsRef<Path>>,
+) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let pathext = env::var_os("PATHEXT")
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut extensions: Vec<&str> = pathext
+            .split(';')
+            .map(str::trim)
+            .filter(|ext| {
+                WINDOWS_LAUNCHABLE
+                    .iter()
+                    .any(|launchable| launchable.eq_ignore_ascii_case(ext))
+            })
+            .collect();
+        if extensions.is_empty() {
+            extensions = WINDOWS_LAUNCHABLE.to_vec();
         }
+        // npm may ship an extensionless shell script beside npm.cmd, so the
+        // bare name only counts when it already has a launchable extension
+        let exact = Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                WINDOWS_LAUNCHABLE
+                    .iter()
+                    .any(|launchable| launchable[1..].eq_ignore_ascii_case(ext))
+            });
+        // an empty PATH entry would mean the current directory, which the
+        // std resolver never searches
+        return dirs
+            .filter(|dir| !dir.as_ref().as_os_str().is_empty())
+            .find_map(|dir| {
+                let dir = dir.as_ref();
+                let exact = exact.then(|| dir.join(name));
+                exact
+                    .into_iter()
+                    .chain(
+                        extensions
+                            .iter()
+                            .map(|ext| dir.join(format!("{name}{ext}"))),
+                    )
+                    .find(|path| is_executable(path))
+            });
+    }
+    dirs.map(|dir| dir.as_ref().join(name))
+        .find(|path| is_executable(path))
+}
 
-        if cfg!(windows) {
-            let candidate = dir.join(format!("{name}.exe"));
-            return is_executable(&candidate).then_some(candidate);
-        }
-
-        None
+pub(crate) fn command_on_path(name: &str) -> Option<Command> {
+    let path = find_on_path(name)?;
+    Some(if cfg!(windows) {
+        let mut command = Command::new(path);
+        // stop cmd.exe inside .cmd shims (npm.cmd falls back to a bare `node`)
+        // from running a planted file in the current directory
+        command.env("NoDefaultCurrentDirectoryInExePath", "1");
+        command
+    } else {
+        Command::new(name)
     })
+}
+
+pub(crate) fn command(name: &str) -> Result<Command> {
+    if cfg!(windows) {
+        return command_on_path(name).ok_or_else(|| GitxError::MissingToolchain(name.to_string()));
+    }
+    Ok(Command::new(name))
 }
 
 #[cfg(unix)]

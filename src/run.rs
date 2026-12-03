@@ -127,8 +127,8 @@ fn runtime_command(runtime: &str) -> Result<Command> {
     };
 
     for candidate in candidates {
-        if toolchain::exists_on_path(candidate) {
-            return Ok(Command::new(candidate));
+        if let Some(command) = toolchain::command_on_path(candidate) {
+            return Ok(command);
         }
     }
 

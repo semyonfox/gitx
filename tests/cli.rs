@@ -1051,6 +1051,68 @@ fn search_help_exposes_device_and_catalog_controls() {
         .stdout(predicate::str::contains("flatpak"));
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_package_manager_shims_work_for_exec_and_global_search() {
+    let project = tempfile::tempdir().unwrap();
+    let cache_dir = project.path().join("cache");
+    let bin = project.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    seed_cached_package(&cache_dir, "demo", "1.2.3");
+
+    // npm ships a shell script with the same base name
+    std::fs::write(bin.join("npm"), "#!/bin/sh\n").unwrap();
+    std::fs::write(bin.join("npm.exe"), "").unwrap();
+    std::fs::write(
+        bin.join("npm.cmd"),
+        concat!(
+            "@echo off\r\n",
+            "if \"%~1\"==\"--version\" goto version\r\n",
+            "if \"%~1\"==\"config\" goto prefix\r\n",
+            "if \"%~1\"==\"exec\" goto exec\r\n",
+            "if \"%~1\"==\"ls\" goto list\r\n",
+            "exit /b 1\r\n",
+            ":version\r\necho 12.2.1\r\nexit /b 0\r\n",
+            ":prefix\r\necho %GITX_TEST_PREFIX%\r\nexit /b 0\r\n",
+            ":exec\r\necho npm shim ran\r\nexit /b 0\r\n",
+            ":list\r\n",
+            "echo {\"dependencies\":{\"demo\":{\"version\":\"1.2.3\"}}}\r\n",
+            "exit /b 0\r\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(bin.join("pnpm.bat"), "@echo pnpm shim ran\r\n").unwrap();
+
+    let gitx = || {
+        let mut command = Command::cargo_bin("gitx").unwrap();
+        command
+            .current_dir(project.path())
+            .env("GITX_CACHE_DIR", &cache_dir)
+            .env("GITX_TEST_PREFIX", project.path())
+            .env("PATH", "bin");
+        command
+    };
+
+    gitx()
+        .env("PATHEXT", ".CMD;.EXE")
+        .args(["exec", "demo@1.2.3", "--backend", "npm", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("npm shim ran"));
+    gitx()
+        .env_remove("PATHEXT")
+        .args(["exec", "demo@1.2.3", "--backend", "pnpm", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("pnpm shim ran"));
+    gitx()
+        .env("PATHEXT", ".CMD;.EXE")
+        .args(["search", "demo", "--source", "npm-global", "--details", "1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Source: npm global package"));
+}
+
 #[test]
 fn remote_catalog_adapters_return_provider_details_and_actions() {
     assert_remote_catalog_search(

@@ -2,7 +2,6 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -547,7 +546,7 @@ fn run_git_command(
     context: &str,
     empty_global_config: Option<&Path>,
 ) -> Result<String> {
-    let mut command = Command::new("git");
+    let mut command = toolchain::command("git")?;
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
