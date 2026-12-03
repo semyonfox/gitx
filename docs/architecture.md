@@ -56,6 +56,7 @@ Forgejo shorthand forms that become generic Git sources:
 | Gitea or Forgejo | `gitea:host[:port][/subpath]/owner/repo@ref`, `forgejo:http://host/owner/repo#commit` | The last two segments are the repository and the rest is the instance. Expands to its Git URL, HTTPS unless `http://` is written |
 | Git | A recognized Git URL, optionally ending in `.git@ref` or `.git#commit` | Uses the supplied remote |
 | npm | `npm:package`, `npm:package@version`, including scoped names | Resolves against the public npm registry |
+| npm tarball | `https://host/tool.tgz`, optionally pinned as `https://host/tool.tgz#sha512-...` | Downloads over HTTPS, reads the tarball's `package.json`, and hands the verified cached file to the backend. A pinned tarball that is already cached runs without network access |
 
 The separators are implemented, not provisional: `@name` is a named Git ref
 and `#hex` is a commit. A missing Git ref resolves `HEAD`. Bare package names

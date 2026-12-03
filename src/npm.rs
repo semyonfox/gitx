@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -10,6 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    artifact,
     cache::CachePaths,
     catalog::{Compatibility, CompatibilityStatus, HostPlatform},
     display::terminal_safe,
@@ -42,9 +43,17 @@ pub struct PackageRunRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageSpec {
-    pub name: String,
-    pub requested: Option<String>,
+pub enum PackageSpec {
+    Registry {
+        name: String,
+        requested: Option<String>,
+    },
+    /// An https tarball, optionally pinned as `<url>#sha512-...` so a cached
+    /// copy can run without touching the network.
+    Tarball {
+        url: String,
+        integrity: Option<String>,
+    },
 }
 
 /// A package candidate available from the public registry or GitX's local
@@ -118,10 +127,12 @@ struct PackageVersion {
     optional_dependencies: Option<HashMap<String, String>>,
     #[serde(rename = "peerDependencies")]
     peer_dependencies: Option<HashMap<String, String>>,
+    // a tarball's own package.json has no `dist`
+    #[serde(default)]
     dist: PackageDist,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct PackageDist {
     tarball: Option<String>,
     integrity: Option<String>,
@@ -196,6 +207,9 @@ struct ResolvedPackage {
     version: PackageVersion,
     requested_was_mutable: bool,
     cache_status: ResolutionCacheStatus,
+    /// verified copy of a tarball source, handed to the backend instead of
+    /// the URL so it runs exactly the bytes the preflight described
+    local_tarball: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +229,8 @@ enum ResolutionCacheStatus {
         previous: String,
         current: String,
     },
+    TarballCached,
+    TarballDownloaded,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -484,6 +500,8 @@ pub struct PackageInspection {
     pub requirements: Vec<String>,
     pub compatibility: Compatibility,
     pub integrity: Option<String>,
+    /// spec that reproduces exactly this resolution, without the `npm:` prefix
+    pub pinned: String,
     pub was_mutable: bool,
     pub has_deny_findings: bool,
     pub warnings: Vec<String>,
@@ -513,6 +531,7 @@ pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
         requirements: engine_requirements(&resolved.version),
         compatibility: package_compatibility(&resolved.version, &HostPlatform::detect()),
         integrity: resolved.version.dist.integrity.clone(),
+        pinned: resolved.pinned_spec(),
         was_mutable: resolved.requested_was_mutable,
         has_deny_findings,
         warnings,
@@ -526,6 +545,10 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         return Err(GitxError::NpmResolution(
             "package spec cannot be empty or contain control characters".to_string(),
         ));
+    }
+
+    if input.starts_with("https://") || input.starts_with("http://") {
+        return parse_tarball_spec(input);
     }
 
     let version_separator = input.rfind('@').filter(|index| *index > 0);
@@ -568,56 +591,147 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         }
     }
 
-    Ok(PackageSpec {
+    Ok(PackageSpec::Registry {
         name: name.to_string(),
         requested,
     })
 }
 
-fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPackage> {
-    let requested = spec.requested.as_deref().unwrap_or("latest");
-    report::step(format!("Resolving npm package {}@{requested}", spec.name));
+fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
+    let (url, integrity) = match input.rsplit_once('#') {
+        Some((url, fragment)) => (url, Some(fragment)),
+        None => (input, None),
+    };
 
-    if spec.requested.is_some()
-        && let Some(version) = read_version_cache(paths, &spec.name, requested)?
-    {
+    let parsed = reqwest::Url::parse(url).map_err(|error| {
+        GitxError::NpmResolution(format!("tarball URL `{url}` is invalid: {error}"))
+    })?;
+    if parsed.scheme() != "https" {
+        return Err(GitxError::NpmResolution(format!(
+            "tarball URL `{url}` must use https"
+        )));
+    }
+
+    if let Some(integrity) = integrity {
+        if !integrity.starts_with("sha512-") {
+            return Err(GitxError::NpmResolution(format!(
+                "tarball pin `#{integrity}` must be a sha512 integrity like `#sha512-...`"
+            )));
+        }
+        artifact::integrity_sha512_hex(integrity)?;
+    }
+
+    Ok(PackageSpec::Tarball {
+        url: url.to_string(),
+        integrity: integrity.map(str::to_string),
+    })
+}
+
+fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPackage> {
+    match spec {
+        PackageSpec::Registry { name, requested } => {
+            resolve_registry_package(paths, spec, name, requested.as_deref())
+        }
+        PackageSpec::Tarball { url, integrity } => {
+            resolve_tarball(paths, spec, url, integrity.as_deref())
+        }
+    }
+}
+
+fn resolve_tarball(
+    paths: &CachePaths,
+    spec: &PackageSpec,
+    url: &str,
+    integrity: Option<&str>,
+) -> Result<ResolvedPackage> {
+    report::step(format!("Resolving package tarball {url}"));
+    let pinned = integrity.is_some();
+
+    let (path, integrity, cache_status) = match integrity {
+        Some(integrity) => {
+            let cached = artifact::tarball_path(paths.root(), integrity)?.exists();
+            let path = artifact::ensure_tarball(paths.root(), url, integrity)?;
+            let status = if cached {
+                ResolutionCacheStatus::TarballCached
+            } else {
+                ResolutionCacheStatus::TarballDownloaded
+            };
+            (path, integrity.to_string(), status)
+        }
+        None => {
+            let (path, integrity) = artifact::download_unpinned_tarball(paths.root(), url)?;
+            (path, integrity, ResolutionCacheStatus::TarballDownloaded)
+        }
+    };
+
+    let manifest = artifact::read_package_json(&path)?;
+    let mut version: PackageVersion =
+        serde_json::from_slice(&manifest).map_err(|source| GitxError::Json {
+            context: format!("decoding package.json from tarball {url}"),
+            source,
+        })?;
+    // only gitx's own view of the download is trusted for these
+    version.dist = PackageDist {
+        tarball: Some(url.to_string()),
+        integrity: Some(integrity),
+        ..PackageDist::default()
+    };
+
+    Ok(ResolvedPackage {
+        spec: spec.clone(),
+        version,
+        requested_was_mutable: !pinned,
+        cache_status,
+        local_tarball: Some(path),
+    })
+}
+
+fn resolve_registry_package(
+    paths: &CachePaths,
+    spec: &PackageSpec,
+    name: &str,
+    requested: Option<&str>,
+) -> Result<ResolvedPackage> {
+    let pinned = requested.is_some();
+    let requested = requested.unwrap_or("latest");
+    report::step(format!("Resolving npm package {name}@{requested}"));
+
+    if pinned && let Some(version) = read_version_cache(paths, name, requested)? {
         report::detail(format!(
-            "Using cached exact metadata for {}@{requested}",
-            spec.name
+            "Using cached exact metadata for {name}@{requested}"
         ));
-        validate_package_version(&version, &spec.name, requested)?;
+        validate_package_version(&version, name, requested)?;
         return Ok(ResolvedPackage {
             spec: spec.clone(),
             version,
             requested_was_mutable: false,
             cache_status: ResolutionCacheStatus::ExactHit,
+            local_tarball: None,
         });
     }
 
-    if spec.requested.is_some()
+    if pinned
         && looks_like_exact_version(requested)
-        && let Some(version) = fetch_exact_version(&spec.name, requested)?
+        && let Some(version) = fetch_exact_version(name, requested)?
     {
-        report::detail(format!(
-            "Fetched exact metadata for {}@{requested}",
-            spec.name
-        ));
-        validate_package_version(&version, &spec.name, requested)?;
+        report::detail(format!("Fetched exact metadata for {name}@{requested}"));
+        validate_package_version(&version, name, requested)?;
         write_version_cache(paths, &version)?;
         return Ok(ResolvedPackage {
             spec: spec.clone(),
             version,
             requested_was_mutable: false,
             cache_status: ResolutionCacheStatus::ExactFetched,
+            local_tarball: None,
         });
     }
 
-    let previous_tags = read_tag_cache(paths, &spec.name)?;
+    let previous_tags = read_tag_cache(paths, name)?;
     let previous_tag_target = previous_tags
         .as_ref()
         .and_then(|cache| cache.tags.get(requested))
         .cloned();
-    let metadata = fetch_metadata(paths, &spec.name)?;
+    let metadata = fetch_metadata(paths, name)?;
 
     let (resolved_version, requested_was_mutable) = if let Some(version) =
         metadata.dist_tags.get(requested)
@@ -627,8 +741,7 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         (requested.to_string(), false)
     } else {
         return Err(GitxError::NpmResolution(format!(
-            "`{}` does not have version or dist-tag `{requested}`; npm semver ranges are not implemented yet",
-            spec.name
+            "`{name}` does not have version or dist-tag `{requested}`; npm semver ranges are not implemented yet"
         )));
     };
 
@@ -638,14 +751,13 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         .cloned()
         .ok_or_else(|| {
             GitxError::NpmResolution(format!(
-                "metadata for `{}` points to missing version `{resolved_version}`",
-                spec.name
+                "metadata for `{name}` points to missing version `{resolved_version}`"
             ))
         })?;
-    validate_package_version(&version, &spec.name, &resolved_version)?;
+    validate_package_version(&version, name, &resolved_version)?;
 
     let cache_status = if requested_was_mutable {
-        write_tag_cache(paths, &spec.name, &metadata.dist_tags)?;
+        write_tag_cache(paths, name, &metadata.dist_tags)?;
 
         match previous_tag_target {
             Some(previous) if previous == version.version => ResolutionCacheStatus::TagRefreshed {
@@ -673,7 +785,31 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         version,
         requested_was_mutable,
         cache_status,
+        local_tarball: None,
     })
+}
+
+impl ResolvedPackage {
+    /// what the backend installs: the verified local file for tarball
+    /// sources, otherwise the exact registry version
+    fn backend_spec(&self) -> String {
+        match &self.local_tarball {
+            Some(path) => path.display().to_string(),
+            None => format!("{}@{}", self.version.name, self.version.version),
+        }
+    }
+
+    fn pinned_spec(&self) -> String {
+        match &self.spec {
+            PackageSpec::Tarball { url, .. } => format!(
+                "{url}#{}",
+                self.version.dist.integrity.as_deref().unwrap_or_default()
+            ),
+            PackageSpec::Registry { .. } => {
+                format!("{}@{}", self.version.name, self.version.version)
+            }
+        }
+    }
 }
 
 fn fetch_metadata(paths: &CachePaths, package: &str) -> Result<PackageMetadata> {
@@ -1172,12 +1308,17 @@ fn metadata_warnings(resolved: &[ResolvedPackage]) -> Vec<String> {
 
     for package in resolved {
         if package.requested_was_mutable {
-            warnings.push(format!(
-                "`{}@{}` resolved through a mutable dist-tag; exact version is {}",
-                package.spec.name,
-                package.spec.requested.as_deref().unwrap_or("latest"),
-                package.version.version
-            ));
+            warnings.push(match &package.spec {
+                PackageSpec::Registry { name, requested } => format!(
+                    "`{name}@{}` resolved through a mutable dist-tag; exact version is {}",
+                    requested.as_deref().unwrap_or("latest"),
+                    package.version.version
+                ),
+                PackageSpec::Tarball { url, .. } => format!(
+                    "tarball `{url}` is not pinned and could change; pin it as `{}`",
+                    package.pinned_spec()
+                ),
+            });
         }
 
         warnings.extend(scan_package_metadata(&package.version).warning_lines());
@@ -1286,10 +1427,7 @@ fn run_with_npm(
         command.arg("--dangerously-allow-all-scripts");
     }
     for package in resolved {
-        command.arg(format!(
-            "--package={}@{}",
-            package.version.name, package.version.version
-        ));
+        command.arg(format!("--package={}", package.backend_spec()));
     }
     command.arg("--").arg(command_name).args(&request.args);
     command.env("npm_config_cache", paths.npm_backend_cache_dir());
@@ -1319,15 +1457,11 @@ fn run_with_bun(
     command.env("BUN_INSTALL_CACHE_DIR", paths.npm_backend_cache_dir());
 
     if request.packages.is_empty() {
-        let package = &resolved[0].version;
-        command.arg(format!("{}@{}", package.name, package.version));
+        command.arg(resolved[0].backend_spec());
     } else {
         command
             .arg("--package")
-            .arg(format!(
-                "{}@{}",
-                resolved[0].version.name, resolved[0].version.version
-            ))
+            .arg(resolved[0].backend_spec())
             .arg(command_name);
     }
 
@@ -1356,14 +1490,10 @@ fn run_with_pnpm(
     }
 
     if request.packages.is_empty() {
-        let package = &resolved[0].version;
-        command.arg(format!("{}@{}", package.name, package.version));
+        command.arg(resolved[0].backend_spec());
     } else {
         for package in resolved {
-            command.arg("--package").arg(format!(
-                "{}@{}",
-                package.version.name, package.version.version
-            ));
+            command.arg("--package").arg(package.backend_spec());
         }
         command.arg(command_name);
     }
@@ -1587,6 +1717,8 @@ impl ResolutionCacheStatus {
             } => {
                 format!("dist-tag `{tag}` moved {previous} -> {current}")
             }
+            ResolutionCacheStatus::TarballCached => "pinned tarball cache hit".to_string(),
+            ResolutionCacheStatus::TarballDownloaded => "tarball downloaded and hashed".to_string(),
         }
     }
 }
@@ -1616,7 +1748,7 @@ mod tests {
     fn parses_unscoped_package_spec() {
         assert_eq!(
             parse_package_spec("prettier@3.6.2").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "prettier".to_string(),
                 requested: Some("3.6.2".to_string())
             }
@@ -1627,7 +1759,7 @@ mod tests {
     fn parses_scoped_package_spec() {
         assert_eq!(
             parse_package_spec("@eslint/js@9.30.0").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
                 requested: Some("9.30.0".to_string())
             }
@@ -1638,11 +1770,40 @@ mod tests {
     fn parses_scoped_package_without_version() {
         assert_eq!(
             parse_package_spec("@eslint/js").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
                 requested: None
             }
         );
+    }
+
+    #[test]
+    fn parses_https_tarball_specs_with_optional_sha512_pin() {
+        let url = "https://example.com/@scope/tool-1.0.0.tgz";
+        assert_eq!(
+            parse_package_spec(url).unwrap(),
+            PackageSpec::Tarball {
+                url: url.to_string(),
+                integrity: None
+            }
+        );
+
+        let pin = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
+        assert_eq!(
+            parse_package_spec(&format!("npm:{url}#{pin}")).unwrap(),
+            PackageSpec::Tarball {
+                url: url.to_string(),
+                integrity: Some(pin.to_string())
+            }
+        );
+
+        for input in [
+            "http://example.com/tool-1.0.0.tgz",
+            "https://example.com/tool-1.0.0.tgz#v1.0.0",
+            "https://example.com/tool-1.0.0.tgz#sha512-short",
+        ] {
+            assert!(parse_package_spec(input).is_err(), "{input}");
+        }
     }
 
     #[test]

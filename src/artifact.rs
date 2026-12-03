@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -13,6 +13,7 @@ use crate::{
 };
 
 const SHA512_LEN: usize = 64;
+const MAX_PACKAGE_JSON_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportOutcome {
@@ -63,6 +64,89 @@ pub fn ensure_tarball(
     persist_verified(temporary, &path, integrity)?;
 
     Ok(path)
+}
+
+/// Download a tarball nobody has pinned yet and cache it under the sha512 of
+/// what actually arrived. Returns the cached path and its SRI integrity.
+pub fn download_unpinned_tarball(
+    cache_root: impl AsRef<Path>,
+    tarball_url: &str,
+) -> Result<(PathBuf, String)> {
+    let parent = cache_root.as_ref().join("npm").join("tarballs");
+    fs::create_dir_all(&parent).map_err(|source| GitxError::Io {
+        context: format!("creating artifact cache directory {}", parent.display()),
+        source,
+    })?;
+
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(&parent).map_err(|source| GitxError::Io {
+            context: format!("creating temporary tarball in {}", parent.display()),
+            source,
+        })?;
+    let temporary_path = temporary.path().to_path_buf();
+    download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|source| GitxError::Io {
+            context: format!("syncing temporary tarball {}", temporary_path.display()),
+            source,
+        })?;
+    let digest = fs::File::open(&temporary_path)
+        .and_then(|mut file| sha512_reader(&mut file))
+        .map_err(|source| GitxError::Io {
+            context: format!("hashing tarball {}", temporary_path.display()),
+            source,
+        })?;
+    let integrity = format!("sha512-{}", STANDARD.encode(digest));
+    let path = tarball_path(cache_root, &integrity)?;
+    persist_verified(temporary, &path, &integrity)?;
+
+    Ok((path, integrity))
+}
+
+/// Read `package.json` from an npm-style tarball. npm packs everything under
+/// one top-level folder, usually `package/`, and ignores its name.
+pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
+    let tarball = tarball.as_ref();
+    let io_error = |source| GitxError::Io {
+        context: format!("reading package.json from tarball {}", tarball.display()),
+        source,
+    };
+    let file = fs::File::open(tarball).map_err(io_error)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+
+    for entry in archive.entries().map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let entry_path = entry.path().map_err(io_error)?.into_owned();
+        let mut components = entry_path
+            .components()
+            .filter(|component| !matches!(component, Component::CurDir));
+        let is_manifest = matches!(components.next(), Some(Component::Normal(_)))
+            && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
+            && components.next().is_none();
+        if !is_manifest {
+            continue;
+        }
+
+        if entry.size() > MAX_PACKAGE_JSON_BYTES {
+            return Err(GitxError::Message(format!(
+                "package.json in {} is larger than {MAX_PACKAGE_JSON_BYTES} bytes",
+                tarball.display()
+            )));
+        }
+        let mut body = Vec::new();
+        entry
+            .take(MAX_PACKAGE_JSON_BYTES)
+            .read_to_end(&mut body)
+            .map_err(io_error)?;
+        return Ok(body);
+    }
+
+    Err(GitxError::Message(format!(
+        "tarball {} has no top-level package.json",
+        tarball.display()
+    )))
 }
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
@@ -185,6 +269,14 @@ fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Resul
             context: format!("downloading tarball {tarball_url}"),
             source,
         })?;
+    // reqwest follows redirects across schemes, so an https download could
+    // otherwise finish over plain http
+    if tarball_url.starts_with("https://") && response.url().scheme() != "https" {
+        return Err(GitxError::Message(format!(
+            "refusing tarball {tarball_url}: it redirected to non-https {}",
+            response.url()
+        )));
+    }
 
     report::step("Downloading a package tarball into the GitX cache");
     let total = response.content_length();
