@@ -37,20 +37,20 @@ GitX creates this layout:
 | Git snapshot | SHA-256 remote key plus full commit hash | `inspect`, `run`, and Git installs |
 | npm tag record | Package name, containing tag-to-version pointers | Detecting and reporting tag movement |
 | npm version record | Package name plus exact version | Exact package inspection and execution preflight |
-| npm tarball | SHA-512 integrity digest | `cache import` and artifact library functions only |
+| npm tarball | SHA-512 integrity digest | `gitx exec`, which hands the verified file to npm or pnpm, and `cache import` |
 | Backend cache | Backend-defined | Delegated npm and pnpm execution |
 
-The tarball and backend caches are separate. `gitx exec` does not extract or run
-from `npm/tarballs`; the selected package manager still materializes the
-dependency graph in its own format.
+The tarball and backend caches are separate. `gitx exec` passes the verified
+file in `npm/tarballs` to the package manager, which still fetches and lays out
+the dependency graph in its own format.
 
 ### Metadata semantics
 
 An explicit exact npm version can be served from its version record without a
 registry request. Omitted versions and dist-tags are mutable, so GitX refreshes
 registry metadata and updates their tag pointers. A tag pointer never becomes
-the identity of an artifact: execution is delegated with the exact version it
-resolved to.
+the identity of an artifact: execution is delegated with the verified tarball of the
+exact version it resolved to.
 
 The tag and version JSON files are resolution caches, not verified
 artifact content. They are keyed by package/version rather than by a digest.

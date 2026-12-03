@@ -377,10 +377,7 @@ npm-compatible registry, such as a mirror. The default is
 `$XDG_CACHE_HOME/gitx` or `~/.cache/gitx`. `cache clear` does not wipe normal
 npm, Bun, or pnpm caches. That boundary is deliberate.
 
-Delegated npm and pnpm runs receive cache settings below the GitX cache. Bun
-also receives a GitX cache path, but Bun may satisfy a package from its shared
-global cache. Treat a Bun package benchmark as warm unless it runs in a clean
-user or container.
+Delegated npm and pnpm runs receive cache settings below the GitX cache.
 
 ## `doctor` and `completion`
 
