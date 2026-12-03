@@ -5,19 +5,19 @@ action. It never installs, builds, opens a browser, or runs a selected result.
 
 ## Search order and latency
 
-The order is deliberate. It is not a claim that every provider is faster than
-the next one.
+This is the order results appear in. It is not a claim that every provider is
+faster than the next one, and remote requests start first so they overlap the
+local reads.
 
 1. GitX reads its own local state first: managed installs, the selected
    project's `node_modules/.bin`, and exact-version package records.
-2. It reads available device catalogs next. Up to four fixed package-manager
-   commands run at once, each has a five-second limit, and none asks its
-   package manager to refresh data. Results keep source order, not completion
-   order.
+2. It reads available device catalogs next. Each package-manager command runs
+   in its own worker with a five-second limit, and none asks its package
+   manager to refresh data. Results keep source order, not completion order.
 3. An explicitly selected user catalog runs after the built-in device sources.
    It is never part of the default search.
-4. Remote providers run in batches of four. Each request has a 15-second total
-   timeout and a 10-second connect timeout.
+4. Remote providers all run at once. Each
+   request has a 15-second total timeout and a 10-second connect timeout.
 
 The default sources begin with the available device sources, then use `npm`,
 `bun`, `github`, `gitlab`, and `codeberg`. On an Arch-based Linux host, `aur`

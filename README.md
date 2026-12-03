@@ -41,8 +41,8 @@ appear on the [release page](https://github.com/semyonfox/gitx/releases).
 ## Quick start
 
 Remote Git sources require `git`, and execution requires the runtime declared
-by the tool. Package mode delegates materialization to an installed npm, Bun,
-or pnpm backend.
+by the tool. Package mode delegates materialization to an installed npm or pnpm
+backend.
 
 From this repository:
 
@@ -153,9 +153,8 @@ cargo test --all-targets --locked
 | [CLI Guide](docs/cli-guide.md) | Complete command tree, every option, source selection, cache boundary, and common workflows |
 | [Catalog Search](docs/catalogs.md) | Providers, Bun registry selection, platform compatibility, update checks, and planned adapters |
 | [Current Roadmap](docs/phase-1-roadmap.md) | Ordered implementation milestones and acceptance criteria |
-| [Repository Audit](docs/repository-audit-2026-08-20.md) | Verified state, completed hardening, remaining findings, and recommended next work |
+| [Repository Audit](docs/repository-audit-2026-12-03.md) | Latest audit findings, what was fixed and what was deferred |
 | [Timing Report](docs/benchmark-2026-08-20.md) | Measured GitX overhead against native package managers and provider searches |
-| [Archived MVP Timeline](docs/mvp-timeline.md) | Historical six-week proposal; not current status |
 | [Cache and CDN Design](docs/cdn-cache.md) | Implemented local cache and proposed remote cache |
 | [Deferred Idea Bank](docs/idea-bank.md) | Unscheduled product ideas and open questions |
 | [Example Manifest](examples/gitx.toml) | Annotated-by-example `gitx.toml` shape |

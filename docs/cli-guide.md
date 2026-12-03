@@ -242,8 +242,8 @@ run it.
 | `--format text|json` | Human-readable output or schema-version-2 JSON. |
 
 The default search begins with device state, then queries npm, the Bun-selected
-registry, GitHub, GitLab, Codeberg, and the AUR on Arch Linux. GitX runs at
-most four device providers and four remote providers at once. It keeps the
+registry, GitHub, GitLab, Codeberg, and the AUR on Arch Linux. GitX starts
+the remote providers first and runs every provider in parallel. It keeps the
 display order stable by source priority, so parallel work does not scramble
 the results. With `-v`, GitX names each remote source as it starts. With
 `-vv`, it also reports source-level completion counts.
@@ -377,10 +377,7 @@ npm-compatible registry, such as a mirror. The default is
 `$XDG_CACHE_HOME/gitx` or `~/.cache/gitx`. `cache clear` does not wipe normal
 npm, Bun, or pnpm caches. That boundary is deliberate.
 
-Delegated npm and pnpm runs receive cache settings below the GitX cache. Bun
-also receives a GitX cache path, but Bun may satisfy a package from its shared
-global cache. Treat a Bun package benchmark as warm unless it runs in a clean
-user or container.
+Delegated npm and pnpm runs receive cache settings below the GitX cache.
 
 ## `doctor` and `completion`
 
@@ -403,4 +400,4 @@ delegation to the selected package manager. Windows-native shims, configured
 private registries for package execution, range resolution, tarball file
 scanning, and direct execution from GitX-owned artifacts are still unfinished.
 
-For the implementation detail and provider notes, read [Package execution](runner-compatibility.md), [Catalog search](catalogs.md), and the [repository audit](repository-audit-2026-08-20.md).
+For the implementation detail and provider notes, read [Package execution](runner-compatibility.md), [Catalog search](catalogs.md), and the [repository audit](repository-audit-2026-12-03.md).

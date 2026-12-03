@@ -14,7 +14,7 @@ storage and the proposed CDN are documented in
 | Capability | Status | Current behavior |
 | --- | --- | --- |
 | Repo-native `gitx run` | Implemented | Runs a schema-1 `gitx.toml` entrypoint from a local directory or commit snapshot |
-| npm `gitx exec` | Implemented, delegated | Resolves and scans metadata, then calls npm, bunx, or pnpm with an exact version |
+| npm `gitx exec` | Implemented, delegated | Resolves and scans metadata, then hands the verified tarball to npm or pnpm (bunx is refused) |
 | `gitx run npm:...` | Implemented | Routes to the same package path as `gitx exec` |
 | `gitx search` | Implemented | Combines installed tools, project bins, exact-version cache records, and npm; selection prints commands but does not execute |
 | Persistent install, update, and remove | Implemented, basic | Writes POSIX shell shims pinned to an npm version or Git commit; updates are explicit |
@@ -275,12 +275,13 @@ implemented.
 Package execution currently uses three different cache concepts:
 
 - exact-version metadata and mutable dist-tag records owned by GitX;
-- backend caches populated by npm, bunx, or pnpm; and
-- a GitX-owned SHA-512 tarball store populated only by explicit cache import or
-  library-level download primitives.
+- backend caches populated by npm or pnpm; and
+- a GitX-owned SHA-512 tarball store, filled by `gitx exec` downloads and by
+  explicit cache import.
 
-The tarball store is not an execution source yet. Git commit snapshots are
-already reused for repo runs. The precise layout, integrity rules, and CDN
+npm or pnpm runs the package from the verified tarball in that store, but
+still fetches its dependencies from the registry. Git commit snapshots are
+reused for repo runs. The precise layout, integrity rules, and CDN
 proposal are in [CDN cache design](cdn-cache.md).
 
 ## Remaining work
