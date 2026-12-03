@@ -6,7 +6,7 @@ GitX is a local-first CLI for inspecting and running tools from Git repositories
 
 ## Why GitX?
 
-Git makes source history, authorship, review, tags, and private-repository access visible. NPX makes one-off tools convenient. GitX combines those strengths: resolve a source to an immutable identity, show what will run, cache it, and then execute only after the preflight policy allows it.
+Git makes source history, authorship, review, tags, and private-repository access visible. NPX makes one-off tools convenient. GitX combines those strengths: resolve a source to an exact identity, show what will run, cache it, and then execute only after the preflight policy allows it.
 
 The Git-native workflow is the product's core:
 

@@ -18,7 +18,7 @@ use super::store::{
 };
 
 /// Re-resolve the source originally used for an installed tool and replace its
-/// immutable pin only when the resolved identity changed.
+/// pin only when the resolved identity changed.
 pub fn update(name: &str, check: bool, yes: bool) -> Result<String> {
     let outcome = update_one(name, check, yes)?;
     Ok(render_update_detail(&outcome, check))
@@ -192,7 +192,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     }
 
     if outcome.pin_changed || outcome.shim_changed {
-        report::step("Writing the new immutable pin and shim");
+        report::step("Writing the new pin and shim");
         replace_record_and_shim(&paths, &next, &previous_record_body)?;
     } else {
         report::step("Refreshing managed install metadata");

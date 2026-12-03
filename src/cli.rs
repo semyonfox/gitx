@@ -83,7 +83,7 @@ enum Command {
 
     /// Install a source as a persistent GitX-managed shim.
     #[command(
-        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim replays that consent for the immutable pin."
+        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim then runs with --yes and never asks again. It trusts the registry to keep serving the same tarball for the pinned npm version, and the cached Git snapshot to stay as it was fetched."
     )]
     Install(InstallCommand),
 

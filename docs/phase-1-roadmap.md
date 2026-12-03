@@ -80,7 +80,7 @@ Exit condition: a pinned package can be resolved, verified, materialized, scanne
 - Add hermetic Git-update, interrupted-replacement, and failed-install rollback coverage.
 - Implement Windows-native shims while preserving explicit update semantics.
 
-Exit condition: every managed command points to an immutable recorded target, updates are explicit, and interrupted operations do not leave partial installs.
+Exit condition: every managed command points to an exact recorded target whose bytes GitX checks before each run, updates are explicit, and interrupted operations do not leave partial installs.
 
 ### 5. Make The Security Contract Honest And Enforceable
 

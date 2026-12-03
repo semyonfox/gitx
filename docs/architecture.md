@@ -77,7 +77,7 @@ matching ref. GitX then:
    the snapshot into place; and
 6. writes a `.complete` JSON marker beside it.
 
-Commit prefixes must contain at least seven hexadecimal characters. Remote
+Commit pins must be the full 40-character hash. Remote
 directories use a SHA-256 key so distinct transports cannot collide, and the
 final snapshot directory always uses the full 40-character commit hash.
 

@@ -22,7 +22,7 @@ After that, the robustness bugs, then speed, then structure.
 | --- | --- | --- | --- | --- |
 | S1 | `ls-remote` tail matching lets `refs/heads/x/main`, `refs/tags/x/main` or `refs/heads/x/HEAD` win over the real ref | `git.rs` `resolve_ref` | F G O (all proved) | Keep only exact refnames: `HEAD` when asked for `HEAD`, otherwise `refs/tags/N^{}`, `refs/tags/N`, `refs/heads/N`, or the exact name when it starts with `refs/`. Error when a tag and a branch both match |
 | S2 | Tag resolution uses the abbreviated packument, which has no `scripts`, so the lifecycle and deny scan sees nothing. The script-less version is then cached as the exact version | `npm.rs` `fetch_metadata`, `write_version_cache` | F O S | After resolving a tag, fetch the full version document and scan and cache that. Read `hasInstallScript` and treat `true` with no `scripts` as a lifecycle finding. Never cache abbreviated data as an exact version |
-| S3 | `install` and `update` never build a preflight or ask, and shims bake in `--yes` | `install.rs` | F O | Build the same preflight as `run` and `exec`, show it, and call `confirm_if_needed`. Add `--yes` to `install` and `update`. Because the pin is immutable, the shim's `--yes` then only replays consent that was already given |
+| S3 | `install` and `update` never build a preflight or ask, and shims bake in `--yes` | `install.rs` | F O | Build the same preflight as `run` and `exec`, show it, and call `confirm_if_needed`. Add `--yes` to `install` and `update`. The shim's `--yes` then skips the prompt for a pin that was shown and accepted. The bytes behind that pin are not re-checked on each run, see Deferred |
 | S4 | npm exec honours the project `.npmrc` (registry, allow-scripts) and a checked-in `node_modules/.bin`, so it can run something other than what was inspected | `npm.rs` backend argv | O (proved) | Pin the registry on the command line and override script settings through `npm_config_*` env vars, which beat project config. Stop npm resolving the package from the project tree. Prove each against npm 12 with the fake registry repro before claiming it. If a vector cannot be closed, refuse when it is present |
 
 ### Security and correctness, medium
@@ -83,13 +83,16 @@ when git is missing.
 
 | Problem | Found by | Reason |
 | --- | --- | --- |
-| Cached snapshots are run in place and can rewrite themselves after the pin | O | Making snapshots read-only or running from a copy changes what tools may do at runtime. Needs a product decision |
+| Cached snapshots are run in place and can rewrite themselves after the pin. A Git shim then reruns the changed code with `--yes` | O, cross-review F G (Opus `fx/selfmod`: the tool rewrites `index.js` on its first run and the second run prints the mutated payload) | Making snapshots read-only or running from a copy changes what tools may do at runtime. Needs a product decision |
+| The npm half of the pin is not checked at run time. An npm shim runs `gitx exec <name>@<version> --yes` and npm fetches that version again, so a registry or `GITX_NPM_REGISTRY` mirror that serves a different tarball for the same version runs without a prompt once npm no longer has the old copy in its npx cache. `update` now catches a changed integrity, a shim run does not | cross-review F (fake registry `sbx/npm/mut`: the same `xr-probe@1.0.0` swapped for a tarball with a new postinstall, rechecked in the fix round: the shim ran the swapped code after the npx cache was cleared) | Needs the backend to run the verified tarball, deferred below. Help text and docs no longer call the pin immutable and say what the shim trusts |
 | The repo's own `[permissions]` decide whether gitx asks. First-run consent per commit | O | Product decision about the consent model |
 | Run the verified tarball instead of letting npm fetch, so the exact version cache cannot drift | O G | Backend redesign. S4 closes the proved vectors first |
 | Fork-only commits presented as `owner/repo` | O | Needs network to verify, GitHub-specific |
 | SHA-256 repositories | S | No users yet |
 | `cache import` should work offline from the npm cache alone | D | Feature gap, not a defect |
 | Windows `.cmd` shims in `exists_on_path`, `doctor` in parallel | S D | Cannot test Windows here, `doctor` is rare |
+| Remote search reads one page of 50 from GitHub and GitLab, so an exact match ranked past 50 by the forge never reaches GitX's ranking | cross-review | Paging costs extra requests on every search and needs a rate-limit budget |
+| `bunx` cannot be pinned to the inspected registry: it reuses `$TMPDIR/bunx-<uid>-<name>@<version>` from any earlier run, and `~/.bunfig.toml` scopes beat `BUN_CONFIG_REGISTRY` | cross-review G, proved in the fix round | `--backend bun` is refused until bunx can be pointed at a GitX-owned install dir and registry |
 
 ## Dropped
 

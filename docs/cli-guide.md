@@ -278,14 +278,30 @@ installs pin an exact version and integrity value. Git installs pin a commit.
 
 Before it writes anything, `install` prints an install preflight on standard
 error: the source, the pinned target, the shim name and path, the risk, and
-the same warnings `run` and `exec` would show. When there are warnings it asks
-`Install? [y/N]`. Without a terminal it refuses unless `--yes` is present. The
-shim itself passes `--yes`, which only replays that consent: the pin cannot
-change without `gitx update`. `update` prints the preflight for the new pin and
-asks the same way whenever the pin changes. A metadata-only change or a shim
-repair keeps the existing pin and does not ask.
+the same warnings `run` and `exec` would show, and for a Git tool its
+entrypoint and declared permissions. When there are warnings it asks
+`Install? [y/N]`. Without a terminal it refuses unless `--yes` is present.
 
-The shim calls the `gitx` that wrote it by its absolute path. The name `gitx`
+The shim itself passes `--yes`, so later runs never ask. The pin it passes
+cannot change without `gitx update`, but the bytes behind it are not
+re-checked on each run:
+
+- an npm shim runs `gitx exec <name>@<version>`, and npm downloads that version
+  from the registry again. It trusts the registry, or `GITX_NPM_REGISTRY`, to
+  keep serving the tarball whose integrity install recorded.
+- a Git shim runs `gitx run <remote>#<commit>` from the cached snapshot. It
+  trusts that snapshot to stay as it was fetched, and a tool can rewrite its
+  own snapshot.
+
+`update` prints the preflight and asks the same way whenever the pin changes,
+including when the same npm version now has a different integrity. Repairing a
+shim written before install asked for consent also shows the preflight and
+asks. A metadata-only change, or repairing a newer shim, keeps the existing
+pin and does not ask.
+
+The shim calls the `gitx` that wrote it by its absolute path, using the
+`PATH` entry when that is the same binary, so a Homebrew, Nix or mise upgrade
+keeps it working. The name `gitx`
 is reserved. When the repo or package picks a name that already runs something
 on your `PATH`, such as `git`, install refuses and asks for `--as NAME`. Passing
 `--as` with that same name shadows it on purpose. `remove` only deletes a shim

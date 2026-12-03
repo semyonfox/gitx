@@ -61,7 +61,7 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
 
     let source = parse_install_source(input)?;
 
-    report::step("Resolving the source to an immutable install record");
+    report::step("Resolving the source to an exact install record");
     let ResolvedInstall {
         mut record,
         warnings,
