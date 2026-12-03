@@ -26,7 +26,7 @@ CLI (`cli.rs`)
        -> cache exact-version and dist-tag records (`cache.rs`)
        -> scan package metadata (`scanner.rs`)
        -> confirmation gate
-       -> delegate execution to npm, bunx, or pnpm
+       -> delegate execution to npm or pnpm
 
 Search is a separate discovery path. It checks local installs, project bins,
 and cache records, then reads bounded on-device package catalogs before starting

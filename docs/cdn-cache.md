@@ -38,7 +38,7 @@ GitX creates this layout:
 | npm tag record | Package name, containing tag-to-version pointers | Detecting and reporting tag movement |
 | npm version record | Package name plus exact version | Exact package inspection and execution preflight |
 | npm tarball | SHA-512 integrity digest | `cache import` and artifact library functions only |
-| Backend cache | Backend-defined | Delegated npm, bunx, and pnpm execution |
+| Backend cache | Backend-defined | Delegated npm and pnpm execution |
 
 The tarball and backend caches are separate. `gitx exec` does not extract or run
 from `npm/tarballs`; the selected package manager still materializes the
