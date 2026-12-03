@@ -88,6 +88,17 @@ pub(crate) fn terminal_width() -> usize {
         .unwrap_or(100)
 }
 
+/// Cut `value` to `width` characters, marking the cut with `...`.
+pub(crate) fn truncate(value: &str, width: usize) -> String {
+    if value.chars().count() <= width {
+        return value.to_string();
+    }
+    if width <= 3 {
+        return value.chars().take(width).collect();
+    }
+    format!("{}...", value.chars().take(width - 3).collect::<String>())
+}
+
 pub(crate) fn visible_width(value: &str) -> usize {
     value.chars().count()
 }
@@ -195,7 +206,13 @@ pub(crate) fn shell_quote(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{shell_quote, terminal_safe};
+    use super::{shell_quote, terminal_safe, truncate};
+
+    #[test]
+    fn truncates_to_a_character_width() {
+        assert_eq!(truncate("download package", 9), "downlo...");
+        assert_eq!(truncate("download", 12), "download");
+    }
 
     #[test]
     fn escapes_terminal_control_characters() {

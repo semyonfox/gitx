@@ -72,9 +72,9 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
 
 /// A user-supplied ref name resolved to one exact refname on the remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedRef {
-    pub refname: String,
-    pub commit: String,
+struct ResolvedRef {
+    refname: String,
+    commit: String,
 }
 
 /// Resolve a named ref to a full commit hash with `git ls-remote`.
@@ -84,8 +84,7 @@ pub struct ResolvedRef {
 /// `HEAD` for `HEAD`, the name itself when it starts with `refs/`, otherwise a
 /// tag (peeled when annotated) or a branch. A name that is both a tag and a
 /// branch is refused rather than guessed.
-pub fn resolve_ref(remote: &str, name: &str) -> Result<ResolvedRef> {
-    validate_remote(remote)?;
+fn resolve_ref(remote: &str, name: &str) -> Result<ResolvedRef> {
     validate_ref_name(name)?;
     let candidates = exact_ref_candidates(name);
     let mut args = vec!["ls-remote", "--", remote];
@@ -337,15 +336,21 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         &["init", "--quiet"],
         "initializing fetch workspace",
     )?;
-    run_git(
-        Some(work),
-        &["remote", "add", "origin", remote],
-        "configuring fetch remote",
-    )?;
 
+    // fetching from the URL directly saves configuring a named remote, and a
+    // throwaway workspace has no use for git's automatic maintenance
     let by_commit = run_git(
         Some(work),
-        &["fetch", "--quiet", "--depth", "1", "origin", commit],
+        &[
+            "fetch",
+            "--quiet",
+            "--no-auto-gc",
+            "--depth",
+            "1",
+            "--",
+            remote,
+            commit,
+        ],
         &format!("fetching commit {commit} from {remote}"),
     );
 
@@ -358,7 +363,16 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
 
         run_git(
             Some(work),
-            &["fetch", "--quiet", "--depth", "1", "origin", name],
+            &[
+                "fetch",
+                "--quiet",
+                "--no-auto-gc",
+                "--depth",
+                "1",
+                "--",
+                remote,
+                name,
+            ],
             &format!("fetching ref `{name}` from {remote}"),
         )?;
         // an annotated tag fetches the tag object, so peel it to its commit
@@ -384,24 +398,14 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         ),
         source,
     })?;
+    // checking out the hash itself pins HEAD to it, so there is nothing
+    // left to read back
     run_git_isolated(
         Some(work),
-        &["checkout", "--quiet", "--detach", "FETCH_HEAD"],
+        &["checkout", "--quiet", "--detach", commit],
         "checking out fetched commit",
         &isolated_config,
     )?;
-
-    let checked_out = run_git(
-        Some(work),
-        &["rev-parse", "HEAD"],
-        "reading checked out commit",
-    )?;
-    if checked_out.trim() != commit {
-        return Err(GitxError::Message(format!(
-            "fetched commit {} does not match requested {commit}",
-            checked_out.trim()
-        )));
-    }
 
     Ok(())
 }
@@ -460,19 +464,25 @@ fn validate_remote(remote: &str) -> Result<()> {
     Ok(())
 }
 
+/// The rules of `git check-ref-format --allow-onelevel`, checked here so
+/// resolving a ref does not spawn git just to validate it, plus a ban on a
+/// leading `-` so a ref can never read as an option.
 fn validate_ref_name(name: &str) -> Result<()> {
-    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
-        return Err(GitxError::Message(format!("invalid git ref `{name}`")));
-    }
-
-    let output = Command::new("git")
-        .args(["check-ref-format", "--allow-onelevel", name])
-        .output()
-        .map_err(|source| GitxError::Io {
-            context: format!("validating git ref `{name}`"),
-            source,
-        })?;
-    if !output.status.success() {
+    let invalid = name.is_empty()
+        || name == "@"
+        || name.starts_with(['-', '/'])
+        || name.ends_with(['/', '.'])
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.chars().any(|character| {
+            character.is_ascii_control()
+                || matches!(character, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        || name
+            .split('/')
+            .any(|component| component.starts_with('.') || component.ends_with(".lock"));
+    if invalid {
         return Err(GitxError::Message(format!("invalid git ref `{name}`")));
     }
     Ok(())
@@ -545,7 +555,7 @@ fn git_activity_label(args: &[&str]) -> &'static str {
         Some("ls-remote") => "Resolving remote Git ref",
         Some("fetch") => "Fetching Git snapshot",
         Some("checkout") => "Checking out Git snapshot",
-        Some("init") | Some("remote") => "Preparing Git workspace",
+        Some("init") => "Preparing Git workspace",
         _ => "Checking Git snapshot",
     }
 }
@@ -554,7 +564,10 @@ fn git_activity_label(args: &[&str]) -> &'static str {
 mod tests {
     use std::{fs, path::Path, process::Command};
 
-    use super::{checkout_source, is_commit_dir_name, snapshot_marker_path, validate_remote};
+    use super::{
+        checkout_source, is_commit_dir_name, snapshot_marker_path, validate_ref_name,
+        validate_remote,
+    };
     use crate::{cache::CachePaths, source::Source};
 
     #[test]
@@ -562,6 +575,19 @@ mod tests {
         assert!(is_commit_dir_name(&"a".repeat(40)));
         assert!(!is_commit_dir_name("abc123"));
         assert!(!is_commit_dir_name(&"z".repeat(40)));
+    }
+
+    #[test]
+    fn validates_ref_names_like_git_check_ref_format() {
+        for valid in ["main", "v1.2.3", "refs/tags/v1", "feature/x", "HEAD"] {
+            assert!(validate_ref_name(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "", "@", "-x", "/main", "main/", "a..b", "a//b", "x@{1}", "a b", "a~1", "a^", "a:b",
+            "a?", "a*", "a[", "a\\b", ".hidden", "x/.y", "x.lock", "main.",
+        ] {
+            assert!(validate_ref_name(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

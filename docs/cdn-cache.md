@@ -26,7 +26,6 @@ GitX creates this layout:
   .gitx-cache-v1
   git/snapshots/<sha256-remote>/<full-commit>/
   git/snapshots/<sha256-remote>/<full-commit>.complete
-  npm/metadata/<package>.json
   npm/tags/<package>.json
   npm/versions/<package>/<version>.json
   npm/tarballs/sha512-<hex>.tgz
@@ -36,7 +35,6 @@ GitX creates this layout:
 | Area | Key | Current consumer |
 | --- | --- | --- |
 | Git snapshot | SHA-256 remote key plus full commit hash | `inspect`, `run`, and Git installs |
-| npm raw metadata | Package name | Dist-tag and non-exact resolution |
 | npm tag record | Package name, containing tag-to-version pointers | Detecting and reporting tag movement |
 | npm version record | Package name plus exact version | Exact package inspection and execution preflight |
 | npm tarball | SHA-512 integrity digest | `cache import` and artifact library functions only |
@@ -54,7 +52,7 @@ registry metadata and updates their tag pointers. A tag pointer never becomes
 the identity of an artifact: execution is delegated with the exact version it
 resolved to.
 
-The raw metadata and version JSON files are resolution caches, not verified
+The tag and version JSON files are resolution caches, not verified
 artifact content. They are keyed by package/version rather than by a digest.
 
 ### Verified tarball import
@@ -125,9 +123,9 @@ gitx cache remove <key>
 gitx cache clear
 ```
 
-`list` reports counts for npm metadata, tags, exact versions, tarballs, backend
-entries, and completed Git snapshots. `remove` can remove package metadata and
-version records, a remote's Git snapshots, or snapshots matching a commit
+`list` reports counts for npm tags, exact versions, tarballs, backend entries,
+and completed Git snapshots. `remove` can remove tag pointers and version
+records, a remote's Git snapshots, or snapshots matching a commit
 prefix. It does not map a package name back to and remove digest-keyed tarballs.
 `clear` deletes the entire selected cache root, but refuses filesystem roots,
 the user's home directory, the current directory, ancestors of the current

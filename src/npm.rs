@@ -269,6 +269,27 @@ struct ResolvedPackage {
     version: PackageVersion,
     requested_was_mutable: bool,
     cache_status: ResolutionCacheStatus,
+    // worked out once here, then read by warnings, the preflight and policy
+    scan: scanner::ScanReport,
+    compatibility: Compatibility,
+}
+
+impl ResolvedPackage {
+    fn new(
+        spec: &PackageSpec,
+        version: PackageVersion,
+        requested_was_mutable: bool,
+        cache_status: ResolutionCacheStatus,
+    ) -> Self {
+        Self {
+            spec: spec.clone(),
+            scan: scan_package_metadata(&version),
+            compatibility: package_compatibility(&version, &HostPlatform::detect()),
+            version,
+            requested_was_mutable,
+            cache_status,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -379,6 +400,10 @@ pub fn search_cached(query: &str) -> Result<Vec<PackageSearchMatch>> {
     }
 
     let normalized = query.trim().to_ascii_lowercase();
+    // JSON escapes quotes and backslashes, and a query with spaces can match
+    // across the name and keywords, so those queries skip the shortcut
+    let raw_prefilter =
+        !normalized.contains(['"', '\\']) && !normalized.contains(char::is_whitespace);
     let host = HostPlatform::detect();
     let mut matches = Vec::new();
     let versions_dir = paths.npm_versions_dir();
@@ -432,6 +457,11 @@ pub fn search_cached(query: &str) -> Result<Vec<PackageSearchMatch>> {
             let Ok(body) = fs::read_to_string(version_entry.path()) else {
                 continue;
             };
+            // the name, description and keywords all sit in the raw JSON, so a
+            // file that lacks the query anywhere cannot match and is not parsed
+            if raw_prefilter && !body.to_ascii_lowercase().contains(&normalized) {
+                continue;
+            }
             let Ok(cache) = serde_json::from_str::<PackageVersionCache>(&body) else {
                 continue;
             };
@@ -590,7 +620,7 @@ pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
         license: metadata_text(resolved.version.license.as_ref()),
         platforms: platform_constraints(&resolved.version),
         requirements: engine_requirements(&resolved.version),
-        compatibility: package_compatibility(&resolved.version, &HostPlatform::detect()),
+        compatibility: resolved.compatibility.clone(),
         integrity: resolved.version.dist.integrity.clone(),
         was_mutable: resolved.requested_was_mutable,
         has_deny_findings,
@@ -665,12 +695,12 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
             spec.name
         ));
         validate_package_version(&version, &spec.name, requested)?;
-        return Ok(ResolvedPackage {
-            spec: spec.clone(),
+        return Ok(ResolvedPackage::new(
+            spec,
             version,
-            requested_was_mutable: false,
-            cache_status: ResolutionCacheStatus::ExactHit,
-        });
+            false,
+            ResolutionCacheStatus::ExactHit,
+        ));
     }
 
     if spec.requested.is_some()
@@ -683,12 +713,12 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         ));
         validate_package_version(&version, &spec.name, requested)?;
         write_version_cache(paths, &version)?;
-        return Ok(ResolvedPackage {
-            spec: spec.clone(),
+        return Ok(ResolvedPackage::new(
+            spec,
             version,
-            requested_was_mutable: false,
-            cache_status: ResolutionCacheStatus::ExactFetched,
-        });
+            false,
+            ResolutionCacheStatus::ExactFetched,
+        ));
     }
 
     let previous_tags = read_tag_cache(paths, &spec.name)?;
@@ -696,7 +726,7 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         .as_ref()
         .and_then(|cache| cache.tags.get(requested))
         .cloned();
-    let metadata = fetch_metadata(paths, &spec.name)?;
+    let metadata = fetch_metadata(&spec.name)?;
 
     let (resolved_version, requested_was_mutable) = if let Some(version) =
         metadata.dist_tags.get(requested)
@@ -743,15 +773,15 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
 
     write_version_cache(paths, &version)?;
 
-    Ok(ResolvedPackage {
-        spec: spec.clone(),
+    Ok(ResolvedPackage::new(
+        spec,
         version,
         requested_was_mutable,
         cache_status,
-    })
+    ))
 }
 
-fn fetch_metadata(paths: &CachePaths, package: &str) -> Result<PackageMetadata> {
+fn fetch_metadata(package: &str) -> Result<PackageMetadata> {
     report::detail(format!("Fetching npm metadata for {package}"));
     let client = http::client()?;
     let encoded = encode_package_name(package);
@@ -774,8 +804,6 @@ fn fetch_metadata(paths: &CachePaths, package: &str) -> Result<PackageMetadata> 
             context: format!("reading npm metadata for `{package}`"),
             source,
         })?;
-
-    write_metadata_cache(paths, package, &body)?;
 
     serde_json::from_str(&body).map_err(|source| GitxError::Json {
         context: format!("decoding npm metadata for `{package}`"),
@@ -819,12 +847,6 @@ fn fetch_exact_version(package: &str, version: &str) -> Result<Option<PackageVer
             context: format!("decoding npm metadata for `{package}@{version}`"),
             source,
         })
-}
-
-fn write_metadata_cache(paths: &CachePaths, package: &str, body: &str) -> Result<()> {
-    paths.ensure_base_dirs()?;
-    let path = paths.package_metadata_path(package);
-    write_cache_file(&path, body.as_bytes(), "metadata")
 }
 
 fn read_version_cache(
@@ -938,13 +960,10 @@ fn write_tag_cache(
 }
 
 fn write_cache_file(path: &Path, body: &[u8], kind: &str) -> Result<()> {
+    // callers create the directory through the managed cache checks
     let parent = path
         .parent()
         .ok_or_else(|| GitxError::Message(format!("invalid cache path {}", path.display())))?;
-    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
-        context: format!("creating {kind} cache directory {}", parent.display()),
-        source,
-    })?;
 
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
@@ -954,13 +973,11 @@ fn write_cache_file(path: &Path, body: &[u8], kind: &str) -> Result<()> {
             ),
             source,
         })?;
-    temporary
-        .write_all(body)
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|source| GitxError::Io {
-            context: format!("writing temporary {kind} cache file for {}", path.display()),
-            source,
-        })?;
+    // no fsync: a torn entry after a crash is discarded as corrupt on read
+    temporary.write_all(body).map_err(|source| GitxError::Io {
+        context: format!("writing temporary {kind} cache file for {}", path.display()),
+        source,
+    })?;
 
     temporary
         .persist(path)
@@ -1033,13 +1050,9 @@ fn command_name_for_request(
 }
 
 fn incompatible_package_names(resolved: &[ResolvedPackage]) -> Vec<String> {
-    let host = HostPlatform::detect();
     resolved
         .iter()
-        .filter(|package| {
-            package_compatibility(&package.version, &host).status
-                == CompatibilityStatus::Incompatible
-        })
+        .filter(|package| package.compatibility.status == CompatibilityStatus::Incompatible)
         .map(|package| format!("{}@{}", package.version.name, package.version.version))
         .collect()
 }
@@ -1279,7 +1292,7 @@ fn metadata_warnings(resolved: &[ResolvedPackage]) -> Vec<String> {
             ));
         }
 
-        warnings.extend(scan_package_metadata(&package.version).warning_lines());
+        warnings.extend(package.scan.warning_lines());
     }
 
     warnings.sort();
@@ -1290,7 +1303,7 @@ fn metadata_warnings(resolved: &[ResolvedPackage]) -> Vec<String> {
 fn has_deny_scan_findings(resolved: &[ResolvedPackage]) -> bool {
     resolved
         .iter()
-        .any(|package| scan_package_metadata(&package.version).has_deny_findings())
+        .any(|package| package.scan.has_deny_findings())
 }
 
 fn scan_package_metadata(version: &PackageVersion) -> scanner::ScanReport {
@@ -1575,7 +1588,6 @@ fn print_preflight(resolved: &[ResolvedPackage], preflight: PackagePreflight<'_>
         terminal_safe(&preflight.paths.root().display().to_string())
     );
     eprintln!("Command: {}", terminal_safe(preflight.command_name));
-    let host = HostPlatform::detect();
     for package in resolved {
         eprintln!(
             "Package: {}@{}",
@@ -1586,7 +1598,7 @@ fn print_preflight(resolved: &[ResolvedPackage], preflight: PackagePreflight<'_>
         if let Some(description) = &package.version.description {
             eprintln!("Description: {}", terminal_safe(description));
         }
-        let compatibility = package_compatibility(&package.version, &host);
+        let compatibility = &package.compatibility;
         eprintln!(
             "Compatibility: {} ({})",
             compatibility.status.label(),

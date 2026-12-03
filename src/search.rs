@@ -138,11 +138,6 @@ pub struct SearchResponse {
     pub notes: Vec<String>,
 }
 
-/// The search backend uses blocking HTTP, so each remote provider gets a
-/// short-lived worker thread. Keep the bound small: a normal all-source search
-/// never starts an unbounded number of network requests.
-const MAX_PARALLEL_REMOTE_PROVIDERS: usize = 4;
-const MAX_PARALLEL_DEVICE_PROVIDERS: usize = 4;
 const SEARCH_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone)]
@@ -337,9 +332,13 @@ fn collect_candidates(
     device_source_selected: bool,
     notes: &mut Vec<String>,
 ) -> Result<Vec<CatalogCandidate>> {
-    let mut candidates = Vec::new();
     let explicit = !default_sources;
 
+    // network lookups are the slowest part, so they start before any local
+    // work and are joined once at the end
+    let remote = start_remote_providers(request, sources, host, explicit, notes)?;
+
+    let mut candidates = Vec::new();
     if sources.contains(&SearchSource::Installed) {
         report::detail("Searching GitX managed installs");
         candidates.extend(installed_candidates(&request.query)?);
@@ -364,9 +363,8 @@ fn collect_candidates(
         .collect();
     if !device_providers.is_empty() {
         report::step(format!(
-            "Searching {} on-device catalog(s), up to {} at a time",
-            device_providers.len(),
-            MAX_PARALLEL_DEVICE_PROVIDERS
+            "Searching {} on-device catalog(s)",
+            device_providers.len()
         ));
     }
     candidates.extend(query_device_providers(
@@ -389,13 +387,32 @@ fn collect_candidates(
         )?);
     }
 
+    // local results stay first, so deduplication prefers them
+    candidates.extend(join_remote_providers(remote, explicit, notes)?);
+    Ok(candidates)
+}
+
+/// Blocking HTTP, one short-lived thread per remote source. There are at
+/// most six remote sources, so this never fans out unbounded requests.
+type RemoteWorker = (
+    SearchSource,
+    thread::JoinHandle<Result<Vec<CatalogCandidate>>>,
+);
+
+fn start_remote_providers(
+    request: &SearchRequest,
+    sources: &[SearchSource],
+    host: &HostPlatform,
+    explicit: bool,
+    notes: &mut Vec<String>,
+) -> Result<Vec<RemoteWorker>> {
     let requested_remote: Vec<_> = sources
         .iter()
         .copied()
         .filter(|source| source.is_remote())
         .collect();
     if requested_remote.is_empty() {
-        return Ok(candidates);
+        return Ok(Vec::new());
     }
 
     if request.offline {
@@ -412,7 +429,7 @@ fn collect_candidates(
         notes.push(
             "offline mode skipped npm, Bun, GitHub, GitLab, Codeberg, and AUR lookups".to_string(),
         );
-        return Ok(candidates);
+        return Ok(Vec::new());
     }
 
     let providers = remote_providers(
@@ -424,18 +441,53 @@ fn collect_candidates(
         notes,
     )?;
     if !providers.is_empty() {
-        report::step(format!(
-            "Querying {} remote source(s), up to {} at a time",
-            providers.len(),
-            MAX_PARALLEL_REMOTE_PROVIDERS
-        ));
+        report::step(format!("Querying {} remote source(s)", providers.len()));
     }
-    candidates.extend(query_remote_providers(
-        providers,
-        &request.query,
-        explicit,
-        notes,
-    )?);
+    Ok(providers
+        .into_iter()
+        .map(|provider| {
+            let query = request.query.clone();
+            let source = provider.source();
+            report::step(format!("Querying {}", source.label()));
+            (source, thread::spawn(move || provider.search(&query)))
+        })
+        .collect())
+}
+
+fn join_remote_providers(
+    workers: Vec<RemoteWorker>,
+    explicit: bool,
+    notes: &mut Vec<String>,
+) -> Result<Vec<CatalogCandidate>> {
+    let mut candidates = Vec::new();
+    for (source, handle) in workers {
+        match handle.join() {
+            Ok(Ok(matches)) => {
+                report::detail(format!(
+                    "{} returned {} match(es)",
+                    source.label(),
+                    matches.len()
+                ));
+                candidates.extend(matches);
+            }
+            Ok(Err(error)) if explicit => return Err(error),
+            Ok(Err(error)) => notes.push(format!(
+                "{} search was unavailable: {}",
+                source.label(),
+                terminal_safe(&error.to_string())
+            )),
+            Err(_) if explicit => {
+                return Err(GitxError::Message(format!(
+                    "{} search worker stopped unexpectedly",
+                    source.label()
+                )));
+            }
+            Err(_) => notes.push(format!(
+                "{} search worker stopped unexpectedly",
+                source.label()
+            )),
+        }
+    }
 
     Ok(candidates)
 }
@@ -448,50 +500,46 @@ fn query_device_providers(
     explicit: bool,
     notes: &mut Vec<String>,
 ) -> Result<Vec<CatalogCandidate>> {
+    let handles: Vec<_> = providers
+        .into_iter()
+        .map(|(source, provider)| {
+            let host = host.clone();
+            let query = query.to_string();
+            report::detail(format!("Starting {} local catalog", source.label()));
+            (
+                source,
+                thread::spawn(move || provider.search(&host, &query, local_only)),
+            )
+        })
+        .collect();
+
     let mut candidates = Vec::new();
-
-    for batch in providers.chunks(MAX_PARALLEL_DEVICE_PROVIDERS) {
-        let handles: Vec<_> = batch
-            .iter()
-            .copied()
-            .map(|(source, provider)| {
-                let host = host.clone();
-                let query = query.to_string();
-                report::detail(format!("Starting {} local catalog", source.label()));
-                (
-                    source,
-                    thread::spawn(move || provider.search(&host, &query, local_only)),
-                )
-            })
-            .collect();
-
-        for (source, handle) in handles {
-            match handle.join() {
-                Ok(Ok(matches)) => {
-                    report::detail(format!(
-                        "{} local catalog returned {} match(es)",
-                        source.label(),
-                        matches.len()
-                    ));
-                    candidates.extend(matches);
-                }
-                Ok(Err(error)) if explicit => return Err(error),
-                Ok(Err(error)) => notes.push(format!(
-                    "{} local catalog was unavailable: {}",
+    for (source, handle) in handles {
+        match handle.join() {
+            Ok(Ok(matches)) => {
+                report::detail(format!(
+                    "{} local catalog returned {} match(es)",
                     source.label(),
-                    terminal_safe(&error.to_string())
-                )),
-                Err(_) if explicit => {
-                    return Err(GitxError::Message(format!(
-                        "{} local catalog worker stopped unexpectedly",
-                        source.label()
-                    )));
-                }
-                Err(_) => notes.push(format!(
+                    matches.len()
+                ));
+                candidates.extend(matches);
+            }
+            Ok(Err(error)) if explicit => return Err(error),
+            Ok(Err(error)) => notes.push(format!(
+                "{} local catalog was unavailable: {}",
+                source.label(),
+                terminal_safe(&error.to_string())
+            )),
+            Err(_) if explicit => {
+                return Err(GitxError::Message(format!(
                     "{} local catalog worker stopped unexpectedly",
                     source.label()
-                )),
+                )));
             }
+            Err(_) => notes.push(format!(
+                "{} local catalog worker stopped unexpectedly",
+                source.label()
+            )),
         }
     }
 
@@ -547,59 +595,6 @@ fn remote_providers(
     }
 
     Ok(providers)
-}
-
-fn query_remote_providers(
-    providers: Vec<RemoteProvider>,
-    query: &str,
-    explicit: bool,
-    notes: &mut Vec<String>,
-) -> Result<Vec<CatalogCandidate>> {
-    let mut candidates = Vec::new();
-
-    for batch in providers.chunks(MAX_PARALLEL_REMOTE_PROVIDERS) {
-        let handles: Vec<_> = batch
-            .iter()
-            .cloned()
-            .map(|provider| {
-                let query = query.to_string();
-                let source = provider.source();
-                report::step(format!("Querying {}", source.label()));
-                (source, thread::spawn(move || provider.search(&query)))
-            })
-            .collect();
-
-        for (source, handle) in handles {
-            match handle.join() {
-                Ok(Ok(matches)) => {
-                    report::detail(format!(
-                        "{} returned {} match(es)",
-                        source.label(),
-                        matches.len()
-                    ));
-                    candidates.extend(matches);
-                }
-                Ok(Err(error)) if explicit => return Err(error),
-                Ok(Err(error)) => notes.push(format!(
-                    "{} search was unavailable: {}",
-                    source.label(),
-                    terminal_safe(&error.to_string())
-                )),
-                Err(_) if explicit => {
-                    return Err(GitxError::Message(format!(
-                        "{} search worker stopped unexpectedly",
-                        source.label()
-                    )));
-                }
-                Err(_) => notes.push(format!(
-                    "{} search worker stopped unexpectedly",
-                    source.label()
-                )),
-            }
-        }
-    }
-
-    Ok(candidates)
 }
 
 fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {

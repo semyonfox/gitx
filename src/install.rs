@@ -241,6 +241,10 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
 
     let paths = InstallPaths::discover()?;
     paths.ensure_dirs()?;
+    // a chosen name can be checked before any network work
+    if let Some(name) = name_override {
+        ensure_not_installed(&paths, name)?;
+    }
 
     let source = parse_install_source(input)?;
 
@@ -256,14 +260,9 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
 
     validate_tool_name(&record.name)?;
 
+    ensure_not_installed(&paths, &record.name)?;
     let shim_path = paths.shim_path(&record.name);
     let record_path = paths.record_path(&record.name);
-    if shim_path.exists() || record_path.exists() {
-        return Err(GitxError::Message(format!(
-            "`{}` is already installed; remove it before replacing the pinned target",
-            record.name
-        )));
-    }
     // the repo picked this name, so it must not quietly shadow `git` or `sudo`
     if name_override.is_none()
         && let Some(existing) = toolchain::find_on_path(&record.name)
@@ -303,6 +302,15 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
     }
 
     Ok(output.join("\n"))
+}
+
+fn ensure_not_installed(paths: &InstallPaths, name: &str) -> Result<()> {
+    if paths.shim_path(name).exists() || paths.record_path(name).exists() {
+        return Err(GitxError::Message(format!(
+            "`{name}` is already installed; remove it before replacing the pinned target"
+        )));
+    }
+    Ok(())
 }
 
 /// Re-resolve the source originally used for an installed tool and replace its

@@ -92,10 +92,6 @@ impl CachePaths {
         &self.root
     }
 
-    pub fn npm_metadata_dir(&self) -> PathBuf {
-        self.root.join("npm").join("metadata")
-    }
-
     pub fn npm_backend_cache_dir(&self) -> PathBuf {
         self.root.join("npm").join("backend-cache")
     }
@@ -110,11 +106,6 @@ impl CachePaths {
 
     pub fn npm_tarballs_dir(&self) -> PathBuf {
         self.root.join("npm").join("tarballs")
-    }
-
-    pub fn package_metadata_path(&self, package: &str) -> PathBuf {
-        self.npm_metadata_dir()
-            .join(format!("{}.json", sanitize_key(package)))
     }
 
     pub fn package_tag_path(&self, package: &str) -> PathBuf {
@@ -139,9 +130,8 @@ impl CachePaths {
         self.git_snapshots_dir().join(remote_cache_key(remote))
     }
 
-    fn base_dirs(&self) -> [PathBuf; 6] {
+    fn base_dirs(&self) -> [PathBuf; 5] {
         [
-            self.npm_metadata_dir(),
             self.npm_backend_cache_dir(),
             self.npm_tags_dir(),
             self.npm_versions_dir(),
@@ -301,7 +291,6 @@ pub fn list_cache() -> Result<String> {
     let paths = CachePaths::discover()?;
     paths.validate_existing()?;
 
-    let metadata_count = count_files(&paths.npm_metadata_dir())?;
     let tag_count = count_files(&paths.npm_tags_dir())?;
     let version_count = count_files_recursive(&paths.npm_versions_dir())?;
     let tarball_count = count_files(&paths.npm_tarballs_dir())?;
@@ -310,7 +299,6 @@ pub fn list_cache() -> Result<String> {
 
     let mut output = vec![
         format!("Cache root: {}", display_path(paths.root())),
-        format!("NPM metadata entries: {metadata_count}"),
         format!("NPM tag pointers: {tag_count}"),
         format!("NPM exact versions: {version_count}"),
         format!("NPM tarballs: {tarball_count}"),
@@ -645,17 +633,6 @@ fn remove_matching_entries(paths: &CachePaths, key: &str, removed: &mut Vec<Stri
             })?;
             removed.push(format!("version {package}@{version}"));
         }
-    }
-
-    let metadata_path = paths.package_metadata_path(key);
-
-    if metadata_path.exists() {
-        fs::remove_file(&metadata_path).map_err(|source| GitxError::Io {
-            context: format!("removing cache file {}", metadata_path.display()),
-            source,
-        })?;
-
-        removed.push(format!("metadata {key}"));
     }
 
     let tag_path = paths.package_tag_path(key);
@@ -1108,7 +1085,7 @@ mod tests {
         let outside = temp.path().join("outside");
         fs::create_dir_all(root.join("npm")).unwrap();
         fs::create_dir_all(&outside).unwrap();
-        symlink(&outside, root.join("npm/metadata")).unwrap();
+        symlink(&outside, root.join("npm/tags")).unwrap();
         let paths = CachePaths::from_root_for_tests(root);
 
         assert!(paths.ensure_base_dirs().is_err());

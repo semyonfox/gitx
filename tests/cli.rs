@@ -158,16 +158,16 @@ fn cache_list_uses_gitx_cache_dir() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Cache root:"))
-        .stdout(predicate::str::contains("NPM metadata entries: 0"));
+        .stdout(predicate::str::contains("NPM exact versions: 0"));
 }
 
 #[test]
 fn cache_remove_deletes_only_the_requested_package_record() {
     let cache = tempfile::tempdir().unwrap();
     mark_cache(cache.path());
-    let metadata = cache.path().join("npm/metadata/demo.json");
-    std::fs::create_dir_all(metadata.parent().unwrap()).unwrap();
-    std::fs::write(&metadata, "keep no longer").unwrap();
+    let tags = cache.path().join("npm/tags/demo.json");
+    std::fs::create_dir_all(tags.parent().unwrap()).unwrap();
+    std::fs::write(&tags, "keep no longer").unwrap();
     let sentinel = cache.path().join("sentinel");
     std::fs::write(&sentinel, "keep me").unwrap();
     let mut command = Command::cargo_bin("gitx").unwrap();
@@ -177,9 +177,9 @@ fn cache_remove_deletes_only_the_requested_package_record() {
         .args(["cache", "remove", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Removed cached metadata demo"));
+        .stdout(predicate::str::contains("Removed cached tag pointers demo"));
 
-    assert!(!metadata.exists());
+    assert!(!tags.exists());
     assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep me");
 }
 
@@ -209,7 +209,8 @@ fn cache_import_uses_an_exact_cached_record_without_network_access() {
         .assert()
         .success()
         .stdout(predicate::str::contains("npm: imported"))
-        .stderr(predicate::str::contains("C---"))
+        // a 5-byte import finishes before the bar's first draw
+        .stderr(predicate::str::contains("C---").not())
         .stderr(predicate::str::contains(
             "Importing cached package tarball complete: 5 B / 5 B",
         ));

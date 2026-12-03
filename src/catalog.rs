@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, env, fs};
+use std::{collections::BTreeMap, env, fs, sync::OnceLock};
 
 use serde::Serialize;
 
@@ -15,12 +15,16 @@ pub struct HostPlatform {
 }
 
 impl HostPlatform {
+    /// The host cannot change while gitx runs, so `/etc/os-release` is read
+    /// once per process.
     pub fn detect() -> Self {
-        Self {
+        static HOST: OnceLock<HostPlatform> = OnceLock::new();
+        HOST.get_or_init(|| Self {
             os: env::consts::OS.to_string(),
             arch: env::consts::ARCH.to_string(),
             distribution: linux_distribution(),
-        }
+        })
+        .clone()
     }
 
     pub fn is_arch_linux(&self) -> bool {
