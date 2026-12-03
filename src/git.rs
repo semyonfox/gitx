@@ -179,7 +179,7 @@ fn checkout_commit(
     report::step("Fetching a pinned Git snapshot");
 
     let work = tempfile::Builder::new()
-        .prefix(WORK_PREFIX)
+        .prefix(&work_prefix())
         .tempdir_in(&remote_dir)
         .map_err(|source| GitxError::Io {
             context: format!("creating fetch workspace in {}", remote_dir.display()),
@@ -205,10 +205,21 @@ fn checkout_commit(
 }
 
 /// Work dirs, marker temp files and stale snapshots all start with one of
-/// these, so a crashed run leaves nothing the sweep cannot recognise.
+/// these, so a crashed run leaves nothing the sweep cannot recognise. Work
+/// names carry the owning pid as `.fetch-<pid>-<random>` and stale names the
+/// time they were moved aside as `.stale-<commit>-<pid>-<unix time>`.
 const WORK_PREFIX: &str = ".fetch-";
 const STALE_PREFIX: &str = ".stale-";
-const ABANDONED_AFTER: Duration = Duration::from_secs(60 * 60);
+/// A stale snapshot may still be running a tool when it is moved aside.
+const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+/// Without a way to tell whether the owner is alive, wait this long. A
+/// directory's mtime does not move while git fetches into it, so age alone
+/// says little about a live fetch.
+const UNOWNED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn work_prefix() -> String {
+    format!("{WORK_PREFIX}{}-", std::process::id())
+}
 
 /// Publish a fetched snapshot. The marker goes down first and the directory
 /// appears by one atomic rename, so a visible snapshot dir is always complete
@@ -229,10 +240,17 @@ fn publish_snapshot(
             std::process::id(),
             unix_now()
         ));
-        fs::rename(&final_dir, &stale).map_err(|source| GitxError::Io {
-            context: format!("moving aside stale snapshot {}", final_dir.display()),
-            source,
-        })?;
+        match fs::rename(&final_dir, &stale) {
+            Ok(()) => {}
+            // another process moved it aside first
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(GitxError::Io {
+                    context: format!("moving aside stale snapshot {}", final_dir.display()),
+                    source,
+                });
+            }
+        }
     }
 
     write_snapshot_record(
@@ -269,7 +287,7 @@ fn write_snapshot_record(remote_dir: &Path, record: &SnapshotRecord) -> Result<(
         source,
     })?;
     let mut temp = tempfile::Builder::new()
-        .prefix(WORK_PREFIX)
+        .prefix(&work_prefix())
         .tempfile_in(remote_dir)
         .map_err(|source| GitxError::Io {
             context: format!("creating snapshot record in {}", remote_dir.display()),
@@ -286,27 +304,21 @@ fn write_snapshot_record(remote_dir: &Path, record: &SnapshotRecord) -> Result<(
     Ok(())
 }
 
-/// Best effort: remove work dirs and stale snapshots from runs that died.
-/// Anything younger than an hour may still belong to a live process.
+/// Best effort: remove work dirs whose owner has exited and stale snapshots
+/// moved aside long enough ago that nothing should still run from them.
 fn sweep_abandoned_work(remote_dir: &Path) {
     let Ok(entries) = fs::read_dir(remote_dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.starts_with(WORK_PREFIX) && !name.starts_with(STALE_PREFIX) {
+        let Some(name) = name.to_str() else {
             continue;
-        }
+        };
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        let abandoned = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > ABANDONED_AFTER);
-        if !abandoned {
+        if !is_abandoned(name, &metadata) {
             continue;
         }
         let _ = if metadata.is_dir() {
@@ -315,6 +327,41 @@ fn sweep_abandoned_work(remote_dir: &Path) {
             fs::remove_file(entry.path())
         };
     }
+}
+
+fn is_abandoned(name: &str, metadata: &fs::Metadata) -> bool {
+    let older_than = |limit: Duration| {
+        metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > limit)
+    };
+    if let Some(rest) = name.strip_prefix(WORK_PREFIX) {
+        let owner = rest
+            .split_once('-')
+            .and_then(|(pid, _)| pid.parse::<u32>().ok());
+        return match owner {
+            Some(pid) if cfg!(target_os = "linux") => !process_is_alive(pid),
+            _ => older_than(UNOWNED_AFTER),
+        };
+    }
+    if let Some(rest) = name.strip_prefix(STALE_PREFIX) {
+        // a rename keeps the old mtime, so trust the time in the name
+        return match rest
+            .rsplit_once('-')
+            .and_then(|(_, at)| at.parse::<u64>().ok())
+        {
+            Some(moved_at) => unix_now().saturating_sub(moved_at) > STALE_AFTER.as_secs(),
+            None => older_than(UNOWNED_AFTER),
+        };
+    }
+    false
+}
+
+/// A pid that has been reused only makes the sweep keep a directory longer.
+fn process_is_alive(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
 }
 
 fn is_real_dir(path: &Path) -> bool {
@@ -558,8 +605,8 @@ mod tests {
     use std::{fs, path::Path, process::Command};
 
     use super::{
-        checkout_source, is_commit_dir_name, snapshot_marker_path, validate_ref_name,
-        validate_remote,
+        checkout_source, is_commit_dir_name, snapshot_marker_path, sweep_abandoned_work,
+        validate_ref_name, validate_remote,
     };
     use crate::{cache::CachePaths, source::Source};
 
@@ -610,6 +657,43 @@ mod tests {
             fs::read_to_string(second.dir.join("index.js")).unwrap(),
             "v1\n"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn sweeps_only_work_whose_owner_exited_and_old_stale_snapshots() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let commit = "a".repeat(40);
+        let now = crate::cache::unix_now();
+        let keep = [
+            // a live fetch whose directory mtime never moved
+            format!(".fetch-{}-live", std::process::id()),
+            // an older gitx's work dir with no owner in its name
+            ".fetch-oldfmt".to_string(),
+            // moved aside just now, though the rename kept an old mtime
+            format!(".stale-{commit}-1-{now}"),
+        ];
+        let sweep = [
+            format!(".fetch-{dead}-gone"),
+            format!(".stale-{commit}-1-{}", now - 2 * 60 * 60),
+        ];
+        for name in keep.iter().chain(&sweep) {
+            fs::create_dir(temp.path().join(name)).unwrap();
+        }
+
+        sweep_abandoned_work(temp.path());
+
+        let mut left: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut expected = keep.to_vec();
+        expected.sort();
+        assert_eq!(left, expected);
     }
 
     #[test]
