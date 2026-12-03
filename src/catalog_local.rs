@@ -12,7 +12,7 @@ use crate::{
     catalog::{CatalogAction, CatalogCandidate, Compatibility, HostPlatform},
     display::shell_quote,
     error::{GitxError, Result},
-    toolchain,
+    search, toolchain,
 };
 
 /// A local catalog command should be quick. It reads an already-present package
@@ -215,7 +215,7 @@ fn apt_cache_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogC
         ["--no-generate", "search", "--names-only", pattern.as_str()],
         "searching local APT package lists",
     )?;
-    let found = parse_apt_search(&search);
+    let found = best_apt_matches(&search, query);
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -657,6 +657,18 @@ fn parse_pacman_sync_packages(output: &str) -> Vec<CatalogCandidate> {
         .collect()
 }
 
+/// `apt-cache show` for every match of a short query such as `lib` runs past
+/// the output limit, so rank the names first and keep only as many as a search
+/// can show. The final ranking uses the same order, so nothing it would have
+/// picked is lost.
+fn best_apt_matches(output: &str, query: &str) -> Vec<AptSearchEntry> {
+    let mut found = parse_apt_search(output);
+    let query = query.to_ascii_lowercase();
+    found.sort_by_key(|entry| search::relevance(&entry.name, &query));
+    found.truncate(search::MAX_LIMIT);
+    found
+}
+
 #[derive(Debug, Clone)]
 struct AptSearchEntry {
     name: String,
@@ -1020,8 +1032,8 @@ fn parse_npm_global_packages(output: &str, query: &str) -> Result<Vec<CatalogCan
 #[cfg(test)]
 mod tests {
     use super::{
-        SNAP, SYSTEM_DATABASES, literal_regex_pattern, parse_apt_details, parse_apt_search,
-        parse_cargo_installs, parse_flatpak_rows, parse_installed_packages,
+        SNAP, SYSTEM_DATABASES, best_apt_matches, literal_regex_pattern, parse_apt_details,
+        parse_apt_search, parse_cargo_installs, parse_flatpak_rows, parse_installed_packages,
         parse_npm_global_packages, parse_pacman_sync_packages, parse_python_packages,
     };
 
@@ -1040,6 +1052,15 @@ mod tests {
             results[0].description.as_deref(),
             Some("fast line-oriented search")
         );
+    }
+
+    #[test]
+    fn ranks_apt_matches_before_reading_their_details() {
+        let mut output: String = (0..40).map(|index| format!("libx{index} - x\n")).collect();
+        output.push_str("lib - the exact one\n");
+        let found = best_apt_matches(&output, "LIB");
+        assert_eq!(found.len(), crate::search::MAX_LIMIT);
+        assert_eq!(found[0].name, "lib");
     }
 
     #[test]

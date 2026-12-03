@@ -174,6 +174,9 @@ impl RemoteProvider {
     }
 }
 
+/// The most results one search can show.
+pub(crate) const MAX_LIMIT: usize = 20;
+
 pub fn search(mut request: SearchRequest) -> Result<String> {
     let query = request.query.trim().to_string();
     if query.is_empty() || query.chars().any(char::is_control) {
@@ -181,7 +184,7 @@ pub fn search(mut request: SearchRequest) -> Result<String> {
             "search query cannot be empty or contain control characters".to_string(),
         ));
     }
-    if !(1..=20).contains(&request.limit) {
+    if !(1..=MAX_LIMIT).contains(&request.limit) {
         return Err(GitxError::Message(
             "search limit must be a whole number from 1 to 20".to_string(),
         ));
@@ -815,7 +818,8 @@ fn rank_candidates(candidates: Vec<CatalogCandidate>, query: &str) -> Vec<Catalo
     ranked.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
-fn relevance(name: &str, query: &str) -> u8 {
+/// `query` must already be lowercase.
+pub(crate) fn relevance(name: &str, query: &str) -> u8 {
     let name = name.to_ascii_lowercase();
     if name == query {
         0
