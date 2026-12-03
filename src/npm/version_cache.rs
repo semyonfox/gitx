@@ -8,8 +8,9 @@ use crate::{
     error::{GitxError, Result},
 };
 
+use super::DEFAULT_REGISTRY;
 use super::PackageSearchMatch;
-use super::registry::PackageVersion;
+use super::registry::{PackageVersion, resolution_registry};
 use super::resolve::{
     bin_names, engine_requirements, metadata_text, package_compatibility, platform_constraints,
 };
@@ -25,6 +26,10 @@ pub(super) struct PackageVersionCache {
     pub(super) package: String,
     pub(super) version: String,
     pub(super) cached_at: u64,
+    /// the registry this came from. Entries written before it was recorded
+    /// came from the default registry
+    #[serde(default)]
+    pub(super) registry: Option<String>,
     pub(super) metadata: PackageVersion,
 }
 
@@ -172,7 +177,18 @@ pub(super) fn read_version_cache(
         return Ok(None);
     }
 
+    // metadata from another registry describes different bytes, so it is a
+    // miss, and the fresh fetch overwrites it
+    let cached_registry = cache.registry.as_deref().unwrap_or(DEFAULT_REGISTRY);
+    if !same_registry(cached_registry, &resolution_registry()?) {
+        return Ok(None);
+    }
+
     Ok(Some(cache.metadata))
+}
+
+fn same_registry(left: &str, right: &str) -> bool {
+    left.trim_end_matches('/') == right.trim_end_matches('/')
 }
 
 pub(super) fn write_version_cache(paths: &CachePaths, version: &PackageVersion) -> Result<()> {
@@ -185,6 +201,7 @@ pub(super) fn write_version_cache(paths: &CachePaths, version: &PackageVersion) 
         package: version.name.clone(),
         version: version.version.clone(),
         cached_at: unix_now(),
+        registry: Some(resolution_registry()?),
         metadata: version.clone(),
     };
     let body = serde_json::to_string_pretty(&cache).map_err(|source| GitxError::Json {

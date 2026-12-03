@@ -74,10 +74,14 @@ impl CachePaths {
     }
 
     pub fn discover() -> Result<Self> {
+        // absolute, because backends are handed paths inside the cache and
+        // resolve a relative one from their own working directory
         if let Some(root) = env::var_os("GITX_CACHE_DIR") {
-            return Ok(Self {
-                root: PathBuf::from(root),
-            });
+            let root = std::path::absolute(&root).map_err(|source| GitxError::Io {
+                context: "resolving GITX_CACHE_DIR".to_string(),
+                source,
+            })?;
+            return Ok(Self { root });
         }
 
         // the XDG spec says relative values are invalid, and an empty one

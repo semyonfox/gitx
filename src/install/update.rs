@@ -173,7 +173,8 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     // an unchanged pin keeps the consent given when it was installed. Shims
     // written before install asked for consent never recorded any, so
     // repairing one is a fresh install of that pin.
-    let legacy_shim = shim_changed && current_shim.as_deref().is_some_and(is_legacy_shim);
+    // a missing shim leaves no trace of whether it was ever consented to
+    let legacy_shim = shim_changed && current_shim.as_deref().is_none_or(is_legacy_shim);
     let needs_consent = outcome.pin_changed || legacy_shim;
     if needs_consent {
         print_preflight(

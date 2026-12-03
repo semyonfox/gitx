@@ -704,6 +704,7 @@ mod tests {
             package: "demo".to_string(),
             version: "1.2.3".to_string(),
             cached_at: 0,
+            registry: None,
             metadata,
         };
         fs::write(&path, serde_json::to_vec(&mismatched).unwrap()).unwrap();

@@ -106,16 +106,26 @@ pub fn download_unpinned_tarball(
     Ok((path, integrity))
 }
 
-/// Read `package.json` from an npm-style tarball. npm packs everything under
-/// one top-level folder, usually `package/`, and ignores its name.
+/// Read `package.json` from an npm-style tarball. npm strips the first path
+/// component whatever its name, so `package/package.json` and
+/// `other/package.json` land on the same file. More than one such entry, or a
+/// link, would let the preflight read a different manifest from the one npm
+/// ends up with, so the archive must hold exactly one regular file there.
 pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
     let tarball = tarball.as_ref();
     let io_error = |source| GitxError::Io {
         context: format!("reading package.json from tarball {}", tarball.display()),
         source,
     };
+    let refuse = |reason: &str| {
+        Err(GitxError::Message(format!(
+            "refusing tarball {}: {reason}",
+            tarball.display()
+        )))
+    };
     let file = fs::File::open(tarball).map_err(io_error)?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut manifest = None;
 
     for entry in archive.entries().map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
@@ -130,6 +140,12 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
             continue;
         }
 
+        if manifest.is_some() {
+            return refuse("it has more than one top-level package.json");
+        }
+        if !entry.header().entry_type().is_file() {
+            return refuse("its top-level package.json is not a regular file");
+        }
         if entry.size() > MAX_PACKAGE_JSON_BYTES {
             return Err(GitxError::Message(format!(
                 "package.json in {} is larger than {MAX_PACKAGE_JSON_BYTES} bytes",
@@ -141,13 +157,13 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
             .take(MAX_PACKAGE_JSON_BYTES)
             .read_to_end(&mut body)
             .map_err(io_error)?;
-        return Ok(body);
+        manifest = Some(body);
     }
 
-    Err(GitxError::Message(format!(
-        "tarball {} has no top-level package.json",
-        tarball.display()
-    )))
+    match manifest {
+        Some(body) => Ok(body),
+        None => refuse("it has no top-level package.json"),
+    }
 }
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
@@ -392,7 +408,10 @@ mod tests {
         thread,
     };
 
-    use super::{ImportOutcome, import_verified_tarball, sha512_reader, tarball_path, verify_file};
+    use super::{
+        ImportOutcome, import_verified_tarball, read_package_json, sha512_reader, tarball_path,
+        verify_file,
+    };
 
     const HELLO_INTEGRITY: &str = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
     const HELLO_SHA512_HEX: &str = "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043";
@@ -489,6 +508,48 @@ mod tests {
             HELLO_INTEGRITY,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn package_json_must_be_the_only_manifest_npm_would_extract() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let pack = |name: &str, entries: &[&str]| {
+            let path = tempdir.path().join(name);
+            let encoder = flate2::write::GzEncoder::new(
+                fs::File::create(&path).unwrap(),
+                flate2::Compression::fast(),
+            );
+            let mut builder = tar::Builder::new(encoder);
+            for (index, entry) in entries.iter().enumerate() {
+                let body = format!("{{\"name\":\"demo{index}\",\"version\":\"1.0.0\"}}");
+                let mut header = tar::Header::new_gnu();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, entry, body.as_bytes())
+                    .unwrap();
+            }
+            builder.into_inner().unwrap().finish().unwrap();
+            path
+        };
+
+        let single = pack(
+            "single.tgz",
+            &["package/package.json", "package/lib/package.json"],
+        );
+        assert!(
+            String::from_utf8(read_package_json(single).unwrap())
+                .unwrap()
+                .contains("demo0")
+        );
+
+        // npm strips the first component, so both of these become package.json
+        let shadowed = pack(
+            "shadowed.tgz",
+            &["package/package.json", "other/package.json"],
+        );
+        assert!(read_package_json(shadowed).is_err());
     }
 
     fn hex_for_test(bytes: &[u8]) -> String {
