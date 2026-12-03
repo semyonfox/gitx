@@ -1,8 +1,12 @@
-use std::{env, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     display::single_quote,
     error::{GitxError, Result},
+    toolchain,
 };
 
 use super::store::{InstallKind, InstallRecord};
@@ -10,10 +14,7 @@ use super::store::{InstallKind, InstallRecord};
 /// The shim calls this gitx by absolute path, so it cannot recurse into
 /// itself or into another `gitx` earlier on PATH.
 pub(super) fn shim_command(record: &InstallRecord) -> Result<String> {
-    let gitx = env::current_exe().map_err(|source| GitxError::Io {
-        context: "finding the gitx executable for the shim".to_string(),
-        source,
-    })?;
+    let gitx = gitx_executable()?;
     let gitx = gitx.to_str().ok_or_else(|| {
         GitxError::Message(format!(
             "the gitx executable path {} is not valid UTF-8",
@@ -31,6 +32,34 @@ pub(super) fn shim_command(record: &InstallRecord) -> Result<String> {
             single_quote(&record.pinned)
         ),
     })
+}
+
+/// Homebrew, Nix and mise put a stable symlink on PATH whose target moves on
+/// every upgrade, and `current_exe` has already followed it. Pin the PATH
+/// entry when it is this same binary, so upgrades keep shims working.
+fn gitx_executable() -> Result<PathBuf> {
+    let exe = env::current_exe().map_err(|source| GitxError::Io {
+        context: "finding the gitx executable for the shim".to_string(),
+        source,
+    })?;
+    match toolchain::find_on_path("gitx") {
+        Some(on_path) if on_path.is_absolute() && same_file(&on_path, &exe) => Ok(on_path),
+        _ => Ok(exe),
+    }
+}
+
+#[cfg(unix)]
+fn same_file(left: &Path, right: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(left), fs::metadata(right)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(left: &Path, right: &Path) -> bool {
+    matches!((left.canonicalize(), right.canonicalize()), (Ok(left), Ok(right)) if left == right)
 }
 
 pub(super) fn validate_tool_name(name: &str) -> Result<()> {
