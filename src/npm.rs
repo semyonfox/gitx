@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    ffi::OsString,
     fs,
     io::Write,
     path::Path,
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cache::CachePaths,
     catalog::{Compatibility, CompatibilityStatus, HostPlatform},
+    catalog_providers,
     display::terminal_safe,
     error::{GitxError, Result},
     http, prompt, report,
@@ -20,6 +22,15 @@ use crate::{
 };
 
 pub const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
+
+/// The registry GitX resolves packages against. `GITX_NPM_REGISTRY` points it
+/// at a mirror or a hermetic test registry.
+fn resolution_registry() -> Result<String> {
+    match std::env::var("GITX_NPM_REGISTRY") {
+        Ok(url) => catalog_providers::validate_registry_url(&url),
+        Err(_) => Ok(DEFAULT_REGISTRY.to_string()),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageBackend {
@@ -87,12 +98,13 @@ struct SearchScore {
     final_score: f64,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// The abbreviated packument only names versions and dist-tags here. It omits
+/// `scripts`, so a version's scan input always comes from its full document.
+#[derive(Debug, Deserialize)]
 struct PackageMetadata {
     #[serde(rename = "dist-tags")]
     dist_tags: HashMap<String, String>,
-    versions: BTreeMap<String, PackageVersion>,
+    versions: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -113,6 +125,13 @@ struct PackageVersion {
     #[serde(default, deserialize_with = "lenient_string_list")]
     keywords: Option<Vec<String>>,
     scripts: Option<HashMap<String, String>>,
+    #[serde(
+        default,
+        rename = "hasInstallScript",
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    has_install_script: Option<bool>,
     dependencies: Option<HashMap<String, String>>,
     #[serde(rename = "optionalDependencies")]
     optional_dependencies: Option<HashMap<String, String>>,
@@ -172,6 +191,13 @@ where
     })
 }
 
+fn lenient_bool<'de, D>(deserializer: D) -> std::result::Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<serde_json::Value>::deserialize(deserializer)?.and_then(|value| value.as_bool()))
+}
+
 fn lenient_bin<'de, D>(deserializer: D) -> std::result::Result<Option<BinField>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -217,8 +243,14 @@ enum ResolutionCacheStatus {
     },
 }
 
+/// Bumped when older entries cannot be trusted. Schema 1 entries could hold
+/// script-less data copied from the abbreviated packument.
+const VERSION_CACHE_SCHEMA: u32 = 2;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct PackageVersionCache {
+    #[serde(default)]
+    schema: u32,
     package: String,
     version: String,
     cached_at: u64,
@@ -356,7 +388,8 @@ pub fn search_cached(query: &str, limit: usize) -> Result<Vec<PackageSearchMatch
             let Ok(cache) = serde_json::from_str::<PackageVersionCache>(&body) else {
                 continue;
             };
-            if cache.package != cache.metadata.name
+            if cache.schema != VERSION_CACHE_SCHEMA
+                || cache.package != cache.metadata.name
                 || cache.version != cache.metadata.version
                 || !package_matches(&cache.metadata, &normalized)
             {
@@ -444,7 +477,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
                 .to_string(),
         ));
     }
-    prompt::confirm_if_needed(&warnings, request.yes)?;
+    prompt::confirm_if_needed(&warnings, request.yes, prompt::ConfirmAction::Run)?;
     report::step(format!(
         "Handing off download and execution to {}",
         backend.label()
@@ -632,16 +665,12 @@ fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPac
         )));
     };
 
-    let version = metadata
-        .versions
-        .get(&resolved_version)
-        .cloned()
-        .ok_or_else(|| {
-            GitxError::NpmResolution(format!(
-                "metadata for `{}` points to missing version `{resolved_version}`",
-                spec.name
-            ))
-        })?;
+    let version = fetch_exact_version(&spec.name, &resolved_version)?.ok_or_else(|| {
+        GitxError::NpmResolution(format!(
+            "metadata for `{}` points to missing version `{resolved_version}`",
+            spec.name
+        ))
+    })?;
     validate_package_version(&version, &spec.name, &resolved_version)?;
 
     let cache_status = if requested_was_mutable {
@@ -680,7 +709,7 @@ fn fetch_metadata(paths: &CachePaths, package: &str) -> Result<PackageMetadata> 
     report::detail(format!("Fetching npm metadata for {package}"));
     let client = http::client()?;
     let encoded = encode_package_name(package);
-    let url = format!("{DEFAULT_REGISTRY}/{encoded}");
+    let url = format!("{}/{encoded}", resolution_registry()?);
     let body = client
         .get(url)
         .header("Accept", "application/vnd.npm.install-v1+json")
@@ -713,7 +742,10 @@ fn fetch_exact_version(package: &str, version: &str) -> Result<Option<PackageVer
     let client = http::client()?;
     let encoded_package = encode_package_name(package);
     let encoded_version = urlencoding::encode(version);
-    let url = format!("{DEFAULT_REGISTRY}/{encoded_package}/{encoded_version}");
+    let url = format!(
+        "{}/{encoded_package}/{encoded_version}",
+        resolution_registry()?
+    );
     let response = client.get(url).send().map_err(|source| GitxError::Http {
         context: format!("fetching npm metadata for `{package}@{version}`"),
         source,
@@ -771,6 +803,11 @@ fn read_version_cache(
         }
     };
 
+    if cache.schema != VERSION_CACHE_SCHEMA {
+        discard_cache_file(&path, "outdated version")?;
+        return Ok(None);
+    }
+
     if cache.package != package
         || cache.version != version
         || cache.metadata.name != package
@@ -789,6 +826,7 @@ fn write_version_cache(paths: &CachePaths, version: &PackageVersion) -> Result<(
 
     let path = paths.package_version_path(&version.name, &version.version);
     let cache = PackageVersionCache {
+        schema: VERSION_CACHE_SCHEMA,
         package: version.name.clone(),
         version: version.version.clone(),
         cached_at: unix_now(),
@@ -1203,6 +1241,7 @@ fn scan_package_metadata(version: &PackageVersion) -> scanner::ScanReport {
         .unwrap_or_default()
         .into_iter()
         .collect();
+    input.has_install_script = version.has_install_script == Some(true);
     input.dependency_count = version
         .dependencies
         .as_ref()
@@ -1225,7 +1264,10 @@ fn scan_package_metadata(version: &PackageVersion) -> scanner::ScanReport {
 fn lifecycle_script_packages(resolved: &[ResolvedPackage]) -> Vec<&str> {
     resolved
         .iter()
-        .filter(|package| lifecycle_scripts(&package.version).is_some())
+        .filter(|package| {
+            lifecycle_scripts(&package.version).is_some()
+                || package.version.has_install_script == Some(true)
+        })
         .map(|package| package.version.name.as_str())
         .collect()
 }
@@ -1278,12 +1320,55 @@ fn run_with_npm(
     command_name: &str,
     request: &PackageRunRequest,
 ) -> Result<()> {
+    // npm loads `.npmrc` and `node_modules` from the project it starts in, so
+    // a checked-in project could redirect the registry, approve install
+    // scripts, inject `node-options` or `script-shell`, or plant a different
+    // package under the same name. An empty `--prefix` stops npm reading
+    // either while the tool still runs in the caller's directory.
+    let prefix = tempfile::Builder::new()
+        .prefix("gitx-npm-prefix-")
+        .tempdir()
+        .map_err(|source| GitxError::Io {
+            context: "creating an empty npm prefix".to_string(),
+            source,
+        })?;
+    let mut prefix_arg = OsString::from("--prefix=");
+    prefix_arg.push(prefix.path());
+
+    if !request.allow_scripts && !npm_supports_strict_allow_scripts(&prefix_arg) {
+        return Err(GitxError::NpmResolution(
+            "this npm does not support --strict-allow-scripts, so it would run install scripts GitX was asked to block; upgrade npm, use --backend pnpm, or pass --allow-scripts"
+                .to_string(),
+        ));
+    }
+
+    // pin what npm downloads to the registry GitX inspected, including any
+    // scoped registry the user config sets for these packages
+    let registry = format!("{}/", resolution_registry()?);
     let mut command = Command::new("npm");
-    command.arg("exec").arg("--yes");
-    if !request.allow_scripts {
-        command.arg("--strict-allow-scripts");
-    } else {
+    command
+        .arg("exec")
+        .arg("--yes")
+        .arg(&prefix_arg)
+        .arg(format!("--registry={registry}"));
+    let mut scopes: Vec<&str> = resolved
+        .iter()
+        .filter_map(|package| package.version.name.split_once('/'))
+        .map(|(scope, _)| scope)
+        .filter(|scope| scope.starts_with('@'))
+        .collect();
+    scopes.sort_unstable();
+    scopes.dedup();
+    for scope in scopes {
+        command.arg(format!("--{scope}:registry={registry}"));
+    }
+    if request.allow_scripts {
         command.arg("--dangerously-allow-all-scripts");
+    } else {
+        // a user config could still switch the bypass on
+        command
+            .arg("--strict-allow-scripts")
+            .arg("--dangerously-allow-all-scripts=false");
     }
     for package in resolved {
         command.arg(format!(
@@ -1293,7 +1378,25 @@ fn run_with_npm(
     }
     command.arg("--").arg(command_name).args(&request.args);
     command.env("npm_config_cache", paths.npm_backend_cache_dir());
+    report::detail(format!(
+        "npm argv: {:?}",
+        command.get_args().collect::<Vec<_>>()
+    ));
     run_command(command, "npm exec")
+}
+
+/// npm before 11 ignores an unknown `--strict-allow-scripts` and runs every
+/// install script, so ask npm whether it knows the setting at all.
+fn npm_supports_strict_allow_scripts(prefix_arg: &OsString) -> bool {
+    Command::new("npm")
+        .args(["config", "get", "strict-allow-scripts"])
+        .arg(prefix_arg)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .is_some_and(|output| String::from_utf8_lossy(&output.stdout).trim() != "undefined")
 }
 
 fn run_with_bun(
@@ -1714,8 +1817,8 @@ mod tests {
             }
         }"#;
 
-        let metadata: super::PackageMetadata = serde_json::from_str(body).unwrap();
-        let removed_bin = metadata.versions.get("1.0.0").unwrap();
+        let versions = decode_versions(body);
+        let removed_bin = versions.get("1.0.0").unwrap();
         // `bin: false` means "no binaries", not "undecodable metadata"
         assert!(super::bin_names(removed_bin).is_empty());
         // a bare-string `os` still expresses a constraint; junk array entries
@@ -1724,7 +1827,7 @@ mod tests {
             super::platform_constraints(removed_bin),
             vec!["OS: linux".to_string(), "CPU: x64".to_string()]
         );
-        let normal = metadata.versions.get("2.0.0").unwrap();
+        let normal = versions.get("2.0.0").unwrap();
         assert_eq!(super::engine_requirements(normal), vec!["node >=18"]);
     }
 
@@ -1766,8 +1869,8 @@ mod tests {
             }
         }"#;
 
-        let metadata: super::PackageMetadata = serde_json::from_str(body).unwrap();
-        let version = metadata.versions.get("18.0.6").unwrap();
+        let versions = decode_versions(body);
+        let version = versions.get("18.0.6").unwrap();
         assert_eq!(
             super::engine_requirements(version),
             vec!["node >=20.19.4".to_string()]
@@ -1871,6 +1974,7 @@ mod tests {
         let mut metadata = package_version_for_test();
         metadata.name = "other".to_string();
         let mismatched = PackageVersionCache {
+            schema: super::VERSION_CACHE_SCHEMA,
             package: "demo".to_string(),
             version: "1.2.3".to_string(),
             cached_at: 0,
@@ -1886,6 +1990,11 @@ mod tests {
         assert!(!path.exists());
     }
 
+    fn decode_versions(packument: &str) -> std::collections::BTreeMap<String, PackageVersion> {
+        let packument: serde_json::Value = serde_json::from_str(packument).unwrap();
+        serde_json::from_value(packument["versions"].clone()).unwrap()
+    }
+
     fn package_version_for_test() -> PackageVersion {
         PackageVersion {
             name: "demo".to_string(),
@@ -1899,6 +2008,7 @@ mod tests {
             engines: None,
             keywords: None,
             scripts: None,
+            has_install_script: None,
             dependencies: None,
             optional_dependencies: None,
             peer_dependencies: None,

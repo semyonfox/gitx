@@ -87,7 +87,7 @@ fn run_tool(
     if request.preview {
         return Ok(());
     }
-    prompt::confirm_if_needed(&warnings, request.yes)?;
+    prompt::confirm_if_needed(&warnings, request.yes, prompt::ConfirmAction::Run)?;
     report::step(format!(
         "Starting {} with {}",
         manifest.name, manifest.runtime

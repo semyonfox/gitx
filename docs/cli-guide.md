@@ -32,8 +32,8 @@ gitx [--color auto|always|never] [-v...] [--progress auto|always|never]
 │   [--source SOURCE[,SOURCE]...] [--project DIR]
 │   [--select SELECTION | --interactive | --details RESULT]
 │   [--offline | --device] [--catalog ID[,ID]...] [--format text|json]
-├── install SOURCE [--as NAME]
-├── update TOOL [--check]
+├── install SOURCE [--as NAME] [--yes]
+├── update TOOL|--all [--check] [--yes]
 ├── list
 ├── remove TOOL
 ├── cache
@@ -263,8 +263,8 @@ participate. Pacman, AUR, and Flatpak do not.
 ## `install`, `update`, `list`, and `remove`
 
 ```text
-gitx install SOURCE [--as NAME]
-gitx update TOOL [--check]
+gitx install SOURCE [--as NAME] [--yes]
+gitx update TOOL|--all [--check] [--yes]
 gitx list
 gitx remove TOOL
 ```
@@ -272,12 +272,23 @@ gitx remove TOOL
 `install` resolves mutable input now and writes a persistent GitX shim. npm
 installs pin an exact version and integrity value. Git installs pin a commit.
 
+Before it writes anything, `install` prints an install preflight on standard
+error: the source, the pinned target, the shim name and path, the risk, and
+the same warnings `run` and `exec` would show. When there are warnings it asks
+`Install? [y/N]`. Without a terminal it refuses unless `--yes` is present. The
+shim itself passes `--yes`, which only replays that consent: the pin cannot
+change without `gitx update`. `update` prints the preflight for the new pin and
+asks the same way whenever the pin changes. A metadata-only change or a shim
+repair keeps the existing pin and does not ask.
+
 | Command or option | Meaning |
 | --- | --- |
 | `gitx install SOURCE` | Create a managed shim. |
 | `install --as NAME` | Use `NAME` for the shim instead of the inferred tool name. |
+| `install --yes` | Accept the install preflight without a prompt. |
 | `gitx update TOOL` | Resolve the original source again. It shows old and new pins and then writes only if something changed. |
-| `update --check` | Show the same diff without changing the record or shim. |
+| `update --check` | Show the same diff without changing the record or shim. It never asks. |
+| `update --yes` | Accept a changed pin without a prompt. |
 | `gitx list` | Show managed shims. |
 | `gitx remove TOOL` | Remove one GitX-managed shim and its record. |
 
@@ -311,6 +322,10 @@ gitx cache import PACKAGE [--from auto|all|npm|pnpm|bun]
 | `--from auto` | Try npm first and stop after the first import. |
 | `--from all` | Look in npm, Bun, and pnpm caches. |
 | `--from npm|pnpm|bun` | Read only that manager cache. |
+
+`GITX_NPM_REGISTRY` points package resolution and npm execution at another
+npm-compatible registry, such as a mirror. The default is
+`https://registry.npmjs.org`.
 
 `GITX_CACHE_DIR` overrides the GitX cache path. Without it, GitX uses
 `$XDG_CACHE_HOME/gitx` or `~/.cache/gitx`. `cache clear` does not wipe normal

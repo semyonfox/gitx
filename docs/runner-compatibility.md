@@ -113,9 +113,19 @@ fall back from an explicit choice.
 
 | Backend | Command emitted | Script handling | Current limits |
 | --- | --- | --- | --- |
-| npm | `npm exec --yes --package=<name>@<exact> -- <bin> ...` | Adds `--strict-allow-scripts` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | Strict mode can refuse packages whose required scripts are not approved |
+| npm | `npm exec --yes --prefix=<empty dir> --registry=<registry> --package=<name>@<exact> -- <bin> ...` | Adds `--strict-allow-scripts --dangerously-allow-all-scripts=false` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | Strict mode can refuse packages whose required scripts are not approved. GitX refuses to run without `--allow-scripts` when npm does not know the strict setting (npm 10 and older) |
 | bun | `bunx <name>@<exact> ...` | GitX refuses execution without `--allow-scripts`, because bunx has no reliable per-run blocking flag | At most one explicit `--package` |
 | pnpm | `pnpm --config.ignore-scripts=true dlx ...` by default | Explicitly enables `ignoreScripts`; with `--allow-scripts`, adds `--allow-build <name>` for selected packages | Transitive build behavior still follows pnpm policy when scripts are allowed |
+
+npm runs with an empty temporary `--prefix`, so it reads no project `.npmrc`
+and no project `node_modules`. A checked-in project therefore cannot redirect
+the registry, approve install scripts, set `node-options` or `script-shell`,
+or plant its own copy of the package. The tool still runs in the caller's
+directory. The registry, and the registry of each scope GitX resolved, is
+pinned on the command line to the registry GitX inspected:
+`https://registry.npmjs.org`, or `GITX_NPM_REGISTRY` when it is set. User and
+global npm configuration still apply to everything else, such as proxies and
+credentials.
 
 npm receives `npm_config_cache=<gitx-cache>/npm/backend-cache`. bunx receives
 the same directory through `BUN_INSTALL_CACHE_DIR`. pnpm receives

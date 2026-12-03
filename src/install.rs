@@ -12,9 +12,11 @@ use crate::{
     cache::{CachePaths, sanitize_key},
     display::terminal_safe,
     error::{GitxError, Result},
-    git,
+    git, inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
-    npm, report,
+    npm,
+    prompt::{self, ConfirmAction},
+    report,
     source::Source,
 };
 
@@ -227,7 +229,7 @@ pub struct InstalledToolMatch {
     pub metadata: BTreeMap<String, String>,
 }
 
-pub fn install(input: &str, name_override: Option<&str>) -> Result<String> {
+pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<String> {
     if let Some(name) = name_override {
         validate_tool_name(name)?;
     }
@@ -242,10 +244,12 @@ pub fn install(input: &str, name_override: Option<&str>) -> Result<String> {
     paths.ensure_dirs()?;
 
     let source = parse_install_source(input)?;
-    let mut notes = Vec::new();
 
     report::step("Resolving the source to an immutable install record");
-    let mut record = resolve_install_record(&source, &mut notes)?;
+    let ResolvedInstall {
+        mut record,
+        warnings,
+    } = resolve_install_record(&source)?;
 
     if let Some(name) = name_override {
         record.name = name.to_string();
@@ -261,6 +265,8 @@ pub fn install(input: &str, name_override: Option<&str>) -> Result<String> {
             record.name
         )));
     }
+    print_preflight("GitX install preflight", &record, &shim_path, &warnings);
+    prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Install)?;
     report::step("Writing the managed install record and shim");
     write_record(&paths, &record)?;
     if let Err(error) = write_shim(&shim_path, &shim_command(&record)) {
@@ -274,7 +280,6 @@ pub fn install(input: &str, name_override: Option<&str>) -> Result<String> {
         shim_path.display()
     )];
     output.push(format!("Pinned: {}", record.pinned));
-    output.extend(notes.into_iter().map(|note| format!("Note: {note}")));
 
     let bin_dir = paths.bin_dir();
     if !path_env_contains(&bin_dir) {
@@ -289,8 +294,8 @@ pub fn install(input: &str, name_override: Option<&str>) -> Result<String> {
 
 /// Re-resolve the source originally used for an installed tool and replace its
 /// immutable pin only when the resolved identity changed.
-pub fn update(name: &str, check: bool) -> Result<String> {
-    let outcome = update_one(name, check)?;
+pub fn update(name: &str, check: bool, yes: bool) -> Result<String> {
+    let outcome = update_one(name, check, yes)?;
     Ok(render_update_detail(&outcome, check))
 }
 
@@ -303,7 +308,6 @@ struct UpdateOutcome {
     changes: Vec<UpdateChange>,
     pin_changed: bool,
     shim_changed: bool,
-    notes: Vec<String>,
 }
 
 impl UpdateOutcome {
@@ -314,7 +318,7 @@ impl UpdateOutcome {
 
 /// Resolve the latest identity for one installed tool; unless `check` is set,
 /// apply any resulting pin or metadata change.
-fn update_one(name: &str, check: bool) -> Result<UpdateOutcome> {
+fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOutcome> {
     if !cfg!(unix) {
         return Err(GitxError::Message(
             "managed install shims are currently supported only on Unix-like systems".to_string(),
@@ -351,8 +355,10 @@ fn update_one(name: &str, check: bool) -> Result<UpdateOutcome> {
 
     report::step("Resolving the original source again");
     let source = parse_install_source(&previous.source)?;
-    let mut notes = Vec::new();
-    let mut next = resolve_install_record(&source, &mut notes)?;
+    let ResolvedInstall {
+        record: mut next,
+        warnings,
+    } = resolve_install_record(&source)?;
     if next.kind != previous.kind {
         return Err(GitxError::Message(format!(
             "refusing to update `{name}` because its source changed from {} to {}",
@@ -407,11 +413,17 @@ fn update_one(name: &str, check: bool) -> Result<UpdateOutcome> {
         pin_changed: previous.pinned != next.pinned,
         shim_changed,
         changes,
-        notes,
     };
 
+    // an unchanged pin keeps the consent given when it was installed
+    if outcome.pin_changed {
+        print_preflight("GitX update preflight", &next, &shim_path, &warnings);
+    }
     if check || !outcome.changed() {
         return Ok(outcome);
+    }
+    if outcome.pin_changed {
+        prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Update)?;
     }
 
     if outcome.pin_changed || outcome.shim_changed {
@@ -436,7 +448,6 @@ fn render_update_detail(outcome: &UpdateOutcome, check: bool) -> String {
         output.push("Changes:".to_string());
         output.extend(outcome.changes.iter().map(UpdateChange::render));
     }
-    output.extend(outcome.notes.iter().map(|note| format!("Note: {note}")));
 
     if check {
         output.push(if outcome.changed() {
@@ -479,7 +490,7 @@ fn render_update_detail(outcome: &UpdateOutcome, check: bool) -> String {
 /// Re-resolve every installed tool and refresh each pin whose resolved identity
 /// changed. Per-tool failures are collected and reported in a summary; the run
 /// fails after reporting when any tool could not be updated.
-pub fn update_all(check: bool) -> Result<()> {
+pub fn update_all(check: bool, yes: bool) -> Result<()> {
     if !cfg!(unix) {
         return Err(GitxError::Message(
             "managed install shims are currently supported only on Unix-like systems".to_string(),
@@ -508,7 +519,7 @@ pub fn update_all(check: bool) -> Result<()> {
     let mut updated = 0_usize;
     let mut failed = 0_usize;
     for name in &names {
-        match update_one(name, check) {
+        match update_one(name, check, yes) {
             Ok(outcome) => {
                 if !outcome.changed() {
                     println!("{}: up to date", terminal_safe(name));
@@ -675,10 +686,17 @@ pub fn list() -> Result<String> {
     Ok(output.join("\n"))
 }
 
-fn resolve_install_record(source: &Source, notes: &mut Vec<String>) -> Result<InstallRecord> {
+/// A resolved install target and the preflight warnings that need consent
+/// before it is written.
+struct ResolvedInstall {
+    record: InstallRecord,
+    warnings: Vec<String>,
+}
+
+fn resolve_install_record(source: &Source) -> Result<ResolvedInstall> {
     match source {
-        Source::Npm { .. } => install_npm(source.raw(), source.raw(), notes),
-        Source::Github { .. } | Source::Git { .. } => install_git(source, notes),
+        Source::Npm { .. } => install_npm(source.raw()),
+        Source::Github { .. } | Source::Git { .. } => install_git(source),
         Source::Local { .. } => Err(GitxError::Message(
             "installing local paths is not supported yet; run them directly with `gitx run`"
                 .to_string(),
@@ -939,8 +957,8 @@ fn render_list(values: &[String]) -> String {
     }
 }
 
-fn install_npm(input: &str, raw: &str, notes: &mut Vec<String>) -> Result<InstallRecord> {
-    let inspection = npm::inspect_package_spec(input)?;
+fn install_npm(raw: &str) -> Result<ResolvedInstall> {
+    let inspection = npm::inspect_package_spec(raw)?;
     if inspection.has_deny_findings {
         return Err(GitxError::Message(format!(
             "refusing to install {}@{} because its metadata has deny-level lifecycle-script findings; inspect it and use an explicit one-off execution override only if you accept that risk",
@@ -963,20 +981,7 @@ fn install_npm(input: &str, raw: &str, notes: &mut Vec<String>) -> Result<Instal
             ))
         })?;
 
-    if inspection.was_mutable {
-        notes.push(format!(
-            "resolved through a mutable dist-tag; pinned to exact version {}",
-            inspection.version
-        ));
-    }
-    notes.extend(
-        inspection
-            .warnings
-            .iter()
-            .map(|warning| format!("preflight: {warning}")),
-    );
-
-    Ok(InstallRecord {
+    let record = InstallRecord {
         name: sanitize_key(&name),
         kind: "npm".to_string(),
         source: raw.to_string(),
@@ -992,10 +997,14 @@ fn install_npm(input: &str, raw: &str, notes: &mut Vec<String>) -> Result<Instal
         requirements: inspection.requirements,
         metadata: BTreeMap::new(),
         installed_at: unix_now(),
+    };
+    Ok(ResolvedInstall {
+        record,
+        warnings: inspection.warnings,
     })
 }
 
-fn install_git(source: &Source, notes: &mut Vec<String>) -> Result<InstallRecord> {
+fn install_git(source: &Source) -> Result<ResolvedInstall> {
     let cache_paths = CachePaths::discover();
     cache_paths.ensure_base_dirs()?;
 
@@ -1003,12 +1012,15 @@ fn install_git(source: &Source, notes: &mut Vec<String>) -> Result<InstallRecord
     let manifest = Manifest::from_path(checkout.dir.join(MANIFEST_FILE))?;
     resolve_entry(&checkout.dir, &manifest.entry)?;
 
+    let mut warnings = Vec::new();
     if let Some(name) = &checkout.requested_ref {
-        notes.push(format!(
-            "ref `{name}` is mutable; pinned to commit {}",
+        warnings.push(format!(
+            "Ref `{name}` is mutable; this install is pinned to commit {}.",
             checkout.commit
         ));
     }
+    warnings.extend(inspect::transport_warnings(source));
+    warnings.extend(inspect::manifest_warnings(&manifest));
 
     let pinned = match source {
         Source::Github { owner, repo, .. } => {
@@ -1017,7 +1029,7 @@ fn install_git(source: &Source, notes: &mut Vec<String>) -> Result<InstallRecord
         _ => format!("{}#{}", checkout.remote, checkout.commit),
     };
 
-    Ok(InstallRecord {
+    let record = InstallRecord {
         name: sanitize_key(&manifest.name),
         kind: "git".to_string(),
         source: source.raw().to_string(),
@@ -1049,7 +1061,35 @@ fn install_git(source: &Source, notes: &mut Vec<String>) -> Result<InstallRecord
         requirements: Vec::new(),
         metadata: manifest.metadata.clone(),
         installed_at: unix_now(),
-    })
+    };
+    Ok(ResolvedInstall { record, warnings })
+}
+
+fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warnings: &[String]) {
+    eprintln!("{heading}");
+    eprintln!("Source: {}", terminal_safe(&record.source));
+    eprintln!("Pinned: {}", terminal_safe(&record.pinned));
+    eprintln!(
+        "Command: {} -> {}",
+        terminal_safe(&record.name),
+        terminal_safe(&shim_path.display().to_string())
+    );
+    if let Some(runtime) = &record.runtime {
+        eprintln!("Runtime: {}", terminal_safe(runtime));
+    }
+    eprintln!("Risk: {}", inspect::risk_level(warnings));
+    eprintln!(
+        "Policy: {}",
+        if warnings.is_empty() { "allow" } else { "ask" }
+    );
+    if warnings.is_empty() {
+        eprintln!("Warnings: none");
+    } else {
+        eprintln!("Warnings:");
+        for warning in warnings {
+            eprintln!("  - {}", terminal_safe(warning));
+        }
+    }
 }
 
 fn parse_install_source(input: &str) -> Result<Source> {

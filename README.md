@@ -72,8 +72,12 @@ gitx install github:owner/repo@main --as repo-tool
 gitx update repo-tool --check
 ```
 
-`install` resolves the ref to a commit and writes a user-level shim. `update
---check` shows the proposed commit and metadata changes without writing.
+`install` resolves the ref to a commit, shows the same preflight as `run`, and
+asks before it writes a user-level shim when the preflight has warnings. Pass
+`--yes` to accept in a script. The shim then runs only that pinned commit, so
+it does not ask again. `update` shows a new preflight and asks again whenever
+the pin changes. `update --check` shows the proposed commit and metadata
+changes without writing.
 
 ## Common workflows
 
@@ -86,14 +90,14 @@ gitx update repo-tool --check
 | Preview a package binary | `gitx exec <package>[@version] --preview -- <args>` |
 | Run a package binary | `gitx exec <package>[@version] [--yes] -- <args>` |
 | Run a named binary from a package | `gitx exec --package <package>[@version] --bin <binary> -- <args>` |
-| Create a pinned user-level shim | `gitx install <source> [--as <name>]` |
-| Re-resolve an installed shim explicitly | `gitx update <tool> [--check]` |
+| Create a pinned user-level shim | `gitx install <source> [--as <name>] [--yes]` |
+| Re-resolve an installed shim explicitly | `gitx update <tool> [--check] [--yes]` |
 | List or remove shims | `gitx list`; `gitx remove <tool>` |
 | Inspect or clean local state | `gitx cache list`; `gitx cache remove <key>`; `gitx cache clear` |
 | Check detected Git, runtime, and package toolchains | `gitx doctor` |
 | Enable tab completion | `gitx completion <shell>` |
 
-GitX 0.4 has one command grammar: the commands in the table are the supported interface. For `run` and `exec`, `--preview` (or `-n`) resolves and shows the preflight without executing. For `update`, `--check` resolves and shows the diff without writing. Completion supports Bash, Zsh, Fish, PowerShell, and Elvish. Put tool arguments after `--` so GitX can reliably distinguish them from its own safety options. Use `gitx <command> --help` for copyable examples and the complete options.
+GitX 0.4 has one command grammar: the commands in the table are the supported interface. For `run` and `exec`, `--preview` (or `-n`) resolves and shows the preflight without executing. For `update`, `--check` resolves and shows the diff without writing. `install` and `update` ask before writing a pin whose preflight has warnings, and `--yes` accepts it non-interactively. Completion supports Bash, Zsh, Fish, PowerShell, and Elvish. Put tool arguments after `--` so GitX can reliably distinguish them from its own safety options. Use `gitx <command> --help` for copyable examples and the complete options.
 
 Use `-v` or `--verbose` to send high-level stages to standard error, and `-vv` for provider-level search detail. `--progress auto|always|never` controls GitX's animated transfer and Git activity display. GitX reports exact bytes only for transfers it owns, such as a cache import. Package execution remains delegated to npm, Bun, or pnpm, whose own download output stays visible. This keeps `--format json` safe for scripts because its data remains on standard output.
 

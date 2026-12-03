@@ -107,6 +107,9 @@ pub struct NpmPackageScanInput {
     pub version: String,
     pub integrity: Option<String>,
     pub scripts: BTreeMap<String, String>,
+    /// The registry's `hasInstallScript` flag. npm also sets it for an implicit
+    /// `node-gyp rebuild`, which never appears in `scripts`.
+    pub has_install_script: bool,
     pub dependency_count: usize,
     pub optional_dependency_count: usize,
     pub peer_dependency_count: usize,
@@ -175,6 +178,16 @@ pub fn scan_npm_package(input: &NpmPackageScanInput) -> ScanReport {
             format!(
                 "`{label}` declares install lifecycle scripts: {}",
                 lifecycle_scripts.join(", ")
+            ),
+        ));
+    }
+
+    if input.has_install_script && lifecycle_scripts.is_empty() {
+        findings.push(ScanFinding::new(
+            ScanSeverity::Warn,
+            ScanCategory::LifecycleScript,
+            format!(
+                "`{label}` runs install scripts that its metadata does not list (hasInstallScript)"
             ),
         ));
     }

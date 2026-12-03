@@ -49,70 +49,108 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
     match source.reference() {
         Some(RefSpec::Commit(commit)) => checkout_commit(paths, remote, commit, None),
         Some(RefSpec::Named(name)) => {
-            validate_ref_name(name)?;
-            let commit = resolve_ref(remote, name)?;
-            checkout_commit(paths, remote, &commit, Some(name))
+            let resolved = resolve_ref(remote, name)?;
+            checkout_commit(
+                paths,
+                remote,
+                &resolved.commit,
+                Some((name, &resolved.refname)),
+            )
         }
         None => {
-            let commit = resolve_ref(remote, "HEAD")?;
-            checkout_commit(paths, remote, &commit, Some("HEAD"))
+            let resolved = resolve_ref(remote, "HEAD")?;
+            checkout_commit(
+                paths,
+                remote,
+                &resolved.commit,
+                Some(("HEAD", &resolved.refname)),
+            )
         }
     }
 }
 
+/// A user-supplied ref name resolved to one exact refname on the remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRef {
+    pub refname: String,
+    pub commit: String,
+}
+
 /// Resolve a named ref to a full commit hash with `git ls-remote`.
-/// Tags win over branches, matching git's own ref disambiguation order.
-pub fn resolve_ref(remote: &str, name: &str) -> Result<String> {
+///
+/// `ls-remote` patterns match on the refname tail, so `main` also matches
+/// `refs/heads/x/main` or `refs/tags/x/main`. Only exact refnames are kept:
+/// `HEAD` for `HEAD`, the name itself when it starts with `refs/`, otherwise a
+/// tag (peeled when annotated) or a branch. A name that is both a tag and a
+/// branch is refused rather than guessed.
+pub fn resolve_ref(remote: &str, name: &str) -> Result<ResolvedRef> {
     validate_remote(remote)?;
     validate_ref_name(name)?;
-    let peeled_pattern = format!("{name}^{{}}");
-    let output = run_git(
-        None,
-        &["ls-remote", "--", remote, name, &peeled_pattern],
-        &format!("resolving `{name}` on {remote}"),
-    )?;
+    let candidates = exact_ref_candidates(name);
+    let mut args = vec!["ls-remote", "--", remote];
+    args.extend(candidates.iter().map(String::as_str));
+    let output = run_git(None, &args, &format!("resolving `{name}` on {remote}"))?;
 
-    let mut head = None;
-    let mut peeled_tag = None;
-    let mut tag = None;
-    let mut branch = None;
-    let mut other = None;
+    let advertised: Vec<(&str, &str)> = output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?, parts.next()?))
+        })
+        .collect();
+    let lookup = |refname: &str| {
+        advertised
+            .iter()
+            .find(|(_, advertised)| *advertised == refname)
+            .map(|(sha, _)| (*sha).to_string())
+    };
+    // an annotated tag advertises the tag object and then the peeled commit
+    let peeled = |refname: &str| lookup(&format!("{refname}^{{}}")).or_else(|| lookup(refname));
 
-    for line in output.lines() {
-        let mut parts = line.split_whitespace();
-        let (Some(sha), Some(refname)) = (parts.next(), parts.next()) else {
-            continue;
-        };
+    let found = if name == "HEAD" || name.starts_with("refs/") {
+        peeled(name).map(|commit| (name.to_string(), commit))
+    } else {
+        let tag = format!("refs/tags/{name}");
+        let branch = format!("refs/heads/{name}");
+        match (peeled(&tag), lookup(&branch)) {
+            (Some(_), Some(_)) => {
+                return Err(GitxError::Message(format!(
+                    "`{name}` is both a tag and a branch on {remote}; use `refs/tags/{name}` or `refs/heads/{name}`"
+                )));
+            }
+            (Some(commit), None) => Some((tag, commit)),
+            (None, Some(commit)) => Some((branch, commit)),
+            (None, None) => None,
+        }
+    };
 
-        let slot = if refname.ends_with("^{}") {
-            &mut peeled_tag
-        } else if refname == "HEAD" {
-            &mut head
-        } else if refname.starts_with("refs/tags/") {
-            &mut tag
-        } else if refname.starts_with("refs/heads/") {
-            &mut branch
-        } else {
-            &mut other
-        };
+    let (refname, commit) = found
+        .ok_or_else(|| GitxError::Message(format!("remote {remote} has no ref named `{name}`")))?;
+    Ok(ResolvedRef { refname, commit })
+}
 
-        slot.get_or_insert(sha.to_string());
+fn exact_ref_candidates(name: &str) -> Vec<String> {
+    if name == "HEAD" {
+        vec![name.to_string()]
+    } else if name.starts_with("refs/") {
+        vec![name.to_string(), format!("{name}^{{}}")]
+    } else {
+        vec![
+            format!("refs/tags/{name}"),
+            format!("refs/tags/{name}^{{}}"),
+            format!("refs/heads/{name}"),
+        ]
     }
-
-    peeled_tag
-        .or(tag)
-        .or(branch)
-        .or(head)
-        .or(other)
-        .ok_or_else(|| GitxError::Message(format!("remote {remote} has no ref matching `{name}`")))
 }
 
 fn checkout_commit(
     paths: &CachePaths,
     remote: &str,
     commit: &str,
-    requested_ref: Option<&str>,
+    named_ref: Option<(&str, &str)>,
 ) -> Result<GitCheckout> {
+    // the name the user asked for, and the exact refname it resolved to
+    let requested_ref = named_ref.map(|(name, _)| name);
     let commit = commit.to_ascii_lowercase();
 
     if !(7..=40).contains(&commit.len())
@@ -150,7 +188,12 @@ fn checkout_commit(
         source,
     })?;
 
-    let result = fetch_into(&work, remote, &commit, requested_ref);
+    let result = fetch_into(
+        &work,
+        remote,
+        &commit,
+        named_ref.map(|(_, refname)| refname),
+    );
     let full_commit = match result {
         Ok(full_commit) => full_commit,
         Err(error) => {
@@ -212,12 +255,7 @@ fn checkout_commit(
 
 /// Fetch a single commit into a fresh workspace and check it out,
 /// mirroring how CI checkouts pin exact commits.
-fn fetch_into(
-    work: &Path,
-    remote: &str,
-    commit: &str,
-    requested_ref: Option<&str>,
-) -> Result<String> {
+fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<String> {
     run_git(
         Some(work),
         &["init", "--quiet"],
@@ -238,7 +276,7 @@ fn fetch_into(
     if let Err(fetch_error) = by_commit {
         // some servers refuse direct commit fetches; fall back to the named
         // ref and verify it still points at the commit we resolved
-        let Some(name) = requested_ref else {
+        let Some(name) = fetch_ref else {
             if commit.len() < 40 {
                 return Err(GitxError::Message(format!(
                     "could not fetch `{commit}` directly; use the full 40-character commit hash ({fetch_error})"
@@ -515,10 +553,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn resolves_named_refs_and_reuses_commit_cache() {
-        if !git_available() {
-            return;
-        }
-
         let fixture = GitFixture::new();
         let cache = tempfile::tempdir().unwrap();
         let paths = CachePaths::from_root_for_tests(cache.path());
@@ -540,10 +574,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn refreshes_a_moved_named_ref_without_losing_the_old_snapshot() {
-        if !git_available() {
-            return;
-        }
-
         let mut fixture = GitFixture::new();
         let cache = tempfile::tempdir().unwrap();
         let paths = CachePaths::from_root_for_tests(cache.path());
@@ -571,10 +601,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn replaces_an_incomplete_or_corrupt_snapshot_instead_of_blessing_it() {
-        if !git_available() {
-            return;
-        }
-
         let fixture = GitFixture::new();
         let cache = tempfile::tempdir().unwrap();
         let paths = CachePaths::from_root_for_tests(cache.path());
@@ -593,6 +619,71 @@ mod tests {
             fs::read_to_string(repaired.dir.join("index.js")).unwrap(),
             "v1\n"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn refs_that_only_share_a_tail_cannot_hijack_a_named_ref() {
+        let mut fixture = GitFixture::new();
+        let cache = tempfile::tempdir().unwrap();
+        let paths = CachePaths::from_root_for_tests(cache.path());
+        let main = fixture.first_commit.clone();
+        let other = fixture.push_change("hijacked\n");
+        git(
+            &fixture.work,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                &format!("+{main}:refs/heads/main"),
+            ],
+        );
+        for refspec in ["refs/heads/x/main", "refs/tags/x/main", "refs/heads/x/HEAD"] {
+            git(
+                &fixture.work,
+                &["push", "--quiet", "origin", &format!("{other}:{refspec}")],
+            );
+        }
+
+        let named = Source::parse(&format!("{}@main", fixture.remote_url)).unwrap();
+        let head = Source::parse(&fixture.remote_url).unwrap();
+
+        assert_eq!(checkout_source(&paths, &named).unwrap().commit, main);
+        assert_eq!(checkout_source(&paths, &head).unwrap().commit, main);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_name_that_is_both_a_tag_and_a_branch_is_refused() {
+        let fixture = GitFixture::new();
+        let cache = tempfile::tempdir().unwrap();
+        let paths = CachePaths::from_root_for_tests(cache.path());
+        let commit = &fixture.first_commit;
+        git(
+            &fixture.work,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                &format!("{commit}:refs/heads/v1"),
+            ],
+        );
+        git(
+            &fixture.work,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                &format!("{commit}:refs/tags/v1"),
+            ],
+        );
+
+        let ambiguous = Source::parse(&format!("{}@v1", fixture.remote_url)).unwrap();
+        let exact = Source::parse(&format!("{}@refs/tags/v1", fixture.remote_url)).unwrap();
+
+        let error = checkout_source(&paths, &ambiguous).unwrap_err().to_string();
+        assert!(error.contains("both a tag and a branch"), "{error}");
+        assert_eq!(checkout_source(&paths, &exact).unwrap().commit, *commit);
     }
 
     struct GitFixture {
@@ -670,13 +761,6 @@ mod tests {
             assert!(self.remote.exists());
             commit
         }
-    }
-
-    fn git_available() -> bool {
-        Command::new("git")
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
     }
 
     fn path(path: &Path) -> &str {

@@ -663,7 +663,7 @@ fn normalize_scope(scope: &str) -> Option<String> {
         .then(|| scope.to_string())
 }
 
-fn validate_registry_url(input: &str) -> Result<String> {
+pub(crate) fn validate_registry_url(input: &str) -> Result<String> {
     let parsed = reqwest::Url::parse(input.trim()).map_err(|_| {
         GitxError::Message(format!(
             "invalid package registry URL `{}`",
