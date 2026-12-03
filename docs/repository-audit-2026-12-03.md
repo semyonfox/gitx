@@ -97,4 +97,4 @@ when git is missing.
 
 | Claim | Reason |
 | --- | --- |
-| `--strict-allow-scripts` missing on old npm (read only, not reproduced) | Moot. GitX now passes `--ignore-scripts`, which every npm knows |
+| `--strict-allow-scripts` missing on old npm (read only, not reproduced) | Moot. GitX now passes `--ignore-scripts --allow-git=none` and refuses npm before 11.9.0 for script-free runs |

@@ -130,7 +130,7 @@ fall back from an explicit choice.
 
 | Backend | Command emitted | Script handling | Current limits |
 | --- | --- | --- | --- |
-| npm | `npm exec --yes --prefix=<npm global prefix> --registry=<registry> --package=<verified .tgz> -- <bin> ...` | Adds `--ignore-scripts` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | npm counts `prepare` in a local tarball as an install script, so GitX does not use `--strict-allow-scripts`. Dependency install scripts are skipped without a refusal |
+| npm | `npm exec --yes --prefix=<npm global prefix> --registry=<registry> --package=<verified .tgz> -- <bin> ...` | Adds `--ignore-scripts --allow-git=none` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | npm counts `prepare` in a local tarball as an install script, so GitX does not use `--strict-allow-scripts`. Dependency install scripts are skipped without a refusal. Without `--allow-scripts` GitX needs npm 11.9.0 or later, the first with `--allow-git`, because a git dependency runs `prepare` despite `--ignore-scripts` |
 | pnpm | `pnpm --dir <gitx-cache>/npm/backend-cache/pnpm-project --config.registry=<registry> --config.ignore-scripts=true dlx <verified .tgz> ...` by default | Explicitly enables `ignoreScripts`. With `--allow-scripts`, adds `--allow-build` for each selected package, by name and by the `name@file:` id pnpm 12 gives a local tarball | Dependency build scripts follow pnpm policy and stay skipped even with `--allow-scripts` |
 
 npm runs with `--prefix` set to the user's own global prefix, read with
