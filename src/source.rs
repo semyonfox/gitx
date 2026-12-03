@@ -84,6 +84,14 @@ impl Source {
             return parse_gitea(trimmed, body);
         }
 
+        if looks_like_tarball_url(trimmed) {
+            return Ok(Source::Npm {
+                raw: trimmed.to_string(),
+                package: trimmed.trim_start_matches("npm:").to_string(),
+                version: None,
+            });
+        }
+
         if trimmed.starts_with("npm:") {
             return parse_npm(trimmed);
         }
@@ -359,6 +367,15 @@ fn split_npm_package_version(input: &str) -> Option<(&str, Option<&str>)> {
     Some((package, version))
 }
 
+/// The npm resolver owns the https check, so plain http lands there too and
+/// gets a clear refusal instead of "unsupported source".
+fn looks_like_tarball_url(input: &str) -> bool {
+    let url = input.strip_prefix("npm:").unwrap_or(input);
+    let path = url.split(['#', '?']).next().unwrap_or(url);
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && (path.ends_with(".tgz") || path.ends_with(".tar.gz") || input.starts_with("npm:"))
+}
+
 fn looks_like_git_url(input: &str) -> bool {
     input.starts_with("git@")
         || input.starts_with("ssh://")
@@ -496,5 +513,29 @@ mod tests {
         ] {
             assert!(Source::parse(input).is_err(), "{input}");
         }
+    }
+
+    #[test]
+    fn parses_tarball_urls_as_npm_sources() {
+        for (input, package) in [
+            (
+                "https://example.com/releases/tool-1.0.0.tgz",
+                "https://example.com/releases/tool-1.0.0.tgz",
+            ),
+            (
+                "https://example.com/tool.tar.gz#sha512-abc",
+                "https://example.com/tool.tar.gz#sha512-abc",
+            ),
+            (
+                "npm:https://example.com/download?id=1",
+                "https://example.com/download?id=1",
+            ),
+        ] {
+            let source = Source::parse(input).unwrap();
+            assert_eq!(source.npm_package(), Some(package), "{input}");
+            assert_eq!(source.npm_version(), None, "{input}");
+        }
+
+        assert!(Source::parse("https://example.com/owner/tool").is_err());
     }
 }

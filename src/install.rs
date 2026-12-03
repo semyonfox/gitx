@@ -905,8 +905,8 @@ fn install_npm(input: &str, raw: &str, notes: &mut Vec<String>) -> Result<Instal
 
     if inspection.was_mutable {
         notes.push(format!(
-            "resolved through a mutable dist-tag; pinned to exact version {}",
-            inspection.version
+            "source can change over time; pinned to `{}`",
+            inspection.pinned
         ));
     }
     notes.extend(
@@ -920,7 +920,7 @@ fn install_npm(input: &str, raw: &str, notes: &mut Vec<String>) -> Result<Instal
         name: sanitize_key(&name),
         kind: "npm".to_string(),
         source: raw.to_string(),
-        pinned: format!("npm:{}@{}", inspection.package, inspection.version),
+        pinned: format!("npm:{}", inspection.pinned),
         runtime: Some("node".to_string()),
         integrity: inspection.integrity,
         description: inspection.description,
