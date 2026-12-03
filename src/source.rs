@@ -78,11 +78,15 @@ impl Source {
         }
 
         // a checkout that happens to be named `x.git` is still a local tool,
-        // only a bare repository is a git remote
+        // only a bare repository is a git remote. `sub/tool` is a path when
+        // that directory exists, but a bare word never is, and `@scope/name`
+        // stays an npm package
         let path = Path::new(trimmed);
         if path.is_dir()
             && !is_bare_repository(path)
-            && (looks_like_path(trimmed) || trimmed.ends_with(".git"))
+            && (looks_like_path(trimmed)
+                || trimmed.ends_with(".git")
+                || (has_path_separator(trimmed) && !trimmed.starts_with('@')))
         {
             return Ok(Source::Local {
                 raw: trimmed.to_string(),
@@ -337,6 +341,10 @@ fn looks_like_git_url(input: &str) -> bool {
         || input.contains(".git#")
 }
 
+fn has_path_separator(input: &str) -> bool {
+    input.contains('/') || input.contains(std::path::MAIN_SEPARATOR)
+}
+
 /// Bare names are package names, never paths in the current directory.
 fn looks_like_path(input: &str) -> bool {
     input.starts_with("./")
@@ -461,7 +469,13 @@ mod tests {
         assert_eq!(remote.resolved_remote(), Some(canonical.as_str()));
         assert_eq!(remote.requested_ref(), Some("main"));
 
-        // a bare name never matches a path in the current directory
+        // a bare name never matches a path in the current directory, but a
+        // relative path with a separator does when the directory exists
         assert!(Source::parse("src").is_err());
+        assert_eq!(
+            Source::parse("src/install").unwrap().kind(),
+            super::SourceKind::Local
+        );
+        assert!(Source::parse("src/missing").is_err());
     }
 }
