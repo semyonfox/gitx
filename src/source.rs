@@ -309,7 +309,9 @@ fn parse_git_url(input: &str) -> Result<Source> {
 /// git runs in a scratch directory, so a relative local remote would resolve
 /// against the wrong place. Local paths become absolute `file://` URLs.
 fn canonical_local_remote(remote: &str) -> Result<String> {
-    if remote.contains("://") || (!looks_like_path(remote) && remote.contains(':')) {
+    // `C:\tool.git` has a colon too, so an absolute path wins over scp syntax
+    let is_path = looks_like_path(remote) || Path::new(remote).is_absolute();
+    if remote.contains("://") || (!is_path && remote.contains(':')) {
         return Ok(remote.to_string());
     }
 
@@ -325,7 +327,22 @@ fn canonical_local_remote(remote: &str) -> Result<String> {
             absolute.display()
         ))
     })?;
-    Ok(format!("file://{absolute}"))
+    Ok(file_url(absolute))
+}
+
+/// canonicalize gives `\\?\C:\dir` on Windows, which git cannot read as a URL
+#[cfg(windows)]
+fn file_url(absolute: &str) -> String {
+    let path = match absolute.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!("//{unc}"),
+        None => format!("/{}", absolute.strip_prefix(r"\\?\").unwrap_or(absolute)),
+    };
+    format!("file://{}", path.replace('\\', "/"))
+}
+
+#[cfg(not(windows))]
+fn file_url(absolute: &str) -> String {
+    format!("file://{absolute}")
 }
 
 fn is_bare_repository(path: &Path) -> bool {
@@ -533,8 +550,11 @@ mod tests {
         assert_eq!(local.local_path(), Some(&checkout));
 
         let remote = Source::parse(&format!("{}@main", bare.display())).unwrap();
-        let canonical = format!("file://{}", bare.canonicalize().unwrap().display());
+        let canonical = bare.canonicalize().unwrap();
+        let canonical = super::file_url(canonical.to_str().unwrap());
         assert_eq!(remote.resolved_remote(), Some(canonical.as_str()));
+        #[cfg(windows)]
+        assert!(canonical.starts_with("file:///") && !canonical.contains('\\'));
         assert_eq!(remote.requested_ref(), Some("main"));
 
         // a bare name never matches a path in the current directory, but a
