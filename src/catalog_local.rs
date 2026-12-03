@@ -36,7 +36,7 @@ pub enum DeviceProvider {
 impl DeviceProvider {
     pub fn available(self, host: &HostPlatform) -> bool {
         match self {
-            Self::System => system_catalog_kind(host).is_some(),
+            Self::System => system_database(host).is_some(),
             Self::AptCache => host.os == "linux" && toolchain::exists_on_path("apt-cache"),
             Self::PacmanCache => host.os == "linux" && toolchain::exists_on_path("pacman"),
             Self::Flatpak => toolchain::exists_on_path("flatpak"),
@@ -58,7 +58,7 @@ impl DeviceProvider {
             Self::AptCache => apt_cache_candidates(host, query),
             Self::PacmanCache => pacman_cache_candidates(host, query),
             Self::Flatpak => flatpak_candidates(host, query, local_only),
-            Self::Snap => snap_candidates(query),
+            Self::Snap => installed_candidates(&SNAP, query),
             Self::Cargo => cargo_candidates(query),
             Self::Python => python_candidates(query),
             Self::NpmGlobal => npm_global_candidates(query),
@@ -66,82 +66,137 @@ impl DeviceProvider {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum SystemCatalogKind {
-    Dpkg,
-    Pacman,
-    Rpm,
-    Brew,
-    Chocolatey,
+/// A package manager's record of what is installed, read with one command
+/// that prints a row per package.
+struct InstalledDatabase {
+    manager: &'static str,
+    source: &'static str,
+    origin: &'static str,
+    program: &'static str,
+    args: &'static [&'static str],
+    context: &'static str,
+    rows: RowFormat,
+    /// `{}` is replaced with the quoted package name.
+    inspect: &'static str,
+    runs_on: fn(&HostPlatform) -> bool,
 }
 
-fn system_catalog_kind(host: &HostPlatform) -> Option<SystemCatalogKind> {
-    if host.os == "linux" && toolchain::exists_on_path("dpkg-query") {
-        return Some(SystemCatalogKind::Dpkg);
-    }
-    if host.os == "linux" && toolchain::exists_on_path("pacman") {
-        return Some(SystemCatalogKind::Pacman);
-    }
-    if host.os == "linux" && toolchain::exists_on_path("rpm") {
-        return Some(SystemCatalogKind::Rpm);
-    }
-    if (host.is_macos() || host.os == "linux") && toolchain::exists_on_path("brew") {
-        return Some(SystemCatalogKind::Brew);
-    }
-    if host.is_windows() && toolchain::exists_on_path("choco") {
-        return Some(SystemCatalogKind::Chocolatey);
-    }
-    None
+#[derive(Debug, Clone, Copy)]
+enum RowFormat {
+    /// name, version and summary separated by tabs
+    TabSummary,
+    /// name then version separated by whitespace, after `header` lines
+    Columns { header: usize },
+    /// `name|version`
+    Pipe,
+}
+
+fn on_linux(host: &HostPlatform) -> bool {
+    host.os == "linux"
+}
+
+// probed in this order, the first one present is the system database
+const SYSTEM_DATABASES: &[InstalledDatabase] = &[
+    InstalledDatabase {
+        manager: "dpkg",
+        source: "Debian installed package",
+        origin: "dpkg status database on this device",
+        program: "dpkg-query",
+        args: &[
+            "-W",
+            "-f=${binary:Package}\\t${Version}\\t${binary:Summary}\\n",
+        ],
+        context: "reading the local dpkg status database",
+        rows: RowFormat::TabSummary,
+        inspect: "dpkg -s {}",
+        runs_on: on_linux,
+    },
+    InstalledDatabase {
+        manager: "pacman",
+        source: "Arch installed package",
+        origin: "pacman local database on this device",
+        program: "pacman",
+        args: &["-Q"],
+        context: "reading the local pacman database",
+        rows: RowFormat::Columns { header: 0 },
+        inspect: "pacman -Qi {}",
+        runs_on: on_linux,
+    },
+    InstalledDatabase {
+        manager: "rpm",
+        source: "RPM installed package",
+        origin: "RPM database on this device",
+        program: "rpm",
+        args: &[
+            "-qa",
+            "--qf",
+            "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{SUMMARY}\\n",
+        ],
+        context: "reading the local RPM database",
+        rows: RowFormat::TabSummary,
+        inspect: "rpm -qi {}",
+        runs_on: on_linux,
+    },
+    InstalledDatabase {
+        manager: "Homebrew",
+        source: "Homebrew installed package",
+        origin: "Homebrew cellar on this device",
+        program: "brew",
+        args: &["list", "--versions"],
+        context: "reading Homebrew installs",
+        rows: RowFormat::Columns { header: 0 },
+        inspect: "brew info {}",
+        runs_on: |host| host.is_macos() || host.os == "linux",
+    },
+    InstalledDatabase {
+        manager: "Chocolatey",
+        source: "Chocolatey installed package",
+        origin: "Chocolatey local package state on this device",
+        program: "choco",
+        args: &["list", "--local-only", "--limit-output", "--no-color"],
+        context: "reading Chocolatey installs",
+        rows: RowFormat::Pipe,
+        inspect: "choco info {} --local-only",
+        runs_on: HostPlatform::is_windows,
+    },
+];
+
+const SNAP: InstalledDatabase = InstalledDatabase {
+    manager: "snapd",
+    source: "Snap installed package",
+    origin: "snapd local package state on this device",
+    program: "snap",
+    args: &["list"],
+    context: "reading installed Snap packages",
+    rows: RowFormat::Columns { header: 1 },
+    inspect: "snap info {}",
+    runs_on: on_linux,
+};
+
+fn system_database(host: &HostPlatform) -> Option<&'static InstalledDatabase> {
+    SYSTEM_DATABASES
+        .iter()
+        .find(|database| (database.runs_on)(host) && toolchain::exists_on_path(database.program))
 }
 
 fn system_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
-    let kind = system_catalog_kind(host).ok_or_else(|| {
+    let database = system_database(host).ok_or_else(|| {
         GitxError::Message(
             "no supported local system package database was found for this host".to_string(),
         )
     })?;
+    installed_candidates(database, query)
+}
 
-    match kind {
-        SystemCatalogKind::Dpkg => {
-            let output = run_command(
-                "dpkg-query",
-                [
-                    "-W",
-                    "-f=${binary:Package}\\t${Version}\\t${binary:Summary}\\n",
-                ],
-                "reading the local dpkg status database",
-            )?;
-            Ok(parse_dpkg_packages(&output, query))
-        }
-        SystemCatalogKind::Pacman => {
-            let output = run_command("pacman", ["-Q"], "reading the local pacman database")?;
-            Ok(parse_pacman_packages(&output, query))
-        }
-        SystemCatalogKind::Rpm => {
-            let output = run_command(
-                "rpm",
-                [
-                    "-qa",
-                    "--qf",
-                    "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{SUMMARY}\\n",
-                ],
-                "reading the local RPM database",
-            )?;
-            Ok(parse_rpm_packages(&output, query))
-        }
-        SystemCatalogKind::Brew => {
-            let output = run_command("brew", ["list", "--versions"], "reading Homebrew installs")?;
-            Ok(parse_brew_packages(&output, query))
-        }
-        SystemCatalogKind::Chocolatey => {
-            let output = run_command(
-                "choco",
-                ["list", "--local-only", "--limit-output", "--no-color"],
-                "reading Chocolatey installs",
-            )?;
-            Ok(parse_chocolatey_packages(&output, query))
-        }
+fn installed_candidates(
+    database: &InstalledDatabase,
+    query: &str,
+) -> Result<Vec<CatalogCandidate>> {
+    if !toolchain::exists_on_path(database.program) {
+        return Err(GitxError::MissingToolchain(database.program.to_string()));
     }
+    let output = run_command(database.program, database.args, database.context)?;
+    Ok(parse_installed_packages(database, &output, query))
 }
 
 fn apt_cache_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
@@ -226,14 +281,6 @@ fn pacman_cache_candidates(host: &HostPlatform, query: &str) -> Result<Vec<Catal
         "searching local pacman sync databases",
     )?;
     Ok(parse_pacman_sync_packages(&output))
-}
-
-fn snap_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    if !toolchain::exists_on_path("snap") {
-        return Err(GitxError::MissingToolchain("snap".to_string()));
-    }
-    let output = run_command("snap", ["list"], "reading installed Snap packages")?;
-    Ok(parse_snap_packages(&output, query))
 }
 
 fn flatpak_candidates(
@@ -453,17 +500,38 @@ fn installed_compatibility(manager: &str) -> Compatibility {
     )
 }
 
-fn parse_dpkg_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
+fn parse_installed_packages(
+    database: &InstalledDatabase,
+    output: &str,
+    query: &str,
+) -> Vec<CatalogCandidate> {
+    let header = match database.rows {
+        RowFormat::Columns { header } => header,
+        RowFormat::TabSummary | RowFormat::Pipe => 0,
+    };
     output
         .lines()
+        .skip(header)
         .filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let name = fields.next()?.trim();
-            let version = fields.next()?.trim();
-            let description = fields
-                .next()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
+            let (name, version, description) = match database.rows {
+                RowFormat::TabSummary => {
+                    let mut fields = line.splitn(3, '\t');
+                    let name = fields.next()?.trim();
+                    let version = fields.next()?.trim();
+                    let description = fields.next().map(str::trim);
+                    (name, Some(version), description)
+                }
+                RowFormat::Columns { .. } => {
+                    let mut fields = line.split_whitespace();
+                    (fields.next()?, fields.next(), None)
+                }
+                RowFormat::Pipe => {
+                    let (name, version) = line.split_once('|')?;
+                    (name.trim(), Some(version.trim()), None)
+                }
+            };
+            let version = version.filter(|value| !value.is_empty());
+            let description = description.filter(|value| !value.is_empty());
             (!name.is_empty()
                 && matches_query(
                     query,
@@ -474,49 +542,21 @@ fn parse_dpkg_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
                 ))
             .then(|| {
                 let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "dpkg".to_string());
+                information.insert("Manager".to_string(), database.manager.to_string());
                 information.insert("State".to_string(), "installed".to_string());
                 CatalogCandidate {
-                    source: "Debian installed package".to_string(),
-                    origin: "dpkg status database on this device".to_string(),
+                    source: database.source.to_string(),
+                    origin: database.origin.to_string(),
                     name: name.to_string(),
-                    version: (!version.is_empty()).then(|| version.to_string()),
+                    version: version.map(str::to_string),
                     description: description.map(str::to_string),
                     homepage: None,
                     updated_at: None,
-                    compatibility: installed_compatibility("dpkg"),
-                    information,
-                    action: CatalogAction::new("Inspect", format!("dpkg -s {}", shell_quote(name))),
-                }
-            })
-        })
-        .collect()
-}
-
-fn parse_pacman_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let name = fields.next()?;
-            let version = fields.next();
-            matches_query(query, [name.to_string()]).then(|| {
-                let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "pacman".to_string());
-                information.insert("State".to_string(), "installed".to_string());
-                CatalogCandidate {
-                    source: "Arch installed package".to_string(),
-                    origin: "pacman local database on this device".to_string(),
-                    name: name.to_string(),
-                    version: version.map(str::to_string),
-                    description: None,
-                    homepage: None,
-                    updated_at: None,
-                    compatibility: installed_compatibility("pacman"),
+                    compatibility: installed_compatibility(database.manager),
                     information,
                     action: CatalogAction::new(
                         "Inspect",
-                        format!("pacman -Qi {}", shell_quote(name)),
+                        database.inspect.replacen("{}", &shell_quote(name), 1),
                     ),
                 }
             })
@@ -613,140 +653,6 @@ fn parse_pacman_sync_packages(output: &str) -> Vec<CatalogCandidate> {
                     format!("sudo pacman -S {}", shell_quote(&package.name)),
                 ),
             }
-        })
-        .collect()
-}
-
-fn parse_snap_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
-    output
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let name = fields.next()?;
-            let version = fields.next();
-            matches_query(query, [name.to_string()]).then(|| {
-                let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "snapd".to_string());
-                information.insert("State".to_string(), "installed".to_string());
-                CatalogCandidate {
-                    source: "Snap installed package".to_string(),
-                    origin: "snapd local package state on this device".to_string(),
-                    name: name.to_string(),
-                    version: version.map(str::to_string),
-                    description: None,
-                    homepage: None,
-                    updated_at: None,
-                    compatibility: installed_compatibility("snapd"),
-                    information,
-                    action: CatalogAction::new(
-                        "Inspect",
-                        format!("snap info {}", shell_quote(name)),
-                    ),
-                }
-            })
-        })
-        .collect()
-}
-
-fn parse_rpm_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let name = fields.next()?.trim();
-            let version = fields.next()?.trim();
-            let description = fields
-                .next()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            (!name.is_empty()
-                && matches_query(
-                    query,
-                    [
-                        name.to_string(),
-                        description.unwrap_or_default().to_string(),
-                    ],
-                ))
-            .then(|| {
-                let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "rpm".to_string());
-                information.insert("State".to_string(), "installed".to_string());
-                CatalogCandidate {
-                    source: "RPM installed package".to_string(),
-                    origin: "RPM database on this device".to_string(),
-                    name: name.to_string(),
-                    version: (!version.is_empty()).then(|| version.to_string()),
-                    description: description.map(str::to_string),
-                    homepage: None,
-                    updated_at: None,
-                    compatibility: installed_compatibility("rpm"),
-                    information,
-                    action: CatalogAction::new("Inspect", format!("rpm -qi {}", shell_quote(name))),
-                }
-            })
-        })
-        .collect()
-}
-
-fn parse_brew_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let name = fields.next()?;
-            let versions = fields.collect::<Vec<_>>();
-            matches_query(query, [name.to_string()]).then(|| {
-                let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "Homebrew".to_string());
-                information.insert("State".to_string(), "installed".to_string());
-                CatalogCandidate {
-                    source: "Homebrew installed package".to_string(),
-                    origin: "Homebrew cellar on this device".to_string(),
-                    name: name.to_string(),
-                    version: versions.first().map(|value| (*value).to_string()),
-                    description: None,
-                    homepage: None,
-                    updated_at: None,
-                    compatibility: installed_compatibility("Homebrew"),
-                    information,
-                    action: CatalogAction::new(
-                        "Inspect",
-                        format!("brew info {}", shell_quote(name)),
-                    ),
-                }
-            })
-        })
-        .collect()
-}
-
-fn parse_chocolatey_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let (name, version) = line.split_once('|')?;
-            let name = name.trim();
-            let version = version.trim();
-            (!name.is_empty() && matches_query(query, [name.to_string()])).then(|| {
-                let mut information = BTreeMap::new();
-                information.insert("Manager".to_string(), "Chocolatey".to_string());
-                information.insert("State".to_string(), "installed".to_string());
-                CatalogCandidate {
-                    source: "Chocolatey installed package".to_string(),
-                    origin: "Chocolatey local package state on this device".to_string(),
-                    name: name.to_string(),
-                    version: (!version.is_empty()).then(|| version.to_string()),
-                    description: None,
-                    homepage: None,
-                    updated_at: None,
-                    compatibility: installed_compatibility("Chocolatey"),
-                    information,
-                    action: CatalogAction::new(
-                        "Inspect",
-                        format!("choco info {} --local-only", shell_quote(name)),
-                    ),
-                }
-            })
         })
         .collect()
 }
@@ -1114,14 +1020,19 @@ fn parse_npm_global_packages(output: &str, query: &str) -> Result<Vec<CatalogCan
 #[cfg(test)]
 mod tests {
     use super::{
-        literal_regex_pattern, parse_apt_details, parse_apt_search, parse_cargo_installs,
-        parse_dpkg_packages, parse_flatpak_rows, parse_npm_global_packages,
-        parse_pacman_sync_packages, parse_python_packages, parse_snap_packages,
+        SNAP, SYSTEM_DATABASES, literal_regex_pattern, parse_apt_details, parse_apt_search,
+        parse_cargo_installs, parse_flatpak_rows, parse_installed_packages,
+        parse_npm_global_packages, parse_pacman_sync_packages, parse_python_packages,
     };
 
     #[test]
     fn parses_dpkg_status_rows_with_origin_and_description() {
-        let results = parse_dpkg_packages("ripgrep\t14.1.0-1\tfast line-oriented search\n", "grep");
+        let dpkg = &SYSTEM_DATABASES[0];
+        let results = parse_installed_packages(
+            dpkg,
+            "ripgrep\t14.1.0-1\tfast line-oriented search\n",
+            "grep",
+        );
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "ripgrep");
         assert_eq!(results[0].origin, "dpkg status database on this device");
@@ -1173,7 +1084,8 @@ mod tests {
 
     #[test]
     fn parses_installed_snap_rows() {
-        let results = parse_snap_packages(
+        let results = parse_installed_packages(
+            &SNAP,
             "Name     Version  Rev  Tracking  Publisher  Notes\nhello    2.10     29   latest    canonical  -\n",
             "hello",
         );

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use reqwest::blocking::{RequestBuilder, Response};
 use serde::Deserialize;
 
 use crate::{
@@ -229,180 +230,120 @@ fn registry_candidates(
     })
 }
 
-pub fn github_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string());
-    let origin = format!("GitHub API: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/search/repositories?q={}&per_page={REMOTE_PAGE_SIZE}",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let mut request = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json");
-    if let Ok(token) = env::var("GITHUB_TOKEN") {
-        request = request.bearer_auth(token);
-    }
-    let response = request
-        .send()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitHub repositories for `{query}`"),
-            source,
-        })?
-        .error_for_status()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitHub repositories for `{query}`"),
-            source,
-        })?
-        .json::<GitHubSearchResponse>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding GitHub repository search results for `{query}`"),
-            source,
-        })?;
-
-    Ok(response
-        .items
-        .into_iter()
-        .map(|repository| {
-            let mut information = BTreeMap::new();
-            information.insert("Stars".to_string(), repository.stargazers_count.to_string());
-            information.insert("Forks".to_string(), repository.forks_count.to_string());
-            if let Some(language) = repository.language {
-                information.insert("Language".to_string(), language);
-            }
-            if repository.archived {
-                information.insert("Archived".to_string(), "yes".to_string());
-            }
-            CatalogCandidate {
-                source: "GitHub repository".to_string(),
-                origin: origin.clone(),
-                name: repository.full_name.clone(),
-                version: repository.default_branch.clone(),
-                description: repository.description,
-                homepage: Some(repository.html_url),
-                updated_at: repository.updated_at,
-                compatibility: Compatibility::unknown(
-                    "inspect gitx.toml before GitX can determine runtime and host compatibility",
-                ),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!(
-                        "gitx inspect {}",
-                        shell_quote(&format!(
-                            "github:{}@{}",
-                            repository.full_name,
-                            repository.default_branch.as_deref().unwrap_or("HEAD")
-                        ))
-                    ),
-                ),
-            }
-        })
-        .collect())
+/// The code forges GitX searches for repositories. They differ only in
+/// endpoint, auth header and response shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forge {
+    GitHub,
+    GitLab,
+    Codeberg,
 }
 
-pub fn gitlab_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string());
-    let origin = format!("GitLab API: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/projects?search={}&simple=true&per_page={REMOTE_PAGE_SIZE}&order_by=star_count&sort=desc",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let mut request = client.get(url);
-    if let Ok(token) = env::var("GITLAB_TOKEN") {
-        request = request.header("PRIVATE-TOKEN", token);
+impl Forge {
+    fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Codeberg => "Codeberg",
+        }
     }
-    let response = request
-        .send()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitLab repositories for `{query}`"),
-            source,
-        })?
-        .error_for_status()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching GitLab repositories for `{query}`"),
-            source,
-        })?
-        .json::<Vec<GitLabProject>>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding GitLab repository search results for `{query}`"),
-            source,
-        })?;
 
-    Ok(response
-        .into_iter()
-        .map(|project| {
-            let mut information = BTreeMap::new();
-            information.insert("Stars".to_string(), project.star_count.to_string());
-            information.insert("Forks".to_string(), project.forks_count.to_string());
-            if project.archived {
-                information.insert("Archived".to_string(), "yes".to_string());
+    fn source_prefix(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Codeberg => "codeberg",
+        }
+    }
+
+    fn base_url(self) -> String {
+        let (variable, default) = match self {
+            Self::GitHub => ("GITX_GITHUB_API", GITHUB_API),
+            Self::GitLab => ("GITX_GITLAB_API", GITLAB_API),
+            Self::Codeberg => ("GITX_CODEBERG_API", CODEBERG_API),
+        };
+        env::var(variable)
+            .unwrap_or_else(|_| default.to_string())
+            .trim_end_matches('/')
+            .to_string()
+    }
+
+    fn search_url(self, base: &str, query: &str) -> String {
+        let query = urlencoding::encode(query);
+        match self {
+            Self::GitHub => {
+                format!("{base}/search/repositories?q={query}&per_page={REMOTE_PAGE_SIZE}")
             }
-            CatalogCandidate {
-                source: "GitLab repository".to_string(),
-                origin: origin.clone(),
-                name: project.path_with_namespace.clone(),
-                version: project.default_branch.clone(),
-                description: project.description,
-                homepage: Some(project.web_url),
-                updated_at: project.last_activity_at,
-                compatibility: Compatibility::unknown(
-                    "inspect gitx.toml before GitX can determine runtime and host compatibility",
-                ),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!(
-                        "gitx inspect {}",
-                        shell_quote(&format!(
-                            "gitlab:{}@{}",
-                            project.path_with_namespace,
-                            project.default_branch.as_deref().unwrap_or("HEAD")
-                        ))
-                    ),
-                ),
+            Self::GitLab => format!(
+                "{base}/projects?search={query}&simple=true&per_page={REMOTE_PAGE_SIZE}&order_by=star_count&sort=desc"
+            ),
+            Self::Codeberg => format!("{base}/repos/search?q={query}&limit={REMOTE_PAGE_SIZE}"),
+        }
+    }
+
+    fn authorize(self, request: RequestBuilder) -> RequestBuilder {
+        match self {
+            Self::GitHub => {
+                let request = request.header("Accept", "application/vnd.github+json");
+                match env::var("GITHUB_TOKEN") {
+                    Ok(token) => request.bearer_auth(token),
+                    Err(_) => request,
+                }
+            }
+            Self::GitLab => match env::var("GITLAB_TOKEN") {
+                Ok(token) => request.header("PRIVATE-TOKEN", token),
+                Err(_) => request,
+            },
+            Self::Codeberg => match env::var("CODEBERG_TOKEN") {
+                Ok(token) => request.bearer_auth(token),
+                Err(_) => request,
+            },
+        }
+    }
+
+    fn decode(self, response: Response) -> reqwest::Result<Vec<ForgeRepository>> {
+        Ok(match self {
+            Self::GitHub => response.json::<ForgeSearchResponse>()?.items,
+            Self::GitLab => response
+                .json::<Vec<GitLabProject>>()?
+                .into_iter()
+                .map(ForgeRepository::from)
+                .collect(),
+            Self::Codeberg => {
+                let response = response.json::<ForgeSearchResponse>()?;
+                if response.data.is_empty() {
+                    response.items
+                } else {
+                    response.data
+                }
             }
         })
-        .collect())
+    }
 }
 
-pub fn codeberg_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
+pub fn forge_candidates(forge: Forge, query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
-    let base = env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string());
-    let origin = format!("Codeberg API: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/repos/search?q={}&limit={REMOTE_PAGE_SIZE}",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let mut request = client.get(url);
-    if let Ok(token) = env::var("CODEBERG_TOKEN") {
-        request = request.bearer_auth(token);
-    }
-    let response = request
+    let base = forge.base_url();
+    let label = forge.label();
+    let origin = format!("{label} API: {base}");
+    let searching = || format!("searching {label} repositories for `{query}`");
+    let response = forge
+        .authorize(client.get(forge.search_url(&base, query)))
         .send()
         .map_err(|source| GitxError::Http {
-            context: format!("searching Codeberg repositories for `{query}`"),
+            context: searching(),
             source,
         })?
         .error_for_status()
         .map_err(|source| GitxError::Http {
-            context: format!("searching Codeberg repositories for `{query}`"),
-            source,
-        })?
-        .json::<CodebergSearchResponse>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding Codeberg repository search results for `{query}`"),
+            context: searching(),
             source,
         })?;
+    let repositories = forge.decode(response).map_err(|source| GitxError::Http {
+        context: format!("decoding {label} repository search results for `{query}`"),
+        source,
+    })?;
 
-    let mut repositories = response.data;
-    if repositories.is_empty() {
-        repositories = response.items;
-    }
     Ok(repositories
         .into_iter()
         .map(|repository| {
@@ -416,7 +357,7 @@ pub fn codeberg_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                 information.insert("Archived".to_string(), "yes".to_string());
             }
             CatalogCandidate {
-                source: "Codeberg repository".to_string(),
+                source: format!("{label} repository"),
                 origin: origin.clone(),
                 name: repository.full_name.clone(),
                 version: repository.default_branch.clone(),
@@ -432,7 +373,8 @@ pub fn codeberg_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                     format!(
                         "gitx inspect {}",
                         shell_quote(&format!(
-                            "codeberg:{}@{}",
+                            "{}:{}@{}",
+                            forge.source_prefix(),
                             repository.full_name,
                             repository.default_branch.as_deref().unwrap_or("HEAD")
                         ))
@@ -689,21 +631,32 @@ fn redact_registry_url(input: &str) -> String {
         .unwrap_or_else(|_| "configured registry".to_string())
 }
 
+/// GitHub and Codeberg wrap results in an object. Codeberg has used both
+/// `data` and `items` across Gitea versions.
 #[derive(Debug, Deserialize)]
-struct GitHubSearchResponse {
-    items: Vec<GitHubRepository>,
+struct ForgeSearchResponse {
+    #[serde(default)]
+    data: Vec<ForgeRepository>,
+    #[serde(default)]
+    items: Vec<ForgeRepository>,
 }
 
+/// GitHub and Codeberg repositories share field names apart from the star
+/// count. GitLab projects differ more and convert through `From`.
 #[derive(Debug, Deserialize)]
-struct GitHubRepository {
+struct ForgeRepository {
     full_name: String,
     description: Option<String>,
     html_url: String,
     default_branch: Option<String>,
     updated_at: Option<String>,
-    stargazers_count: u64,
+    #[serde(default, alias = "stargazers_count")]
+    stars_count: u64,
+    #[serde(default)]
     forks_count: u64,
+    #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
     archived: bool,
 }
 
@@ -722,28 +675,20 @@ struct GitLabProject {
     archived: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct CodebergSearchResponse {
-    #[serde(default)]
-    data: Vec<CodebergRepository>,
-    #[serde(default)]
-    items: Vec<CodebergRepository>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CodebergRepository {
-    full_name: String,
-    description: Option<String>,
-    html_url: String,
-    default_branch: Option<String>,
-    updated_at: Option<String>,
-    #[serde(default)]
-    stars_count: u64,
-    #[serde(default)]
-    forks_count: u64,
-    language: Option<String>,
-    #[serde(default)]
-    archived: bool,
+impl From<GitLabProject> for ForgeRepository {
+    fn from(project: GitLabProject) -> Self {
+        Self {
+            full_name: project.path_with_namespace,
+            description: project.description,
+            html_url: project.web_url,
+            default_branch: project.default_branch,
+            updated_at: project.last_activity_at,
+            stars_count: project.star_count,
+            forks_count: project.forks_count,
+            language: None,
+            archived: project.archived,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

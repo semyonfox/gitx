@@ -12,7 +12,7 @@ use crate::{
     catalog::{CatalogAction, CatalogCandidate, Compatibility, HostPlatform},
     catalog_config,
     catalog_local::DeviceProvider,
-    catalog_providers::{self, RegistryProfile},
+    catalog_providers::{self, Forge, RegistryProfile},
     display::{Style, colorize, shell_quote, terminal_safe},
     error::{GitxError, Result},
     install, npm, report,
@@ -166,9 +166,9 @@ impl RemoteProvider {
         match self {
             Self::Npm => catalog_providers::npm_candidates(query),
             Self::Bun(profile) => catalog_providers::bun_candidates(profile, query),
-            Self::Github => catalog_providers::github_candidates(query),
-            Self::Gitlab => catalog_providers::gitlab_candidates(query),
-            Self::Codeberg => catalog_providers::codeberg_candidates(query),
+            Self::Github => catalog_providers::forge_candidates(Forge::GitHub, query),
+            Self::Gitlab => catalog_providers::forge_candidates(Forge::GitLab, query),
+            Self::Codeberg => catalog_providers::forge_candidates(Forge::Codeberg, query),
             Self::Aur(host) => catalog_providers::aur_candidates(host, query),
         }
     }
