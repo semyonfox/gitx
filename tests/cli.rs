@@ -1328,7 +1328,7 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
     let npm = fake_bin.path().join("npm");
     std::fs::write(
         &npm,
-        "#!/bin/sh\nif [ \"$1\" = config ]; then printf 'prefix=%s\\nallow-git=none\\n' \"$FAKE_PREFIX\"; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 12.2.1; exit 0; fi\nif [ \"$1\" = config ]; then printf '%s\\n' \"$FAKE_PREFIX\"; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -71,13 +71,15 @@ pub(super) fn run_with_npm(
     })?;
     refuse_shadowed_runtimes(&cwd)?;
 
-    let config = probe_npm_config(paths)?;
-    if !request.allow_scripts && !config.knows_allow_git {
+    // allow-git arrived in npm 11.9.0, and an older npm ignores the unknown
+    // flag even when a user config makes `npm config get` echo it
+    if !request.allow_scripts && !npm_version_at_least(paths, (11, 9))? {
         return Err(GitxError::NpmResolution(
-            "this npm does not support --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
+            "npm before 11.9.0 has no --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
                 .to_string(),
         ));
     }
+    let prefix = npm_global_prefix(paths)?;
     // npm loads `.npmrc` and `node_modules` from the project it starts in, so
     // a checked-in project could redirect the registry, approve install
     // scripts, inject `node-options` or `script-shell`, or plant a different
@@ -85,7 +87,7 @@ pub(super) fn run_with_npm(
     // prefix npm's project instead. That also keeps the real global npmrc and
     // hands the tool an npm_config_prefix that still exists after this run.
     let mut prefix_arg = OsString::from("--prefix=");
-    prefix_arg.push(&config.prefix);
+    prefix_arg.push(&prefix);
 
     // pin what npm downloads to the registry GitX inspected, including any
     // scoped registry the user config sets for these packages
@@ -164,19 +166,13 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-struct NpmConfig {
-    prefix: PathBuf,
-    knows_allow_git: bool,
-}
-
-/// Ask npm for its global prefix and whether it knows `--allow-git` (an npm
-/// that does not ignores the unknown flag). It runs inside the GitX cache, so
-/// a project `.npmrc` in the caller's directory cannot steer the answer.
-fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
+/// Run an npm query inside the GitX cache, so a project `.npmrc` in the
+/// caller's directory cannot steer the answer
+fn npm_query(paths: &CachePaths, args: &[&str]) -> Result<Option<String>> {
     let probe_dir = paths.npm_backend_cache_dir();
     paths.ensure_managed_dir(&probe_dir)?;
     let output = Command::new("npm")
-        .args(["config", "get", "prefix", "allow-git"])
+        .args(args)
         .current_dir(&probe_dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -185,23 +181,29 @@ fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
             context: "asking npm for its configuration".to_string(),
             source,
         })?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let value = |key: &str| {
-        stdout
-            .lines()
-            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
-            .map(str::trim)
-    };
-    let prefix = value("prefix")
-        .filter(|prefix| output.status.success() && Path::new(prefix).is_absolute())
+    Ok(output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
+}
+
+fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
+    npm_query(paths, &["config", "get", "prefix"])?
+        .map(PathBuf::from)
+        .filter(|prefix| prefix.is_absolute())
         .ok_or_else(|| {
             GitxError::NpmResolution(
                 "could not read npm's global prefix with `npm config get prefix`".to_string(),
             )
-        })?;
-    Ok(NpmConfig {
-        prefix: PathBuf::from(prefix),
-        knows_allow_git: value("allow-git").is_some_and(|value| value != "undefined"),
+        })
+}
+
+fn npm_version_at_least(paths: &CachePaths, (major, minor): (u64, u64)) -> Result<bool> {
+    let version = npm_query(paths, &["--version"])?.unwrap_or_default();
+    let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
+    Ok(match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(found_major), Some(found_minor)) => (found_major, found_minor) >= (major, minor),
+        _ => false,
     })
 }
 
