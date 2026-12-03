@@ -83,7 +83,7 @@ enum Command {
 
     /// Install a source as a persistent GitX-managed shim.
     #[command(
-        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim then runs with --yes and never asks again. It trusts the registry to keep serving the same tarball for the pinned npm version, and the cached Git snapshot to stay as it was fetched."
+        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim then runs with --yes and never asks again. An npm shim pins the tarball's sha512 and refuses a registry that later serves other bytes. A Git shim trusts the cached snapshot to stay as it was fetched."
     )]
     Install(InstallCommand),
 
@@ -275,7 +275,8 @@ struct ExecCommand {
     #[arg(short = 'y', long)]
     yes: bool,
 
-    /// Allow install lifecycle scripts in the delegated backend.
+    /// Run install lifecycle scripts. Without it they are skipped, and a
+    /// package with its own is refused.
     #[arg(long)]
     allow_scripts: bool,
 

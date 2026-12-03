@@ -257,6 +257,13 @@ pub fn import_verified_tarball(
     }
 }
 
+/// The sha512 entry of an SRI string in one standard spelling, so two
+/// integrities can be compared as text
+pub fn canonical_sha512(integrity: &str) -> Result<String> {
+    let digest = sha512_integrity_digest(integrity)?;
+    Ok(format!("sha512-{}", STANDARD.encode(digest)))
+}
+
 pub fn integrity_sha512_hex(integrity: &str) -> Result<String> {
     let digest = sha512_integrity_digest(integrity)?;
     Ok(hex_encode(&digest))

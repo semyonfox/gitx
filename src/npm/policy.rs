@@ -6,9 +6,9 @@ use crate::{
     scanner::{self, NpmPackageScanInput},
 };
 
+use super::PackageSpec;
 use super::registry::PackageVersion;
 use super::resolve::ResolvedPackage;
-use super::{PackageBackend, PackageSpec};
 
 pub(super) fn incompatible_package_names(resolved: &[ResolvedPackage]) -> Vec<String> {
     resolved
@@ -20,24 +20,14 @@ pub(super) fn incompatible_package_names(resolved: &[ResolvedPackage]) -> Vec<St
 
 pub(super) fn package_warnings(
     resolved: &[ResolvedPackage],
-    backend: PackageBackend,
     allow_scripts: bool,
     allow_dangerous_scripts: bool,
 ) -> Vec<Warning> {
     let mut warnings = metadata_warnings(resolved, allow_dangerous_scripts);
-    let lifecycle_packages = lifecycle_script_packages(resolved);
 
     if allow_scripts {
         warnings.push(Warning::caution(
             "Install lifecycle scripts are explicitly allowed for this run.",
-        ));
-    } else if !lifecycle_packages.is_empty() && backend == PackageBackend::Npm {
-        warnings.push(Warning::caution(
-            "npm strict script policy will refuse unapproved install lifecycle scripts.",
-        ));
-    } else if !lifecycle_packages.is_empty() && backend == PackageBackend::Pnpm {
-        warnings.push(Warning::caution(
-            "pnpm install lifecycle scripts will be disabled for this run.",
         ));
     }
 
@@ -60,7 +50,9 @@ pub(super) fn metadata_warnings(
     for package in resolved {
         if package.requested_was_mutable {
             warnings.push(Warning::caution(match &package.spec {
-                PackageSpec::Registry { name, requested } => format!(
+                PackageSpec::Registry {
+                    name, requested, ..
+                } => format!(
                     "`{name}@{}` resolved through a mutable dist-tag; exact version is {}",
                     requested.as_deref().unwrap_or("latest"),
                     package.version.version
@@ -124,15 +116,25 @@ pub(super) fn scan_package_metadata(version: &PackageVersion) -> scanner::ScanRe
     scanner::scan_npm_package(&input)
 }
 
-pub(super) fn lifecycle_script_packages(resolved: &[ResolvedPackage]) -> Vec<&str> {
+/// Requested packages with their own install step, described for a refusal
+/// like `demo@1.0.0 (postinstall)`. The backend skips every install script
+/// unless they are allowed, and a tool whose install step never ran is
+/// usually broken, so these are refused instead.
+pub(super) fn lifecycle_script_packages(resolved: &[ResolvedPackage]) -> Vec<String> {
     resolved
         .iter()
-        .filter(|package| {
-            lifecycle_scripts(&package.version).is_some()
-                || package.version.has_install_script == Some(true)
-                || package.version.gypfile == Some(true)
+        .filter_map(|package| {
+            let version = &package.version;
+            let what = match lifecycle_scripts(version) {
+                Some(scripts) => scripts.join(", "),
+                None if version.gypfile == Some(true) => "binding.gyp build".to_string(),
+                None if version.has_install_script == Some(true) => {
+                    "install script reported by the registry".to_string()
+                }
+                None => return None,
+            };
+            Some(format!("{}@{} ({what})", version.name, version.version))
         })
-        .map(|package| package.version.name.as_str())
         .collect()
 }
 

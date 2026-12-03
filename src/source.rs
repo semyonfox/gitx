@@ -354,8 +354,9 @@ fn parse_npm(input: &str) -> Result<Source> {
         input: input.to_string(),
     };
     // tarball URLs are recognised before this, so only registry specs land here
-    let npm::PackageSpec::Registry { name, requested } =
-        npm::parse_package_spec(input).map_err(|_| invalid())?
+    let npm::PackageSpec::Registry {
+        name, requested, ..
+    } = npm::parse_package_spec(input).map_err(|_| invalid())?
     else {
         return Err(invalid());
     };

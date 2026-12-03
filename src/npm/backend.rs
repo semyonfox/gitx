@@ -71,13 +71,7 @@ pub(super) fn run_with_npm(
     })?;
     refuse_shadowed_runtimes(&cwd)?;
 
-    let config = probe_npm_config(paths)?;
-    if !request.allow_scripts && !config.strict_allow_scripts {
-        return Err(GitxError::NpmResolution(
-            "this npm does not support --strict-allow-scripts, so it would run install scripts GitX was asked to block; upgrade npm to 11 or later, or pass --allow-scripts"
-                .to_string(),
-        ));
-    }
+    let prefix = npm_global_prefix(paths)?;
     // npm loads `.npmrc` and `node_modules` from the project it starts in, so
     // a checked-in project could redirect the registry, approve install
     // scripts, inject `node-options` or `script-shell`, or plant a different
@@ -85,7 +79,7 @@ pub(super) fn run_with_npm(
     // prefix npm's project instead. That also keeps the real global npmrc and
     // hands the tool an npm_config_prefix that still exists after this run.
     let mut prefix_arg = OsString::from("--prefix=");
-    prefix_arg.push(&config.prefix);
+    prefix_arg.push(&prefix);
 
     // pin what npm downloads to the registry GitX inspected, including any
     // scoped registry the user config sets for these packages
@@ -99,16 +93,18 @@ pub(super) fn run_with_npm(
     for scope in package_scopes(resolved) {
         command.arg(format!("--{scope}:registry={registry}"));
     }
+    // npm counts `prepare` in a local tarball as an install script, so
+    // --strict-allow-scripts would refuse ordinary packages. Every npm knows
+    // --ignore-scripts, and the flag beats any config that turns scripts on.
+    // GitX has already refused a package whose own install scripts it would
+    // skip, so only dependency scripts are dropped here
     if request.allow_scripts {
         command.arg("--dangerously-allow-all-scripts");
     } else {
-        // a user config could still switch the bypass on
-        command
-            .arg("--strict-allow-scripts")
-            .arg("--dangerously-allow-all-scripts=false");
+        command.arg("--ignore-scripts");
     }
     for package in resolved {
-        command.arg(format!("--package={}", package.backend_spec()));
+        command.arg(format!("--package={}", package.backend_spec()?));
     }
     command.arg("--").arg(command_name).args(&request.args);
     command.env("npm_config_cache", registry_cache_dir(paths, &registry));
@@ -151,20 +147,13 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-struct NpmConfig {
-    prefix: PathBuf,
-    strict_allow_scripts: bool,
-}
-
-/// Ask npm for its global prefix and whether it knows
-/// `--strict-allow-scripts` (npm before 11 ignores the unknown flag and runs
-/// every install script). It runs inside the GitX cache, so a project
-/// `.npmrc` in the caller's directory cannot steer the answer.
-fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
+/// Ask npm for its global prefix. It runs inside the GitX cache, so a
+/// project `.npmrc` in the caller's directory cannot steer the answer.
+fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
     let probe_dir = paths.npm_backend_cache_dir();
     paths.ensure_managed_dir(&probe_dir)?;
     let output = Command::new("npm")
-        .args(["config", "get", "prefix", "strict-allow-scripts"])
+        .args(["config", "get", "prefix"])
         .current_dir(&probe_dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -174,24 +163,13 @@ fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
             source,
         })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let value = |key: &str| {
-        stdout
-            .lines()
-            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
-            .map(str::trim)
-    };
-    let prefix = value("prefix")
-        .filter(|prefix| output.status.success() && Path::new(prefix).is_absolute())
-        .ok_or_else(|| {
-            GitxError::NpmResolution(
-                "could not read npm's global prefix with `npm config get prefix`".to_string(),
-            )
-        })?;
-    Ok(NpmConfig {
-        prefix: PathBuf::from(prefix),
-        strict_allow_scripts: value("strict-allow-scripts")
-            .is_some_and(|value| value != "undefined"),
-    })
+    let prefix = stdout.trim();
+    if !output.status.success() || !Path::new(prefix).is_absolute() {
+        return Err(GitxError::NpmResolution(
+            "could not read npm's global prefix with `npm config get prefix`".to_string(),
+        ));
+    }
+    Ok(PathBuf::from(prefix))
 }
 
 fn package_scopes(resolved: &[ResolvedPackage]) -> Vec<&str> {
@@ -232,22 +210,25 @@ pub(super) fn run_with_pnpm(
         command.arg("--config.ignore-scripts=true");
     }
     command.arg("dlx");
-    command.env(
-        "pnpm_config_cache_dir",
-        registry_cache_dir(paths, &registry),
-    );
+    let cache_dir = registry_cache_dir(paths, &registry);
+    command.env("pnpm_config_cache_dir", &cache_dir);
     command.env("pnpm_config_store_dir", backend_cache.join("pnpm-store"));
     if request.allow_scripts {
         for package in resolved {
             command.arg("--allow-build").arg(&package.version.name);
+            if let Some(id) = package.local_tarball.as_deref().and_then(|tarball| {
+                pnpm_tarball_build_id(&package.version.name, &cache_dir, tarball)
+            }) {
+                command.arg("--allow-build").arg(id);
+            }
         }
     }
 
     if request.packages.is_empty() {
-        command.arg(resolved[0].backend_spec());
+        command.arg(resolved[0].backend_spec()?);
     } else {
         for package in resolved {
-            command.arg("--package").arg(package.backend_spec());
+            command.arg("--package").arg(package.backend_spec()?);
         }
         command.arg(command_name);
     }
@@ -258,6 +239,19 @@ pub(super) fn run_with_pnpm(
         command.get_args().collect::<Vec<_>>()
     ));
     run_command(command, "pnpm dlx")
+}
+
+/// pnpm 12 matches `--allow-build` against the install id, and for a local
+/// tarball that is `name@file:` plus the path from its dlx install dir,
+/// `<cache dir>/dlx/<hash>/<id>`, to the file. The bare name stays for pnpm
+/// releases that match by name. If pnpm moves its dlx dir the script is
+/// skipped, never run unasked.
+fn pnpm_tarball_build_id(name: &str, cache_dir: &Path, tarball: &Path) -> Option<String> {
+    let common = cache_dir.ancestors().find(|dir| tarball.starts_with(dir))?;
+    let up = cache_dir.strip_prefix(common).ok()?.components().count() + 3;
+    let mut relative: PathBuf = std::iter::repeat_n("..", up).collect();
+    relative.push(tarball.strip_prefix(common).ok()?);
+    Some(format!("{name}@file:{}", relative.display()))
 }
 
 pub(super) fn run_command(mut command: Command, display_name: &str) -> Result<()> {
