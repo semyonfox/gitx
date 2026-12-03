@@ -99,13 +99,13 @@ changes without writing.
 
 GitX 0.4 has one command grammar: the commands in the table are the supported interface. For `run` and `exec`, `--preview` (or `-n`) resolves and shows the preflight without executing. For `update`, `--check` resolves and shows the diff without writing. `install` and `update` ask before writing a pin whose preflight has warnings, and `--yes` accepts it non-interactively. Completion supports Bash, Zsh, Fish, PowerShell, and Elvish. Put tool arguments after `--` so GitX can reliably distinguish them from its own safety options. Use `gitx <command> --help` for copyable examples and the complete options.
 
-Use `-v` or `--verbose` to send high-level stages to standard error, and `-vv` for provider-level search detail. `--progress auto|always|never` controls GitX's animated transfer and Git activity display. GitX reports exact bytes only for transfers it owns, such as a cache import. Package execution remains delegated to npm, Bun, or pnpm, whose own download output stays visible. This keeps `--format json` safe for scripts because its data remains on standard output.
+Use `-v` or `--verbose` to send high-level stages to standard error, and `-vv` for provider-level search detail. `--progress auto|always|never` controls GitX's animated transfer and Git activity display. GitX reports exact bytes only for transfers it owns, such as a cache import or a package tarball download. npm or pnpm still installs the package's dependencies and runs it, and their own download output stays visible. This keeps `--format json` safe for scripts because its data remains on standard output.
 
 `search` starts with GitX state and available on-device catalogs: installed packages, local APT or pacman metadata, installed Flatpaks, Snap, Cargo, Python, and npm global packages where their local manager is present. Outside strict local modes, Flatpak can also consult its cached remote summary. It then queries npm, the Bun registry selected by Bun configuration, GitHub, GitLab, and Codeberg. On Arch Linux it includes the AUR. Use `--device` for a strict device-only view, or `--source device` to keep the device sources local while adding a specific remote source. Every candidate says both its adapter `Source` and concrete `Origin`. Use repeatable or comma-separated `--source` values to narrow the search, `--details 1` for the complete result card, or `--format json` for scripts. `--select 1-3` and `--interactive` only print the next action. They never execute it. `update --check` resolves the original source and prints a pin and metadata diff without changing files.
 
 For an internal repository, local cache, or package source GitX does not natively support, define an explicit user catalog in `~/.config/gitx/catalogs.toml` and search it with `--catalog <id>`. A `kind = "gitea"` catalog searches your own Gitea or Forgejo instance, and `gitx run gitea:git.example.com/owner/repo@main` runs from one. File-backed JSON or JSON Lines snapshots work in `--offline` and `--device`; configured commands and Gitea instances do not, because they reach the network. See [Catalog Search](docs/catalogs.md#user-catalogs) for the compact schema.
 
-Previews never execute source code and do not require confirmation. Package lifecycle scripts require `--allow-scripts`; overriding a deny-level lifecycle-script finding additionally requires `--allow-dangerous-scripts`.
+Previews never execute source code and do not require confirmation. Package install scripts are skipped unless `--allow-scripts` is given. A package with its own install script is refused without it, and dependency install scripts are skipped. Overriding a deny-level lifecycle-script finding also requires `--allow-dangerous-scripts`.
 
 ## Security boundary
 
@@ -116,7 +116,8 @@ GitX currently:
 - resolves named Git refs to commits and caches commit snapshots;
 - rejects unknown manifest fields and entry points whose canonical target escapes the tool directory;
 - shows the manifest, runtime, entry point, declared permissions, and warnings before repository execution;
-- resolves npm dist-tags to exact versions, records integrity metadata, and disables install lifecycle scripts by default where the selected backend supports that policy;
+- resolves npm dist-tags to exact versions, downloads the package tarball, checks it against the registry's sha512 integrity, and hands that file to npm or pnpm with install scripts off by default;
+- pins installed npm tools as `name@version#sha512-...`, so a shim refuses a registry that later serves different bytes for that version;
 - checks published npm OS and CPU constraints against the current host and blocks an exact package that cannot run here;
 - supports `--preview` for preflight-only checks and `--yes` for non-interactive confirmation.
 
@@ -124,7 +125,7 @@ GitX currently:
 
 ## Current limits
 
-- npm execution still delegates dependency materialization to npm, Bun, or pnpm; GitX-native tarball execution is not implemented.
+- GitX verifies the npm package's own tarball, not its dependencies. npm or pnpm still resolves and downloads those from the registry on each run that misses its cache.
 - catalog search can discover local package state, local APT and pacman metadata, Flatpak state, a configured Bun registry, Git hosts, and the AUR, but GitX executes only its supported Git and npm source forms. System packages remain reviewable catalog results, not managed installs.
 - npm exact versions and dist-tags are supported, but semver ranges are not.
 - cached Git snapshots are commit-pinned but writable, and repository tools run directly from the cached tree.

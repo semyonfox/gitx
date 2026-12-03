@@ -25,7 +25,7 @@ This is a report of code in the worktree, not a claim that GitX has been publish
 - Exact npm inspection and execution enforce published OS and CPU constraints. They show engine requirements without yet semver-checking the local runtime. `gitx update --check` prints pin and metadata changes without writing; a metadata-only update does not rewrite a shim.
 - The canonical everyday CLI is `inspect`, `run`, `exec`, `search`, `install`, `update`, `list`, `remove`, `cache`, `doctor`, and `completion`. Command help includes examples, package binaries can be selected explicitly with `--bin`, installs can be named with `--as`, and completion scripts are generated on demand.
 - Git and npm sources can create persistent shims; `gitx update` re-resolves their original source without changing an installed name. Cache commands manage Git snapshots, npm records, backend data, and imported integrity-verified tarballs.
-- Tarball download, integrity verification, and import primitives exist, but GitX does not yet materialize and execute npm dependency graphs itself.
+- `gitx exec` downloads and verifies the npm package tarball and hands that file to npm or pnpm, but GitX does not yet materialize npm dependency graphs itself.
 - Inspect JSON carries decision-schema version 1, has a checked contract fixture, explicitly reports that permissions are unenforced, and aligns `allow`, `ask`, and npm deny findings.
 - Canonical entrypoint containment is enforced during inspection, installation, and execution, including symlink targets.
 - Git remotes use collision-resistant cache keys, unsafe remote-helper transports are rejected, and checkout ignores global filters and hooks after authenticated fetches complete.
@@ -65,7 +65,6 @@ honestly.
 
 ### 3. Finish The GitX-Owned Npm Artifact Path
 
-- Connect integrity-verified tarball download and import code to package execution.
 - Materialize package bins and dependency graphs in GitX's content-addressed cache.
 - Feed archive file summaries into the scanner, not metadata alone.
 - Add npm semver-range resolution while preserving exact-version and dist-tag semantics.

@@ -148,7 +148,8 @@ Implemented guarantees:
 Not guaranteed:
 
 - cache files are not made read-only;
-- `gitx exec` does not consume or scan verified tarballs;
+- `gitx exec` runs a package from its verified tarball but does not scan the
+  tarball's files, and npm or pnpm still fetches its dependencies;
 - registry metadata is not signed or pinned locally;
 - there is no cache quota, garbage collection, access-time policy, or
   cross-process locking protocol;

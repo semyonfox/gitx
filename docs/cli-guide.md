@@ -2,8 +2,9 @@
 
 GitX finds tools from the machine, package registries, and Git hosts. It can
 inspect a source, show where it came from, pin a version, and run it after a
-preflight check. It does not take over another package manager. npm, Bun, and
-pnpm still do their own installs and execution.
+preflight check. It does not take over another package manager. npm and pnpm
+still install and run a package, but from the tarball GitX downloaded and
+verified.
 
 The fastest way to get oriented is:
 
@@ -77,9 +78,10 @@ always use standard error, so JSON on standard output stays machine-readable.
 
 GitX shows a real byte counter and bar only for a transfer it owns, currently
 cache imports and the internal tarball downloader. Git fetches use the
-animated `C---` marker because GitX cannot know their byte total. `exec` hands
-download and execution to npm, Bun, or pnpm, keeps that backend's own output
-visible, and does not invent a misleading byte count.
+animated `C---` marker because GitX cannot know their byte total. `exec`
+downloads the package tarball itself, then hands dependency downloads and
+execution to npm or pnpm, keeps that backend's own output visible, and does
+not invent a misleading byte count.
 
 ```text
 $ gitx -v cache import cowsay@1.6.0 --from npm
@@ -179,15 +181,22 @@ gitx exec ts-node -p typescript@5.8.3 -p ts-node@10.9.2 -- script.ts
 | `--bin BIN` | Explicit binary name. Requires at least one `--package` and cannot be used with `TARGET`. |
 | `--backend auto|bun|npm|pnpm` | Select the backend after GitX resolves and scans the package. `auto` is the default. |
 | `-y`, `--yes` | Skip the confirmation prompt. |
-| `--allow-scripts` | Allow delegated install lifecycle scripts. The default blocks them where the backend supports that. |
+| `--allow-scripts` | Run install lifecycle scripts. By default they are skipped, and a package that has its own is refused. |
 | `--allow-dangerous-scripts` | Acknowledge a deny-level lifecycle finding. Requires `--allow-scripts`. |
 | `-n`, `--preview` | Resolve and show the preflight card without execution. |
 | `-- ARGS...` | Forward remaining arguments to the package binary. |
 
-GitX resolves an exact package version and scans registry metadata. It checks
-integrity metadata, install lifecycle scripts, suspicious script patterns,
-large dependency counts, and native-looking package names. It does not yet
-scan extracted files, the full dependency tree, or advisory databases.
+GitX resolves an exact package version, downloads its tarball and checks it
+against the registry's sha512 integrity. npm or pnpm then runs that verified
+file. The scan reads the registry metadata and the `package.json` inside the
+tarball. It checks integrity metadata, install lifecycle scripts, suspicious
+script patterns, large dependency counts, and native-looking package names. It
+does not yet scan the tarball's other files, the full dependency tree, or
+advisory databases. Dependencies still come from the registry through the
+backend.
+
+Pin a registry package's bytes with `name@1.2.3#sha512-<integrity>`. GitX
+refuses it when the registry's integrity for that version has changed.
 
 ### Backend choice
 
@@ -281,7 +290,8 @@ gitx remove TOOL
 ```
 
 `install` resolves mutable input now and writes a persistent GitX shim. npm
-installs pin an exact version and integrity value. Git installs pin a commit.
+installs pin an exact version and its sha512, as `name@1.2.3#sha512-...`. Git
+installs pin a commit.
 
 Before it writes anything, `install` prints an install preflight on standard
 error: the source, the pinned target, the shim name and path, the risk, and
@@ -290,12 +300,15 @@ entrypoint and declared permissions. When there are warnings it asks
 `Install? [y/N]`. Without a terminal it refuses unless `--yes` is present.
 
 The shim itself passes `--yes`, so later runs never ask. The pin it passes
-cannot change without `gitx update`, but the bytes behind it are not
-re-checked on each run:
+cannot change without `gitx update`:
 
-- an npm shim runs `gitx exec <name>@<version>`, and npm downloads that version
-  from the registry again. It trusts the registry, or `GITX_NPM_REGISTRY`, to
-  keep serving the tarball whose integrity install recorded.
+- an npm shim runs `gitx exec <name>@<version>#sha512-...`. GitX runs the
+  cached tarball with that integrity, or downloads it again and refuses when
+  the registry, or `GITX_NPM_REGISTRY`, now serves other bytes for that
+  version. The package's dependencies are not pinned. npm or pnpm resolves
+  them on each run that misses its cache. Shims written before pins carried
+  the integrity check against GitX's cached metadata instead, and
+  `gitx update` adds the integrity without asking while it still matches.
 - a Git shim runs `gitx run <remote>#<commit>` from the cached snapshot. It
   trusts that snapshot to stay as it was fetched, and a tool can rewrite its
   own snapshot.
