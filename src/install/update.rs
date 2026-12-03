@@ -86,6 +86,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     let ResolvedInstall {
         record: mut next,
         mut warnings,
+        manifest,
     } = resolve_install_record(&source)?;
     if next.kind != previous.kind {
         return Err(GitxError::Message(format!(
@@ -175,7 +176,13 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     let legacy_shim = shim_changed && current_shim.as_deref().is_some_and(is_legacy_shim);
     let needs_consent = outcome.pin_changed || legacy_shim;
     if needs_consent {
-        print_preflight("GitX update preflight", &next, &shim_path, &warnings);
+        print_preflight(
+            "GitX update preflight",
+            &next,
+            manifest.as_ref(),
+            &shim_path,
+            &warnings,
+        );
     }
     if check || !outcome.changed() {
         return Ok(outcome);

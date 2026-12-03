@@ -17,6 +17,8 @@ use super::store::{InstallKind, InstallRecord};
 pub(super) struct ResolvedInstall {
     pub(super) record: InstallRecord,
     pub(super) warnings: Vec<Warning>,
+    /// The manifest a git install read, for the preflight.
+    pub(super) manifest: Option<Manifest>,
 }
 
 pub(super) fn resolve_install_record(source: &Source) -> Result<ResolvedInstall> {
@@ -76,6 +78,7 @@ pub(super) fn install_npm(raw: &str) -> Result<ResolvedInstall> {
     Ok(ResolvedInstall {
         record,
         warnings: inspection.warnings,
+        manifest: None,
     })
 }
 
@@ -87,15 +90,11 @@ pub(super) fn install_git(source: &Source) -> Result<ResolvedInstall> {
     let manifest = Manifest::from_path(checkout.dir.join(MANIFEST_FILE))?;
     resolve_entry(&checkout.dir, &manifest.entry)?;
 
-    let mut warnings = Vec::new();
-    if let Some(name) = &checkout.requested_ref {
-        warnings.push(Warning::caution(format!(
-            "Ref `{name}` is mutable; this install is pinned to commit {}.",
-            checkout.commit
-        )));
-    }
-    warnings.extend(inspect::transport_warnings(source));
-    warnings.extend(inspect::manifest_warnings(&manifest));
+    let resolved_ref = checkout
+        .requested_ref
+        .as_deref()
+        .map(|name| (name, checkout.commit.as_str()));
+    let warnings = inspect::tool_warnings(source, resolved_ref, &manifest);
 
     let pinned = match source {
         Source::Github { owner, repo, .. } => {
@@ -137,7 +136,11 @@ pub(super) fn install_git(source: &Source) -> Result<ResolvedInstall> {
         metadata: manifest.metadata.clone(),
         installed_at: unix_now(),
     };
-    Ok(ResolvedInstall { record, warnings })
+    Ok(ResolvedInstall {
+        record,
+        warnings,
+        manifest: Some(manifest),
+    })
 }
 
 pub(super) fn parse_install_source(input: &str) -> Result<Source> {

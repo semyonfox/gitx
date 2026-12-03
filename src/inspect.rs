@@ -196,6 +196,48 @@ fn source_warnings(source: &Source) -> Vec<Warning> {
     warnings
 }
 
+/// The warnings for running or installing a tool from its manifest.
+/// `resolved_ref` is the mutable ref that was asked for and the commit it
+/// resolved to.
+pub(crate) fn tool_warnings(
+    source: &Source,
+    resolved_ref: Option<(&str, &str)>,
+    manifest: &Manifest,
+) -> Vec<Warning> {
+    let mut warnings = Vec::new();
+    if let Some((name, commit)) = resolved_ref {
+        warnings.push(Warning::caution(format!(
+            "Ref `{name}` is mutable; it resolved to commit {commit}."
+        )));
+    }
+    warnings.extend(transport_warnings(source));
+    warnings.extend(manifest_warnings(manifest));
+    warnings
+}
+
+/// The tool, runtime, entrypoint and declared permissions that the run,
+/// install and update preflights all show for a manifest.
+pub(crate) fn manifest_lines(manifest: &Manifest) -> Vec<String> {
+    let permissions = &manifest.permissions;
+    vec![
+        format!("Tool: {}", terminal_safe(&manifest.name)),
+        format!("Runtime: {}", terminal_safe(&manifest.runtime)),
+        format!("Entrypoint: {}", terminal_safe(&manifest.entry)),
+        "Declared permissions (not enforced):".to_string(),
+        format!("  network: {}", permissions.network),
+        format!(
+            "  read: {}",
+            terminal_safe(&display_list(&permissions.read))
+        ),
+        format!(
+            "  write: {}",
+            terminal_safe(&display_list(&permissions.write))
+        ),
+        format!("  env: {}", terminal_safe(&display_list(&permissions.env))),
+        format!("  subprocess: {}", permissions.subprocess),
+    ]
+}
+
 pub(crate) fn transport_warnings(source: &Source) -> Vec<Warning> {
     match source.resolved_remote() {
         Some(remote) if remote.starts_with("http://") || remote.starts_with("git://") => {

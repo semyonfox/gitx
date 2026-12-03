@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 use crate::{
     display::terminal_safe,
     error::{GitxError, Result},
+    inspect,
+    manifest::Manifest,
     preflight::{self, Warning},
     prompt::{self, ConfirmAction},
     report, toolchain,
@@ -63,6 +65,7 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
     let ResolvedInstall {
         mut record,
         warnings,
+        manifest,
     } = resolve_install_record(&source)?;
 
     if let Some(name) = name_override {
@@ -87,7 +90,13 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
     }
     let shim = shim_body(&shim_command(&record)?);
     let record_body = encode_record(&record_path, &record)?;
-    print_preflight("GitX install preflight", &record, &shim_path, &warnings);
+    print_preflight(
+        "GitX install preflight",
+        &record,
+        manifest.as_ref(),
+        &shim_path,
+        &warnings,
+    );
     prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Install)?;
     report::step("Writing the managed install shim and record");
     // shim first: a record without its shim reads as installed but cannot run
@@ -242,7 +251,13 @@ pub fn list() -> Result<String> {
     Ok(output.join("\n"))
 }
 
-fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warnings: &[Warning]) {
+fn print_preflight(
+    heading: &str,
+    record: &InstallRecord,
+    manifest: Option<&Manifest>,
+    shim_path: &Path,
+    warnings: &[Warning],
+) {
     eprintln!("{heading}");
     eprintln!("Source: {}", terminal_safe(&record.source));
     eprintln!("Pinned: {}", terminal_safe(&record.pinned));
@@ -251,8 +266,17 @@ fn print_preflight(heading: &str, record: &InstallRecord, shim_path: &Path, warn
         terminal_safe(&record.name),
         terminal_safe(&shim_path.display().to_string())
     );
-    if let Some(runtime) = &record.runtime {
-        eprintln!("Runtime: {}", terminal_safe(runtime));
+    match manifest {
+        Some(manifest) => {
+            for line in inspect::manifest_lines(manifest) {
+                eprintln!("{line}");
+            }
+        }
+        None => {
+            if let Some(runtime) = &record.runtime {
+                eprintln!("Runtime: {}", terminal_safe(runtime));
+            }
+        }
     }
     preflight::print(warnings);
 }
