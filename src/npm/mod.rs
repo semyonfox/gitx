@@ -344,6 +344,17 @@ fn command_name_for_request(
     resolved: &[ResolvedPackage],
 ) -> Result<String> {
     if !request.packages.is_empty() {
+        // npm runs a name none of these packages provide from PATH or the
+        // caller's node_modules/.bin, which the preflight never covered
+        if !resolved
+            .iter()
+            .any(|package| bin_names(&package.version).contains(&request.target))
+        {
+            return Err(GitxError::NpmResolution(format!(
+                "none of the requested packages provides a bin named `{}`",
+                request.target
+            )));
+        }
         return Ok(request.target.clone());
     }
 

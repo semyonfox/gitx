@@ -71,7 +71,13 @@ pub(super) fn run_with_npm(
     })?;
     refuse_shadowed_runtimes(&cwd)?;
 
-    let prefix = npm_global_prefix(paths)?;
+    let config = probe_npm_config(paths)?;
+    if !request.allow_scripts && !config.knows_allow_git {
+        return Err(GitxError::NpmResolution(
+            "this npm does not support --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
+                .to_string(),
+        ));
+    }
     // npm loads `.npmrc` and `node_modules` from the project it starts in, so
     // a checked-in project could redirect the registry, approve install
     // scripts, inject `node-options` or `script-shell`, or plant a different
@@ -79,7 +85,7 @@ pub(super) fn run_with_npm(
     // prefix npm's project instead. That also keeps the real global npmrc and
     // hands the tool an npm_config_prefix that still exists after this run.
     let mut prefix_arg = OsString::from("--prefix=");
-    prefix_arg.push(&prefix);
+    prefix_arg.push(&config.prefix);
 
     // pin what npm downloads to the registry GitX inspected, including any
     // scoped registry the user config sets for these packages
@@ -101,13 +107,18 @@ pub(super) fn run_with_npm(
     if request.allow_scripts {
         command.arg("--dangerously-allow-all-scripts");
     } else {
-        command.arg("--ignore-scripts");
+        // npm runs `prepare` while packing a git dependency, which
+        // --ignore-scripts does not cover
+        command.arg("--ignore-scripts").arg("--allow-git=none");
     }
     for package in resolved {
         command.arg(format!("--package={}", package.backend_spec()?));
     }
     command.arg("--").arg(command_name).args(&request.args);
-    command.env("npm_config_cache", registry_cache_dir(paths, &registry));
+    command.env(
+        "npm_config_cache",
+        backend_cache_dir(paths, &registry, request.allow_scripts),
+    );
     report::detail(format!(
         "npm argv: {:?}",
         command.get_args().collect::<Vec<_>>()
@@ -115,14 +126,20 @@ pub(super) fn run_with_npm(
     run_command(command, "npm exec")
 }
 
-/// npm reuses an unpacked `npx` install by package name and version without
-/// checking which registry it came from, so each registry gets its own cache
-fn registry_cache_dir(paths: &CachePaths, registry: &str) -> PathBuf {
+/// npm and pnpm reuse an unpacked install by package spec without checking
+/// which registry it came from or whether its install scripts ran, so each
+/// registry and script policy gets its own cache
+fn backend_cache_dir(paths: &CachePaths, registry: &str, allow_scripts: bool) -> PathBuf {
     let digest = Sha256::digest(registry.trim_end_matches('/').as_bytes());
+    let policy = if allow_scripts {
+        "scripts"
+    } else {
+        "no-scripts"
+    };
     paths
         .npm_backend_cache_dir()
         .join("registries")
-        .join(&hex_encode(&digest)[..16])
+        .join(format!("{}-{policy}", &hex_encode(&digest)[..16]))
 }
 
 /// Names a shebang or the tool's own subprocesses look up on PATH. npm exec
@@ -147,13 +164,19 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ask npm for its global prefix. It runs inside the GitX cache, so a
-/// project `.npmrc` in the caller's directory cannot steer the answer.
-fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
+struct NpmConfig {
+    prefix: PathBuf,
+    knows_allow_git: bool,
+}
+
+/// Ask npm for its global prefix and whether it knows `--allow-git` (an npm
+/// that does not ignores the unknown flag). It runs inside the GitX cache, so
+/// a project `.npmrc` in the caller's directory cannot steer the answer.
+fn probe_npm_config(paths: &CachePaths) -> Result<NpmConfig> {
     let probe_dir = paths.npm_backend_cache_dir();
     paths.ensure_managed_dir(&probe_dir)?;
     let output = Command::new("npm")
-        .args(["config", "get", "prefix"])
+        .args(["config", "get", "prefix", "allow-git"])
         .current_dir(&probe_dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -163,13 +186,23 @@ fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
             source,
         })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let prefix = stdout.trim();
-    if !output.status.success() || !Path::new(prefix).is_absolute() {
-        return Err(GitxError::NpmResolution(
-            "could not read npm's global prefix with `npm config get prefix`".to_string(),
-        ));
-    }
-    Ok(PathBuf::from(prefix))
+    let value = |key: &str| {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    let prefix = value("prefix")
+        .filter(|prefix| output.status.success() && Path::new(prefix).is_absolute())
+        .ok_or_else(|| {
+            GitxError::NpmResolution(
+                "could not read npm's global prefix with `npm config get prefix`".to_string(),
+            )
+        })?;
+    Ok(NpmConfig {
+        prefix: PathBuf::from(prefix),
+        knows_allow_git: value("allow-git").is_some_and(|value| value != "undefined"),
+    })
 }
 
 fn package_scopes(resolved: &[ResolvedPackage]) -> Vec<&str> {
@@ -210,7 +243,7 @@ pub(super) fn run_with_pnpm(
         command.arg("--config.ignore-scripts=true");
     }
     command.arg("dlx");
-    let cache_dir = registry_cache_dir(paths, &registry);
+    let cache_dir = backend_cache_dir(paths, &registry, request.allow_scripts);
     command.env("pnpm_config_cache_dir", &cache_dir);
     command.env("pnpm_config_store_dir", backend_cache.join("pnpm-store"));
     if request.allow_scripts {
