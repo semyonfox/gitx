@@ -73,7 +73,7 @@ pub(super) fn run_with_npm(
 
     // allow-git arrived in npm 11.9.0, and an older npm ignores the unknown
     // flag even when a user config makes `npm config get` echo it
-    if !request.allow_scripts && !npm_version_at_least(paths, (11, 9))? {
+    if !request.allow_scripts && !npm_version_at_least(&cwd, (11, 9))? {
         return Err(GitxError::NpmResolution(
             "npm before 11.9.0 has no --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
                 .to_string(),
@@ -166,14 +166,10 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Run an npm query inside the GitX cache, so a project `.npmrc` in the
-/// caller's directory cannot steer the answer
-fn npm_query(paths: &CachePaths, args: &[&str]) -> Result<Option<String>> {
-    let probe_dir = paths.npm_backend_cache_dir();
-    paths.ensure_managed_dir(&probe_dir)?;
+fn npm_query(dir: &Path, args: &[&str]) -> Result<Option<String>> {
     let output = Command::new("npm")
         .args(args)
-        .current_dir(&probe_dir)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -187,8 +183,12 @@ fn npm_query(paths: &CachePaths, args: &[&str]) -> Result<Option<String>> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
 }
 
+/// asked inside the GitX cache, so a project `.npmrc` in the caller's
+/// directory cannot steer the answer
 fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
-    npm_query(paths, &["config", "get", "prefix"])?
+    let probe_dir = paths.npm_backend_cache_dir();
+    paths.ensure_managed_dir(&probe_dir)?;
+    npm_query(&probe_dir, &["config", "get", "prefix"])?
         .map(PathBuf::from)
         .filter(|prefix| prefix.is_absolute())
         .ok_or_else(|| {
@@ -198,8 +198,10 @@ fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
         })
 }
 
-fn npm_version_at_least(paths: &CachePaths, (major, minor): (u64, u64)) -> Result<bool> {
-    let version = npm_query(paths, &["--version"])?.unwrap_or_default();
+/// asked from the directory npm exec runs in, because a version manager such
+/// as Volta picks npm per project
+fn npm_version_at_least(dir: &Path, (major, minor): (u64, u64)) -> Result<bool> {
+    let version = npm_query(dir, &["--version"])?.unwrap_or_default();
     let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
     Ok(match (parts.next().flatten(), parts.next().flatten()) {
         (Some(found_major), Some(found_minor)) => (found_major, found_minor) >= (major, minor),
