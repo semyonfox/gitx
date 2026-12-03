@@ -166,9 +166,12 @@ impl RemoteProvider {
         match self {
             Self::Npm => catalog_providers::npm_candidates(query),
             Self::Bun(profile) => catalog_providers::bun_candidates(profile, query),
-            Self::Github => catalog_providers::forge_candidates(Forge::GitHub, query),
-            Self::Gitlab => catalog_providers::forge_candidates(Forge::GitLab, query),
-            Self::Codeberg => catalog_providers::forge_candidates(Forge::Codeberg, query),
+            Self::Github => catalog_providers::forge_candidates(&Forge::GitHub, query),
+            Self::Gitlab => catalog_providers::forge_candidates(&Forge::GitLab, query),
+            Self::Codeberg => catalog_providers::forge_candidates(
+                &Forge::Gitea(catalog_providers::GiteaInstance::codeberg()),
+                query,
+            ),
             Self::Aur(host) => catalog_providers::aur_candidates(host, query),
         }
     }

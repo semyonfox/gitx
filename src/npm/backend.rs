@@ -106,10 +106,7 @@ pub(super) fn run_with_npm(
             .arg("--dangerously-allow-all-scripts=false");
     }
     for package in resolved {
-        command.arg(format!(
-            "--package={}@{}",
-            package.version.name, package.version.version
-        ));
+        command.arg(format!("--package={}", package.backend_spec()));
     }
     command.arg("--").arg(command_name).args(&request.args);
     command.env("npm_config_cache", paths.npm_backend_cache_dir());
@@ -232,14 +229,10 @@ pub(super) fn run_with_pnpm(
     }
 
     if request.packages.is_empty() {
-        let package = &resolved[0].version;
-        command.arg(format!("{}@{}", package.name, package.version));
+        command.arg(resolved[0].backend_spec());
     } else {
         for package in resolved {
-            command.arg("--package").arg(format!(
-                "{}@{}",
-                package.version.name, package.version.version
-            ));
+            command.arg("--package").arg(package.backend_spec());
         }
         command.arg(command_name);
     }

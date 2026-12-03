@@ -213,11 +213,17 @@ pub(super) fn validate_record(record: &InstallRecord) -> Result<()> {
 
 fn is_exact_pin(kind: InstallKind, pinned: &str) -> bool {
     match kind {
-        InstallKind::Npm => pinned
+        InstallKind::Npm => match pinned
             .strip_prefix("npm:")
             .and_then(|spec| npm::parse_package_spec(spec).ok())
-            .and_then(|spec| spec.requested)
-            .is_some_and(|version| npm::looks_like_exact_version(&version)),
+        {
+            Some(npm::PackageSpec::Registry {
+                requested: Some(version),
+                ..
+            }) => npm::looks_like_exact_version(&version),
+            Some(npm::PackageSpec::Tarball { integrity, .. }) => integrity.is_some(),
+            _ => false,
+        },
         InstallKind::Git => pinned
             .rsplit_once('#')
             .is_some_and(|(remote, commit)| !remote.is_empty() && git::is_commit_dir_name(commit)),

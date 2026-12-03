@@ -73,6 +73,12 @@ gitx exec ts-node -p typescript@5.8.3 -p ts-node@10.9.2 -- script.ts
 Forwarded arguments belong after `--`. Package names may be bare or prefixed
 with `npm:` and may be scoped.
 
+A package can also be an HTTPS tarball URL, as npm and bun accept. GitX
+downloads it, shows the name, version and install scripts from its
+`package.json`, and runs the cached file it hashed. Append
+`#sha512-<integrity>` to pin the bytes. The preflight prints the pin for an
+unpinned URL, and `gitx install` records it.
+
 ### Resolution behavior
 
 GitX reads package metadata from `https://registry.npmjs.org`. It does not

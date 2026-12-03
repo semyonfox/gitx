@@ -1,4 +1,5 @@
 use crate::{
+    artifact,
     cache::CachePaths,
     catalog::Compatibility,
     display::terminal_safe,
@@ -50,9 +51,17 @@ pub struct PackageRunRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageSpec {
-    pub name: String,
-    pub requested: Option<String>,
+pub enum PackageSpec {
+    Registry {
+        name: String,
+        requested: Option<String>,
+    },
+    /// An https tarball, optionally pinned as `<url>#sha512-...` so a cached
+    /// copy can run without touching the network.
+    Tarball {
+        url: String,
+        integrity: Option<String>,
+    },
 }
 
 /// A package candidate available from the public registry or GitX's local
@@ -146,6 +155,8 @@ pub struct PackageInspection {
     pub requirements: Vec<String>,
     pub compatibility: Compatibility,
     pub integrity: Option<String>,
+    /// spec that reproduces exactly this resolution, without the `npm:` prefix
+    pub pinned: String,
     pub has_deny_findings: bool,
     pub warnings: Vec<Warning>,
 }
@@ -174,6 +185,7 @@ pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
         requirements: engine_requirements(&resolved.version),
         compatibility: resolved.compatibility.clone(),
         integrity: resolved.version.dist.integrity.clone(),
+        pinned: resolved.pinned_spec(),
         has_deny_findings,
         warnings,
     })
@@ -186,6 +198,10 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         return Err(GitxError::NpmResolution(
             "package spec cannot be empty or contain control characters".to_string(),
         ));
+    }
+
+    if input.starts_with("https://") || input.starts_with("http://") {
+        return parse_tarball_spec(input);
     }
 
     let version_separator = input.rfind('@').filter(|index| *index > 0);
@@ -228,9 +244,39 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         }
     }
 
-    Ok(PackageSpec {
+    Ok(PackageSpec::Registry {
         name: name.to_string(),
         requested,
+    })
+}
+
+fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
+    let (url, integrity) = match input.rsplit_once('#') {
+        Some((url, fragment)) => (url, Some(fragment)),
+        None => (input, None),
+    };
+
+    let parsed = reqwest::Url::parse(url).map_err(|error| {
+        GitxError::NpmResolution(format!("tarball URL `{url}` is invalid: {error}"))
+    })?;
+    if parsed.scheme() != "https" {
+        return Err(GitxError::NpmResolution(format!(
+            "tarball URL `{url}` must use https"
+        )));
+    }
+
+    if let Some(integrity) = integrity {
+        if !integrity.starts_with("sha512-") {
+            return Err(GitxError::NpmResolution(format!(
+                "tarball pin `#{integrity}` must be a sha512 integrity like `#sha512-...`"
+            )));
+        }
+        artifact::integrity_sha512_hex(integrity)?;
+    }
+
+    Ok(PackageSpec::Tarball {
+        url: url.to_string(),
+        integrity: integrity.map(str::to_string),
     })
 }
 
@@ -376,7 +422,7 @@ mod tests {
     fn parses_unscoped_package_spec() {
         assert_eq!(
             parse_package_spec("prettier@3.6.2").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "prettier".to_string(),
                 requested: Some("3.6.2".to_string())
             }
@@ -387,7 +433,7 @@ mod tests {
     fn parses_scoped_package_spec() {
         assert_eq!(
             parse_package_spec("@eslint/js@9.30.0").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
                 requested: Some("9.30.0".to_string())
             }
@@ -398,11 +444,40 @@ mod tests {
     fn parses_scoped_package_without_version() {
         assert_eq!(
             parse_package_spec("@eslint/js").unwrap(),
-            PackageSpec {
+            PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
                 requested: None
             }
         );
+    }
+
+    #[test]
+    fn parses_https_tarball_specs_with_optional_sha512_pin() {
+        let url = "https://example.com/@scope/tool-1.0.0.tgz";
+        assert_eq!(
+            parse_package_spec(url).unwrap(),
+            PackageSpec::Tarball {
+                url: url.to_string(),
+                integrity: None
+            }
+        );
+
+        let pin = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
+        assert_eq!(
+            parse_package_spec(&format!("npm:{url}#{pin}")).unwrap(),
+            PackageSpec::Tarball {
+                url: url.to_string(),
+                integrity: Some(pin.to_string())
+            }
+        );
+
+        for input in [
+            "http://example.com/tool-1.0.0.tgz",
+            "https://example.com/tool-1.0.0.tgz#v1.0.0",
+            "https://example.com/tool-1.0.0.tgz#sha512-short",
+        ] {
+            assert!(parse_package_spec(input).is_err(), "{input}");
+        }
     }
 
     #[test]

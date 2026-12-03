@@ -6,9 +6,9 @@ use crate::{
     scanner::{self, NpmPackageScanInput},
 };
 
-use super::PackageBackend;
 use super::registry::PackageVersion;
 use super::resolve::ResolvedPackage;
+use super::{PackageBackend, PackageSpec};
 
 pub(super) fn incompatible_package_names(resolved: &[ResolvedPackage]) -> Vec<String> {
     resolved
@@ -59,12 +59,17 @@ pub(super) fn metadata_warnings(
 
     for package in resolved {
         if package.requested_was_mutable {
-            warnings.push(Warning::caution(format!(
-                "`{}@{}` resolved through a mutable dist-tag; exact version is {}",
-                package.spec.name,
-                package.spec.requested.as_deref().unwrap_or("latest"),
-                package.version.version
-            )));
+            warnings.push(Warning::caution(match &package.spec {
+                PackageSpec::Registry { name, requested } => format!(
+                    "`{name}@{}` resolved through a mutable dist-tag; exact version is {}",
+                    requested.as_deref().unwrap_or("latest"),
+                    package.version.version
+                ),
+                PackageSpec::Tarball { url, .. } => format!(
+                    "tarball `{url}` is not pinned and could change; pin it as `{}`",
+                    package.pinned_spec()
+                ),
+            }));
         }
         if package.compatibility.status == CompatibilityStatus::Incompatible {
             warnings.push(Warning::new(

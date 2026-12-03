@@ -62,7 +62,7 @@ pub(super) fn install_npm(raw: &str) -> Result<ResolvedInstall> {
         name: sanitize_key(&name),
         kind: InstallKind::Npm,
         source: raw.to_string(),
-        pinned: format!("npm:{}@{}", inspection.package, inspection.version),
+        pinned: format!("npm:{}", inspection.pinned),
         runtime: Some("node".to_string()),
         integrity: inspection.integrity,
         description: inspection.description,

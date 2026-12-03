@@ -100,10 +100,12 @@ pub(super) struct PackageVersion {
         deserialize_with = "lenient_string_map"
     )]
     pub(super) peer_dependencies: Option<HashMap<String, String>>,
+    // a tarball's own package.json has no `dist`
+    #[serde(default)]
     pub(super) dist: PackageDist,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub(super) struct PackageDist {
     pub(super) tarball: Option<String>,
     pub(super) integrity: Option<String>,

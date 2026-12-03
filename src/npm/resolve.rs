@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use crate::{
+    artifact,
     cache::CachePaths,
     catalog::{Compatibility, CompatibilityStatus, HostPlatform},
     error::{GitxError, Result},
@@ -7,7 +10,7 @@ use crate::{
 
 use super::PackageSpec;
 use super::policy::scan_package_metadata;
-use super::registry::{BinField, PackageVersion, fetch_exact_version, fetch_metadata};
+use super::registry::{BinField, PackageDist, PackageVersion, fetch_exact_version, fetch_metadata};
 use super::version_cache::{
     read_tag_cache, read_version_cache, write_tag_cache, write_version_cache,
 };
@@ -21,6 +24,9 @@ pub(super) struct ResolvedPackage {
     // worked out once here, then read by warnings, the preflight and policy
     pub(super) scan: scanner::ScanReport,
     pub(super) compatibility: Compatibility,
+    /// verified copy of a tarball source, handed to the backend instead of
+    /// the URL so it runs exactly the bytes the preflight described
+    pub(super) local_tarball: Option<PathBuf>,
 }
 
 impl ResolvedPackage {
@@ -37,6 +43,29 @@ impl ResolvedPackage {
             version,
             requested_was_mutable,
             cache_status,
+            local_tarball: None,
+        }
+    }
+
+    /// what the backend installs: the verified local file for tarball
+    /// sources, otherwise the exact registry version
+    pub(super) fn backend_spec(&self) -> String {
+        match &self.local_tarball {
+            Some(path) => path.display().to_string(),
+            None => format!("{}@{}", self.version.name, self.version.version),
+        }
+    }
+
+    /// spec that reproduces exactly this resolution, without the `npm:` prefix
+    pub(super) fn pinned_spec(&self) -> String {
+        match &self.spec {
+            PackageSpec::Tarball { url, .. } => format!(
+                "{url}#{}",
+                self.version.dist.integrity.as_deref().unwrap_or_default()
+            ),
+            PackageSpec::Registry { .. } => {
+                format!("{}@{}", self.version.name, self.version.version)
+            }
         }
     }
 }
@@ -58,20 +87,80 @@ pub(super) enum ResolutionCacheStatus {
         previous: String,
         current: String,
     },
+    TarballCached,
+    TarballDownloaded,
 }
 
 pub(super) fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPackage> {
-    let requested = spec.requested.as_deref().unwrap_or("latest");
-    report::step(format!("Resolving npm package {}@{requested}", spec.name));
+    match spec {
+        PackageSpec::Registry { name, requested } => {
+            resolve_registry_package(paths, spec, name, requested.as_deref())
+        }
+        PackageSpec::Tarball { url, integrity } => {
+            resolve_tarball(paths, spec, url, integrity.as_deref())
+        }
+    }
+}
 
-    if spec.requested.is_some()
-        && let Some(version) = read_version_cache(paths, &spec.name, requested)?
-    {
+fn resolve_tarball(
+    paths: &CachePaths,
+    spec: &PackageSpec,
+    url: &str,
+    integrity: Option<&str>,
+) -> Result<ResolvedPackage> {
+    report::step(format!("Resolving package tarball {url}"));
+    let pinned = integrity.is_some();
+
+    let (path, integrity, cache_status) = match integrity {
+        Some(integrity) => {
+            let cached = artifact::tarball_path(paths.root(), integrity)?.exists();
+            let path = artifact::ensure_tarball(paths.root(), url, integrity)?;
+            let status = if cached {
+                ResolutionCacheStatus::TarballCached
+            } else {
+                ResolutionCacheStatus::TarballDownloaded
+            };
+            (path, integrity.to_string(), status)
+        }
+        None => {
+            let (path, integrity) = artifact::download_unpinned_tarball(paths.root(), url)?;
+            (path, integrity, ResolutionCacheStatus::TarballDownloaded)
+        }
+    };
+
+    let manifest = artifact::read_package_json(&path)?;
+    let mut version: PackageVersion =
+        serde_json::from_slice(&manifest).map_err(|source| GitxError::Json {
+            context: format!("decoding package.json from tarball {url}"),
+            source,
+        })?;
+    // only gitx's own view of the download is trusted for these
+    version.dist = PackageDist {
+        tarball: Some(url.to_string()),
+        integrity: Some(integrity),
+        ..PackageDist::default()
+    };
+
+    let mut resolved = ResolvedPackage::new(spec, version, !pinned, cache_status);
+    resolved.local_tarball = Some(path);
+    Ok(resolved)
+}
+
+fn resolve_registry_package(
+    paths: &CachePaths,
+    spec: &PackageSpec,
+    name: &str,
+    requested: Option<&str>,
+) -> Result<ResolvedPackage> {
+    let pinned = requested.is_some();
+    let requested = requested.unwrap_or("latest");
+    report::step(format!("Resolving npm package {name}@{requested}"));
+
+    if pinned && let Some(version) = read_version_cache(paths, name, requested)? {
         report::detail(format!(
-            "Using cached exact metadata for {}@{requested}",
-            spec.name
+            "Using cached exact metadata for {name}@{requested}"
         ));
-        validate_package_version(&version, &spec.name, requested)?;
+        validate_package_version(&version, name, requested)?;
         return Ok(ResolvedPackage::new(
             spec,
             version,
@@ -80,15 +169,12 @@ pub(super) fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<
         ));
     }
 
-    if spec.requested.is_some()
+    if pinned
         && looks_like_exact_version(requested)
-        && let Some(version) = fetch_exact_version(&spec.name, requested)?
+        && let Some(version) = fetch_exact_version(name, requested)?
     {
-        report::detail(format!(
-            "Fetched exact metadata for {}@{requested}",
-            spec.name
-        ));
-        validate_package_version(&version, &spec.name, requested)?;
+        report::detail(format!("Fetched exact metadata for {name}@{requested}"));
+        validate_package_version(&version, name, requested)?;
         write_version_cache(paths, &version)?;
         return Ok(ResolvedPackage::new(
             spec,
@@ -98,12 +184,12 @@ pub(super) fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<
         ));
     }
 
-    let previous_tags = read_tag_cache(paths, &spec.name)?;
+    let previous_tags = read_tag_cache(paths, name)?;
     let previous_tag_target = previous_tags
         .as_ref()
         .and_then(|cache| cache.tags.get(requested))
         .cloned();
-    let metadata = fetch_metadata(&spec.name)?;
+    let metadata = fetch_metadata(name)?;
 
     let (resolved_version, requested_was_mutable) = if let Some(version) =
         metadata.dist_tags.get(requested)
@@ -113,21 +199,19 @@ pub(super) fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<
         (requested.to_string(), false)
     } else {
         return Err(GitxError::NpmResolution(format!(
-            "`{}` does not have version or dist-tag `{requested}`; npm semver ranges are not implemented yet",
-            spec.name
+            "`{name}` does not have version or dist-tag `{requested}`; npm semver ranges are not implemented yet"
         )));
     };
 
-    let version = fetch_exact_version(&spec.name, &resolved_version)?.ok_or_else(|| {
+    let version = fetch_exact_version(name, &resolved_version)?.ok_or_else(|| {
         GitxError::NpmResolution(format!(
-            "metadata for `{}` points to missing version `{resolved_version}`",
-            spec.name
+            "metadata for `{name}` points to missing version `{resolved_version}`"
         ))
     })?;
-    validate_package_version(&version, &spec.name, &resolved_version)?;
+    validate_package_version(&version, name, &resolved_version)?;
 
     let cache_status = if requested_was_mutable {
-        write_tag_cache(paths, &spec.name, &metadata.dist_tags)?;
+        write_tag_cache(paths, name, &metadata.dist_tags)?;
 
         match previous_tag_target {
             Some(previous) if previous == version.version => ResolutionCacheStatus::TagRefreshed {
@@ -387,6 +471,8 @@ impl ResolutionCacheStatus {
             } => {
                 format!("dist-tag `{tag}` moved {previous} -> {current}")
             }
+            ResolutionCacheStatus::TarballCached => "pinned tarball cache hit".to_string(),
+            ResolutionCacheStatus::TarballDownloaded => "tarball downloaded and hashed".to_string(),
         }
     }
 }

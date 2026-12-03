@@ -232,43 +232,56 @@ fn registry_candidates(
 
 /// The code forges GitX searches for repositories. They differ only in
 /// endpoint, auth header and response shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forge {
     GitHub,
     GitLab,
-    Codeberg,
+    /// any Gitea or Forgejo instance, Codeberg included, since they share the
+    /// `/api/v1/repos/search` contract
+    Gitea(GiteaInstance),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GiteaInstance {
+    pub label: String,
+    /// the `/api/v1` base of the instance
+    pub api: String,
+    pub token: Option<String>,
+    /// a shorthand such as `codeberg:` that already names the host, otherwise
+    /// actions use `gitea:` plus the repository's web URL
+    pub source_prefix: Option<String>,
+}
+
+impl GiteaInstance {
+    pub fn codeberg() -> Self {
+        Self {
+            label: "Codeberg".to_string(),
+            api: env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string()),
+            token: env::var("CODEBERG_TOKEN").ok(),
+            source_prefix: Some("codeberg:".to_string()),
+        }
+    }
 }
 
 impl Forge {
-    fn label(self) -> &'static str {
+    fn label(&self) -> &str {
         match self {
             Self::GitHub => "GitHub",
             Self::GitLab => "GitLab",
-            Self::Codeberg => "Codeberg",
+            Self::Gitea(instance) => &instance.label,
         }
     }
 
-    fn source_prefix(self) -> &'static str {
-        match self {
-            Self::GitHub => "github",
-            Self::GitLab => "gitlab",
-            Self::Codeberg => "codeberg",
-        }
-    }
-
-    fn base_url(self) -> String {
-        let (variable, default) = match self {
-            Self::GitHub => ("GITX_GITHUB_API", GITHUB_API),
-            Self::GitLab => ("GITX_GITLAB_API", GITLAB_API),
-            Self::Codeberg => ("GITX_CODEBERG_API", CODEBERG_API),
+    fn base_url(&self) -> String {
+        let base = match self {
+            Self::GitHub => env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string()),
+            Self::GitLab => env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string()),
+            Self::Gitea(instance) => instance.api.clone(),
         };
-        env::var(variable)
-            .unwrap_or_else(|_| default.to_string())
-            .trim_end_matches('/')
-            .to_string()
+        base.trim_end_matches('/').to_string()
     }
 
-    fn search_url(self, base: &str, query: &str) -> String {
+    fn search_url(&self, base: &str, query: &str) -> String {
         let query = urlencoding::encode(query);
         match self {
             Self::GitHub => {
@@ -277,11 +290,11 @@ impl Forge {
             Self::GitLab => format!(
                 "{base}/projects?search={query}&simple=true&per_page={REMOTE_PAGE_SIZE}&order_by=star_count&sort=desc"
             ),
-            Self::Codeberg => format!("{base}/repos/search?q={query}&limit={REMOTE_PAGE_SIZE}"),
+            Self::Gitea(_) => format!("{base}/repos/search?q={query}&limit={REMOTE_PAGE_SIZE}"),
         }
     }
 
-    fn authorize(self, request: RequestBuilder) -> RequestBuilder {
+    fn authorize(&self, request: RequestBuilder) -> RequestBuilder {
         match self {
             Self::GitHub => {
                 let request = request.header("Accept", "application/vnd.github+json");
@@ -294,14 +307,14 @@ impl Forge {
                 Ok(token) => request.header("PRIVATE-TOKEN", token),
                 Err(_) => request,
             },
-            Self::Codeberg => match env::var("CODEBERG_TOKEN") {
-                Ok(token) => request.bearer_auth(token),
-                Err(_) => request,
+            Self::Gitea(instance) => match &instance.token {
+                Some(token) => request.bearer_auth(token),
+                None => request,
             },
         }
     }
 
-    fn decode(self, response: Response) -> reqwest::Result<Vec<ForgeRepository>> {
+    fn decode(&self, response: Response) -> reqwest::Result<Vec<ForgeRepository>> {
         Ok(match self {
             Self::GitHub => response.json::<ForgeSearchResponse>()?.items,
             Self::GitLab => response
@@ -309,7 +322,7 @@ impl Forge {
                 .into_iter()
                 .map(ForgeRepository::from)
                 .collect(),
-            Self::Codeberg => {
+            Self::Gitea(_) => {
                 let response = response.json::<ForgeSearchResponse>()?;
                 if response.data.is_empty() {
                     response.items
@@ -319,9 +332,22 @@ impl Forge {
             }
         })
     }
+
+    /// the `gitx inspect` source for a repository found on this forge
+    fn repository_source(&self, repository: &ForgeRepository) -> String {
+        match self {
+            Self::GitHub => format!("github:{}", repository.full_name),
+            Self::GitLab => format!("gitlab:{}", repository.full_name),
+            Self::Gitea(GiteaInstance {
+                source_prefix: Some(prefix),
+                ..
+            }) => format!("{prefix}{}", repository.full_name),
+            Self::Gitea(_) => gitea_source(&repository.html_url),
+        }
+    }
 }
 
-pub fn forge_candidates(forge: Forge, query: &str) -> Result<Vec<CatalogCandidate>> {
+pub fn forge_candidates(forge: &Forge, query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = forge.base_url();
     let label = forge.label();
@@ -350,39 +376,50 @@ pub fn forge_candidates(forge: Forge, query: &str) -> Result<Vec<CatalogCandidat
             let mut information = BTreeMap::new();
             information.insert("Stars".to_string(), repository.stars_count.to_string());
             information.insert("Forks".to_string(), repository.forks_count.to_string());
-            if let Some(language) = repository.language {
+            if let Some(language) = repository
+                .language
+                .clone()
+                .filter(|language| !language.is_empty())
+            {
                 information.insert("Language".to_string(), language);
             }
             if repository.archived {
                 information.insert("Archived".to_string(), "yes".to_string());
             }
+            let action = CatalogAction::new(
+                "Inspect",
+                format!(
+                    "gitx inspect {}",
+                    shell_quote(&format!(
+                        "{}@{}",
+                        forge.repository_source(&repository),
+                        repository.default_branch.as_deref().unwrap_or("HEAD")
+                    ))
+                ),
+            );
             CatalogCandidate {
                 source: format!("{label} repository"),
                 origin: origin.clone(),
-                name: repository.full_name.clone(),
-                version: repository.default_branch.clone(),
-                description: repository.description,
+                name: repository.full_name,
+                version: repository.default_branch,
+                description: repository.description.filter(|text| !text.is_empty()),
                 homepage: Some(repository.html_url),
                 updated_at: repository.updated_at,
                 compatibility: Compatibility::unknown(
                     "inspect gitx.toml before GitX can determine runtime and host compatibility",
                 ),
                 information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!(
-                        "gitx inspect {}",
-                        shell_quote(&format!(
-                            "{}:{}@{}",
-                            forge.source_prefix(),
-                            repository.full_name,
-                            repository.default_branch.as_deref().unwrap_or("HEAD")
-                        ))
-                    ),
-                ),
+                action,
             }
         })
         .collect())
+}
+
+/// https is the default for `gitea:`, so only a plain http instance keeps its scheme
+fn gitea_source(html_url: &str) -> String {
+    let location = html_url.trim_end_matches('/');
+    let location = location.strip_prefix("https://").unwrap_or(location);
+    format!("gitea:{location}")
 }
 
 pub fn aur_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
@@ -631,8 +668,8 @@ fn redact_registry_url(input: &str) -> String {
         .unwrap_or_else(|_| "configured registry".to_string())
 }
 
-/// GitHub and Codeberg wrap results in an object. Codeberg has used both
-/// `data` and `items` across Gitea versions.
+/// GitHub and Gitea wrap results in an object. Gitea has used both `data`
+/// and `items` across versions.
 #[derive(Debug, Deserialize)]
 struct ForgeSearchResponse {
     #[serde(default)]
@@ -641,7 +678,7 @@ struct ForgeSearchResponse {
     items: Vec<ForgeRepository>,
 }
 
-/// GitHub and Codeberg repositories share field names apart from the star
+/// GitHub and Gitea repositories share field names apart from the star
 /// count. GitLab projects differ more and convert through `From`.
 #[derive(Debug, Deserialize)]
 struct ForgeRepository {

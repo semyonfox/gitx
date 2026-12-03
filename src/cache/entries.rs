@@ -68,7 +68,7 @@ pub(super) fn remove_matching_entries(
     key: &str,
     removed: &mut Vec<String>,
 ) -> Result<()> {
-    if let Ok(PackageSpec {
+    if let Ok(PackageSpec::Registry {
         name: package,
         requested: Some(version),
     }) = npm::parse_package_spec(key)
