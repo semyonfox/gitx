@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     io::{Read, Seek, SeekFrom},
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -415,7 +415,7 @@ where
         context: format!("preparing temporary output for {context}"),
         source,
     })?;
-    let mut child = Command::new(program)
+    let mut child = toolchain::command(program)?
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(child_stdout))

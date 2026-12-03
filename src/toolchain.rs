@@ -4,7 +4,10 @@ use std::{
     process::Command,
 };
 
-use crate::display::terminal_safe;
+use crate::{
+    display::terminal_safe,
+    error::{GitxError, Result},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolchainStatus {
@@ -22,10 +25,9 @@ pub fn detect_all() -> Vec<ToolchainStatus> {
 }
 
 pub fn detect(name: &'static str) -> ToolchainStatus {
-    let version = Command::new(name)
-        .arg("--version")
-        .output()
+    let version = command(name)
         .ok()
+        .and_then(|mut command| command.arg("--version").output().ok())
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|version| !version.is_empty());
@@ -39,23 +41,51 @@ pub fn exists_on_path(name: &str) -> bool {
     find_on_path(name).is_some()
 }
 
-/// The first executable called `name` on PATH, the one a shell would run.
+/// The first executable called `name` on PATH.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
+    let path = find_in_dirs(name, env::split_paths(&paths))?;
+    if cfg!(windows) {
+        return std::path::absolute(path).ok();
+    }
+    Some(path)
+}
 
-    env::split_paths(&paths).find_map(|dir| {
-        let candidate = dir.join(name);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
+pub(crate) fn find_in_dirs(
+    name: &str,
+    mut dirs: impl Iterator<Item = impl AsRef<Path>>,
+) -> Option<PathBuf> {
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        // npm may ship an extensionless shell script beside npm.cmd
+        let extensions = env::var_os("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
+        let extensions = extensions.to_string_lossy();
+        return dirs.find_map(|dir| {
+            extensions
+                .split(';')
+                .map(str::trim)
+                .filter(|ext| ext.starts_with('.') && ext.len() > 1)
+                .map(|ext| dir.as_ref().join(format!("{name}{ext}")))
+                .find(|path| is_executable(path))
+        });
+    }
+    dirs.map(|dir| dir.as_ref().join(name))
+        .find(|path| is_executable(path))
+}
 
-        if cfg!(windows) {
-            let candidate = dir.join(format!("{name}.exe"));
-            return is_executable(&candidate).then_some(candidate);
-        }
-
-        None
+pub(crate) fn command_on_path(name: &str) -> Option<Command> {
+    let path = find_on_path(name)?;
+    Some(if cfg!(windows) {
+        Command::new(path)
+    } else {
+        Command::new(name)
     })
+}
+
+pub(crate) fn command(name: &str) -> Result<Command> {
+    if cfg!(windows) {
+        return command_on_path(name).ok_or_else(|| GitxError::MissingToolchain(name.to_string()));
+    }
+    Ok(Command::new(name))
 }
 
 #[cfg(unix)]

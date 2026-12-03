@@ -92,7 +92,7 @@ pub(super) fn run_with_npm(
     // pin what npm downloads to the registry GitX inspected, including any
     // scoped registry the user config sets for these packages
     let registry = format!("{}/", resolution_registry()?);
-    let mut command = Command::new("npm");
+    let mut command = toolchain::command("npm")?;
     command
         .arg("exec")
         .arg("--yes")
@@ -155,7 +155,14 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
         let bin = dir.join("node_modules").join(".bin");
         for name in SHADOWABLE_RUNTIMES {
             let path = bin.join(name);
-            if toolchain::is_executable(&path) {
+            let shadow = if toolchain::is_executable(&path) {
+                Some(path)
+            } else if cfg!(windows) {
+                toolchain::find_in_dirs(name, std::iter::once(&bin))
+            } else {
+                None
+            };
+            if let Some(path) = shadow {
                 return Err(GitxError::NpmResolution(format!(
                     "refusing to run npm exec here: {} would replace `{name}` for the tool, because npm puts node_modules/.bin of this directory and every parent first on PATH; run from another directory or remove it",
                     terminal_safe(&path.display().to_string())
@@ -167,7 +174,7 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
 }
 
 fn npm_query(dir: &Path, args: &[&str]) -> Result<Option<String>> {
-    let output = Command::new("npm")
+    let output = toolchain::command("npm")?
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -236,7 +243,7 @@ pub(super) fn run_with_pnpm(
     let project = backend_cache.join("pnpm-project");
     paths.ensure_managed_dir(&project)?;
     let registry = format!("{}/", resolution_registry()?);
-    let mut command = Command::new("pnpm");
+    let mut command = toolchain::command("pnpm")?;
     command
         .arg("--dir")
         .arg(&project)
