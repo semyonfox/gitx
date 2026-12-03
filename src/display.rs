@@ -1,8 +1,10 @@
 use std::{
     env,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     sync::atomic::{AtomicU8, Ordering},
 };
+
+use crate::error::{GitxError, Result};
 
 /// Output colour policy selected by the root CLI flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +104,30 @@ fn color_enabled(is_terminal: bool) -> bool {
     }
 }
 
+/// Write to stdout. A closed pipe, as in `gitx list | head -1`, means the
+/// reader already has what it wanted, so it is not an error.
+pub(crate) fn write_stdout(text: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result.map_err(|source| GitxError::Io {
+            context: "writing to standard output".to_string(),
+            source,
+        }),
+    }
+}
+
+/// `println!` that goes through [`write_stdout`] and returns its result.
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        $crate::display::write_stdout(&format!("{}\n", format_args!($($arg)*)))
+    };
+}
+pub(crate) use outln;
+
 pub(crate) fn terminal_safe(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
 
@@ -110,7 +136,7 @@ pub(crate) fn terminal_safe(value: &str) -> String {
             '\n' => output.push_str("\\n"),
             '\r' => output.push_str("\\r"),
             '\t' => output.push_str("\\t"),
-            character if character.is_control() => {
+            character if is_hidden_char(character) => {
                 output.push_str(&format!("\\u{{{:x}}}", u32::from(character)));
             }
             character => output.push(character),
@@ -118,6 +144,37 @@ pub(crate) fn terminal_safe(value: &str) -> String {
     }
 
     output
+}
+
+/// Control characters, plus Unicode format characters such as bidi
+/// overrides and zero-width joiners, which change how text reads without
+/// showing up themselves.
+pub(crate) fn is_hidden_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            u32::from(character),
+            0x00AD
+                | 0x0600..=0x0605
+                | 0x061C
+                | 0x06DD
+                | 0x070F
+                | 0x0890..=0x0891
+                | 0x08E2
+                | 0x180E
+                | 0x200B..=0x200F
+                | 0x202A..=0x202E
+                | 0x2060..=0x2064
+                | 0x2066..=0x206F
+                | 0xFEFF
+                | 0xFFF9..=0xFFFB
+                | 0x110BD
+                | 0x110CD
+                | 0x13430..=0x1343F
+                | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A
+                | 0xE0001
+                | 0xE0020..=0xE007F
+        )
 }
 
 /// Render one value as a copyable argument for POSIX shells. Plain package
@@ -143,6 +200,10 @@ mod tests {
     #[test]
     fn escapes_terminal_control_characters() {
         assert_eq!(terminal_safe("safe\n\u{1b}[31m"), "safe\\n\\u{1b}[31m");
+        assert_eq!(
+            terminal_safe("admin\u{202e}txt.exe\u{200b}"),
+            "admin\\u{202e}txt.exe\\u{200b}"
+        );
     }
 
     #[test]

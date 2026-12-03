@@ -167,14 +167,14 @@ impl RemoteProvider {
         }
     }
 
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+    fn search(&self, query: &str) -> Result<Vec<CatalogCandidate>> {
         match self {
-            Self::Npm => catalog_providers::npm_candidates(query, limit),
-            Self::Bun(profile) => catalog_providers::bun_candidates(profile, query, limit),
-            Self::Github => catalog_providers::github_candidates(query, limit),
-            Self::Gitlab => catalog_providers::gitlab_candidates(query, limit),
-            Self::Codeberg => catalog_providers::codeberg_candidates(query, limit),
-            Self::Aur(host) => catalog_providers::aur_candidates(host, query, limit),
+            Self::Npm => catalog_providers::npm_candidates(query),
+            Self::Bun(profile) => catalog_providers::bun_candidates(profile, query),
+            Self::Github => catalog_providers::github_candidates(query),
+            Self::Gitlab => catalog_providers::gitlab_candidates(query),
+            Self::Codeberg => catalog_providers::codeberg_candidates(query),
+            Self::Aur(host) => catalog_providers::aur_candidates(host, query),
         }
     }
 }
@@ -342,21 +342,20 @@ fn collect_candidates(
 
     if sources.contains(&SearchSource::Installed) {
         report::detail("Searching GitX managed installs");
-        candidates.extend(installed_candidates(&request.query, request.limit)?);
+        candidates.extend(installed_candidates(&request.query)?);
     }
     if sources.contains(&SearchSource::Project) {
         report::detail("Searching the project command directory");
         candidates.extend(project_candidates(
             &request.project,
             &request.query,
-            request.limit,
             notes,
             explicit,
         )?);
     }
     if sources.contains(&SearchSource::Cache) {
         report::detail("Searching the GitX exact-version cache");
-        candidates.extend(cache_candidates(&request.query, request.limit)?);
+        candidates.extend(cache_candidates(&request.query)?);
     }
     let device_providers: Vec<_> = sources
         .iter()
@@ -374,7 +373,6 @@ fn collect_candidates(
         device_providers,
         host,
         &request.query,
-        request.limit,
         request.offline || request.device_only || device_source_selected,
         explicit,
         notes,
@@ -387,7 +385,6 @@ fn collect_candidates(
         candidates.extend(catalog_config::search(
             &request.catalogs,
             &request.query,
-            request.limit,
             request.offline || request.device_only || device_source_selected,
         )?);
     }
@@ -436,7 +433,6 @@ fn collect_candidates(
     candidates.extend(query_remote_providers(
         providers,
         &request.query,
-        request.limit,
         explicit,
         notes,
     )?);
@@ -448,7 +444,6 @@ fn query_device_providers(
     providers: Vec<(SearchSource, DeviceProvider)>,
     host: &HostPlatform,
     query: &str,
-    limit: usize,
     local_only: bool,
     explicit: bool,
     notes: &mut Vec<String>,
@@ -465,7 +460,7 @@ fn query_device_providers(
                 report::detail(format!("Starting {} local catalog", source.label()));
                 (
                     source,
-                    thread::spawn(move || provider.search(&host, &query, limit, local_only)),
+                    thread::spawn(move || provider.search(&host, &query, local_only)),
                 )
             })
             .collect();
@@ -557,7 +552,6 @@ fn remote_providers(
 fn query_remote_providers(
     providers: Vec<RemoteProvider>,
     query: &str,
-    limit: usize,
     explicit: bool,
     notes: &mut Vec<String>,
 ) -> Result<Vec<CatalogCandidate>> {
@@ -571,10 +565,7 @@ fn query_remote_providers(
                 let query = query.to_string();
                 let source = provider.source();
                 report::step(format!("Querying {}", source.label()));
-                (
-                    source,
-                    thread::spawn(move || provider.search(&query, limit)),
-                )
+                (source, thread::spawn(move || provider.search(&query)))
             })
             .collect();
 
@@ -611,7 +602,7 @@ fn query_remote_providers(
     Ok(candidates)
 }
 
-fn installed_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let runtime_compatibility = if cfg!(unix) {
         Compatibility::compatible("managed GitX shims are supported on this host", Vec::new())
     } else {
@@ -622,7 +613,7 @@ fn installed_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidat
         )
     };
 
-    install::search(query, limit).map(|matches| {
+    install::search(query).map(|matches| {
         matches
             .into_iter()
             .map(|tool| {
@@ -679,8 +670,8 @@ fn installed_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidat
     })
 }
 
-fn cache_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    npm::search_cached(query, limit).map(|matches| {
+fn cache_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
+    npm::search_cached(query).map(|matches| {
         matches
             .into_iter()
             .map(|package| {
@@ -721,7 +712,6 @@ fn cache_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> 
 fn project_candidates(
     project: &Path,
     query: &str,
-    limit: usize,
     notes: &mut Vec<String>,
     required: bool,
 ) -> Result<Vec<CatalogCandidate>> {
@@ -797,7 +787,6 @@ fn project_candidates(
         });
     }
     candidates.sort_by(|left, right| left.name.cmp(&right.name));
-    candidates.truncate(limit);
     Ok(candidates)
 }
 

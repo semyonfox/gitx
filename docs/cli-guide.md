@@ -104,8 +104,10 @@ gitx exec prettier@3.6.2 --preview
 gitx exec prettier@3.6.2 --yes -- --check README.md
 ```
 
-For a remote repo, GitX resolves the ref to a commit before it runs. A local
-directory runs in place. `run` is for a repo-defined command. `exec` is for an
+For a remote repo, GitX resolves the ref to a commit before it runs. To pin a
+commit yourself, use the full 40-character hash after `#`. Short hashes are
+refused. A local directory runs in place, and a path needs to start with `./`,
+`../` or `/` so a bare name is never mistaken for a folder. `run` is for a repo-defined command. `exec` is for an
 npm package binary.
 
 ## `inspect`
@@ -280,6 +282,12 @@ shim itself passes `--yes`, which only replays that consent: the pin cannot
 change without `gitx update`. `update` prints the preflight for the new pin and
 asks the same way whenever the pin changes. A metadata-only change or a shim
 repair keeps the existing pin and does not ask.
+
+The shim calls the `gitx` that wrote it by its absolute path. The name `gitx`
+is reserved. When the repo or package picks a name that already runs something
+on your `PATH`, such as `git`, install refuses and asks for `--as NAME`. Passing
+`--as` with that same name shadows it on purpose. `remove` only deletes a shim
+GitX wrote, and `update` puts back a shim that was deleted.
 
 | Command or option | Meaning |
 | --- | --- |

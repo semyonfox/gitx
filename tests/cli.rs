@@ -164,12 +164,7 @@ fn cache_list_uses_gitx_cache_dir() {
 #[test]
 fn cache_remove_deletes_only_the_requested_package_record() {
     let cache = tempfile::tempdir().unwrap();
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(cache.path());
     let metadata = cache.path().join("npm/metadata/demo.json");
     std::fs::create_dir_all(metadata.parent().unwrap()).unwrap();
     std::fs::write(&metadata, "keep no longer").unwrap();
@@ -387,6 +382,69 @@ fn list_uses_gitx_home() {
 }
 
 #[test]
+fn a_corrupt_record_is_skipped_beside_a_healthy_one() {
+    let home = tempfile::tempdir().unwrap();
+    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
+    std::fs::write(home.path().join("installed/broken.json"), "{ not json").unwrap();
+    let gitx = |args: &[&str]| {
+        let mut command = Command::cargo_bin("gitx").unwrap();
+        command.env("GITX_HOME", home.path()).args(args);
+        command
+    };
+
+    gitx(&["list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("demo-tool"))
+        .stderr(predicate::str::contains("skipping install record"));
+    gitx(&[
+        "search",
+        "demo",
+        "--source",
+        "installed",
+        "--format",
+        "json",
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("\"demo-tool\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_and_update_only_touch_shims_gitx_wrote() {
+    let cache = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    seed_cached_package(cache.path(), "demo", "1.2.3", HELLO_INTEGRITY);
+    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
+    let shim = home.path().join("bin/demo-tool");
+    let gitx = |args: &[&str]| {
+        let mut command = Command::cargo_bin("gitx").unwrap();
+        command
+            .env("GITX_CACHE_DIR", cache.path())
+            .env("GITX_HOME", home.path())
+            .args(args);
+        command
+    };
+
+    // a deleted shim is put back by update
+    std::fs::remove_file(&shim).unwrap();
+    gitx(&["update", "demo-tool"]).assert().success();
+    assert!(shim.is_file());
+
+    // a file gitx did not write survives remove
+    std::fs::write(&shim, "#!/bin/sh\necho mine\n").unwrap();
+    gitx(&["remove", "demo-tool"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("GitX did not write it"));
+    assert_eq!(
+        std::fs::read_to_string(&shim).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+}
+
+#[test]
 fn remove_missing_tool_fails_cleanly() {
     let home = tempfile::tempdir().unwrap();
     let mut command = Command::cargo_bin("gitx").unwrap();
@@ -455,12 +513,7 @@ fn cache_clear_refuses_an_unmarked_directory() {
 #[test]
 fn cache_clear_removes_a_marked_gitx_cache() {
     let temp = tempfile::tempdir().unwrap();
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", temp.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(temp.path());
     let mut command = Command::cargo_bin("gitx").unwrap();
 
     command
@@ -573,12 +626,7 @@ fn installed_search_uses_record_metadata_for_matching_and_details() {
 fn search_cache_scope_uses_only_local_exact_version_records() {
     let cache = tempfile::tempdir().unwrap();
     seed_cached_package(cache.path(), "demo", "1.2.3", HELLO_INTEGRITY);
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(cache.path());
     let mut command = Command::cargo_bin("gitx").unwrap();
 
     command
@@ -626,15 +674,46 @@ fn search_project_scope_finds_local_node_bins_without_network_access() {
 }
 
 #[test]
+fn search_ranks_an_exact_match_that_sorts_after_the_limit() {
+    let project = tempfile::tempdir().unwrap();
+    let bins = project.path().join("node_modules/.bin");
+    std::fs::create_dir_all(&bins).unwrap();
+    for name in ["a-demo", "b-demo", "c-demo", "demo"] {
+        std::fs::write(bins.join(name), "#!/bin/sh\nexit 0\n").unwrap();
+    }
+
+    let output = Command::cargo_bin("gitx")
+        .unwrap()
+        .args([
+            "search",
+            "demo",
+            "--source",
+            "project",
+            "--project",
+            project.path().to_str().unwrap(),
+            "--limit",
+            "1",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let names: Vec<_> = response["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["demo"]);
+}
+
+#[test]
 fn search_color_modes_keep_structured_output_script_safe() {
     let cache = tempfile::tempdir().unwrap();
     seed_cached_package(cache.path(), "demo", "1.2.3", HELLO_INTEGRITY);
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(cache.path());
 
     Command::cargo_bin("gitx")
         .unwrap()
@@ -664,12 +743,7 @@ fn search_color_modes_keep_structured_output_script_safe() {
 fn search_json_is_never_colored() {
     let cache = tempfile::tempdir().unwrap();
     seed_cached_package(cache.path(), "demo", "1.2.3", HELLO_INTEGRITY);
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(cache.path());
 
     let output = Command::cargo_bin("gitx")
         .unwrap()
@@ -713,12 +787,7 @@ fn search_details_and_json_expose_metadata_without_network_access() {
     record["metadata"]["license"] = serde_json::json!("MIT");
     record["metadata"]["engines"] = serde_json::json!({"node": ">=20"});
     std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
-    Command::cargo_bin("gitx")
-        .unwrap()
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "list"])
-        .assert()
-        .success();
+    mark_cache(cache.path());
 
     Command::cargo_bin("gitx")
         .unwrap()
@@ -1249,9 +1318,18 @@ fn installed_shim_forwards_arguments_to_the_pinned_target() {
     let cache = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     seed_cached_package(cache.path(), "demo", "1.2.3", HELLO_INTEGRITY);
+    // install with a copy of gitx, then swap the copy for a recorder: the shim
+    // has to call the gitx that wrote it, not whatever `gitx` is on PATH
+    let gitx_dir = tempfile::tempdir().unwrap();
+    let gitx = gitx_dir.path().join("gitx");
+    // a hard link, because exec of a freshly copied binary races with other
+    // tests forking (ETXTBSY)
+    let built = assert_cmd::cargo::cargo_bin("gitx");
+    if std::fs::hard_link(&built, &gitx).is_err() {
+        std::fs::copy(&built, &gitx).unwrap();
+    }
 
-    let mut install = Command::cargo_bin("gitx").unwrap();
-    install
+    Command::new(&gitx)
         .env("GITX_CACHE_DIR", cache.path())
         .env("GITX_HOME", home.path())
         .args(["install", "demo@1.2.3"])
@@ -1259,29 +1337,13 @@ fn installed_shim_forwards_arguments_to_the_pinned_target() {
         .success()
         .stdout(predicate::str::contains("Pinned: npm:demo@1.2.3"));
 
-    let fake_bin = tempfile::tempdir().unwrap();
-    let fake_gitx = fake_bin.path().join("gitx");
-    std::fs::write(
-        &fake_gitx,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake_gitx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_file(&gitx).unwrap();
+    std::fs::write(&gitx, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n").unwrap();
+    std::fs::set_permissions(&gitx, std::fs::Permissions::from_mode(0o755)).unwrap();
     let capture = home.path().join("captured-args");
-    let path = std::env::join_paths(
-        std::iter::once(fake_bin.path().to_path_buf()).chain(
-            std::env::var_os("PATH")
-                .as_deref()
-                .map(std::env::split_paths)
-                .into_iter()
-                .flatten(),
-        ),
-    )
-    .unwrap();
 
     let status = std::process::Command::new(home.path().join("bin/demo"))
         .args(["hello", "two words"])
-        .env("PATH", path)
         .env("CAPTURE", &capture)
         .status()
         .unwrap();
@@ -1354,6 +1416,40 @@ fn git_install_with_warnings_needs_consent_before_writing() {
     assert!(home.path().join("bin/warned-tool").is_file());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
+    let repo = tempfile::tempdir().unwrap();
+    let remote = git_tool_remote(
+        repo.path(),
+        "schema = 1\nname = \"tagged-tool\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
+        "run.sh",
+        "echo tagged\n",
+    );
+    // the tagged commit stops being a branch tip, so a protocol v0 server
+    // refuses to send it by hash and gitx has to fetch the tag instead
+    let work = repo.path().join("work");
+    git(&work, &["tag", "--annotate", "v1", "--message", "v1"]);
+    std::fs::write(work.join("run.sh"), "echo moved on\n").unwrap();
+    git(&work, &["commit", "--quiet", "--all", "--message", "next"]);
+    git(
+        &work,
+        &["push", "--quiet", "--tags", "../remote.git", "main"],
+    );
+    let cache = tempfile::tempdir().unwrap();
+
+    Command::cargo_bin("gitx")
+        .unwrap()
+        .env("GITX_CACHE_DIR", cache.path())
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "protocol.version")
+        .env("GIT_CONFIG_VALUE_0", "0")
+        .args(["run", "--yes", &format!("{remote}@v1")])
+        .assert()
+        .success()
+        .stdout("tagged\n");
+}
+
 #[test]
 fn install_rejects_an_invalid_custom_name_before_source_resolution() {
     let mut command = Command::cargo_bin("gitx").unwrap();
@@ -1417,7 +1513,7 @@ fn update_replaces_the_pin_and_preserves_the_installed_name() {
     assert!(
         std::fs::read_to_string(home.path().join("bin/demo-tool"))
             .unwrap()
-            .contains("gitx exec 'demo@1.2.3' --yes")
+            .contains(" exec 'demo@1.2.3' --yes")
     );
 }
 
@@ -1771,38 +1867,28 @@ fn serve_json_once(body: String) -> (String, thread::JoinHandle<()>) {
 fn git_tool_remote(dir: &std::path::Path, manifest: &str, entry: &str, body: &str) -> String {
     let work = dir.join("work");
     let remote = dir.join("remote.git");
-    let git = |cwd: &std::path::Path, args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .current_dir(cwd)
-            .args(args)
-            .output()
-            .expect("git must be installed for git-backed tests");
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
     std::fs::create_dir_all(&work).unwrap();
     git(&work, &["init", "--quiet", "--initial-branch=main"]);
     std::fs::write(work.join("gitx.toml"), manifest).unwrap();
     std::fs::write(work.join(entry), body).unwrap();
     git(&work, &["add", "."]);
-    git(
-        &work,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "--quiet",
-            "-m",
-            "init",
-        ],
-    );
+    git(&work, &["commit", "--quiet", "-m", "init"]);
     git(dir, &["clone", "--quiet", "--bare", "work", "remote.git"]);
     format!("file://{}", remote.display())
+}
+
+fn git(cwd: &std::path::Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .current_dir(cwd)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .expect("git must be installed for git-backed tests");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// A canned registry: one response per connection, 404 for unknown paths,
@@ -1848,6 +1934,11 @@ fn serve_registry(
     });
 
     (format!("http://{address}"), handle)
+}
+
+/// Claim a directory as a GitX cache the way gitx does on its first write.
+fn mark_cache(cache: &std::path::Path) {
+    std::fs::write(cache.join(".gitx-cache-v1"), "gitx-cache-v1\n").unwrap();
 }
 
 fn seed_cached_package(cache: &std::path::Path, package: &str, version: &str, integrity: &str) {
@@ -1904,7 +1995,8 @@ fn seed_installed_npm_tool(home: &std::path::Path, name: &str, source: &str, pin
     std::fs::write(
         bins.join(name),
         format!(
-            "#!/bin/sh\n# generated by gitx install; do not edit\nexec gitx exec '{}' --yes -- \"$@\"\n",
+            "#!/bin/sh\n# generated by gitx install; do not edit\nexec '{}' exec '{}' --yes -- \"$@\"\n",
+            assert_cmd::cargo::cargo_bin("gitx").display(),
             pinned.trim_start_matches("npm:")
         ),
     )

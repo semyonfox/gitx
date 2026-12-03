@@ -51,18 +51,17 @@ impl DeviceProvider {
         self,
         host: &HostPlatform,
         query: &str,
-        limit: usize,
         local_only: bool,
     ) -> Result<Vec<CatalogCandidate>> {
         match self {
-            Self::System => system_candidates(host, query, limit),
-            Self::AptCache => apt_cache_candidates(host, query, limit),
-            Self::PacmanCache => pacman_cache_candidates(host, query, limit),
-            Self::Flatpak => flatpak_candidates(host, query, limit, local_only),
-            Self::Snap => snap_candidates(query, limit),
-            Self::Cargo => cargo_candidates(query, limit),
-            Self::Python => python_candidates(query, limit),
-            Self::NpmGlobal => npm_global_candidates(query, limit),
+            Self::System => system_candidates(host, query),
+            Self::AptCache => apt_cache_candidates(host, query),
+            Self::PacmanCache => pacman_cache_candidates(host, query),
+            Self::Flatpak => flatpak_candidates(host, query, local_only),
+            Self::Snap => snap_candidates(query),
+            Self::Cargo => cargo_candidates(query),
+            Self::Python => python_candidates(query),
+            Self::NpmGlobal => npm_global_candidates(query),
         }
     }
 }
@@ -95,11 +94,7 @@ fn system_catalog_kind(host: &HostPlatform) -> Option<SystemCatalogKind> {
     None
 }
 
-fn system_candidates(
-    host: &HostPlatform,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+fn system_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
     let kind = system_catalog_kind(host).ok_or_else(|| {
         GitxError::Message(
             "no supported local system package database was found for this host".to_string(),
@@ -116,11 +111,11 @@ fn system_candidates(
                 ],
                 "reading the local dpkg status database",
             )?;
-            Ok(parse_dpkg_packages(&output, query, limit))
+            Ok(parse_dpkg_packages(&output, query))
         }
         SystemCatalogKind::Pacman => {
             let output = run_command("pacman", ["-Q"], "reading the local pacman database")?;
-            Ok(parse_pacman_packages(&output, query, limit))
+            Ok(parse_pacman_packages(&output, query))
         }
         SystemCatalogKind::Rpm => {
             let output = run_command(
@@ -132,11 +127,11 @@ fn system_candidates(
                 ],
                 "reading the local RPM database",
             )?;
-            Ok(parse_rpm_packages(&output, query, limit))
+            Ok(parse_rpm_packages(&output, query))
         }
         SystemCatalogKind::Brew => {
             let output = run_command("brew", ["list", "--versions"], "reading Homebrew installs")?;
-            Ok(parse_brew_packages(&output, query, limit))
+            Ok(parse_brew_packages(&output, query))
         }
         SystemCatalogKind::Chocolatey => {
             let output = run_command(
@@ -144,16 +139,12 @@ fn system_candidates(
                 ["list", "--local-only", "--limit-output", "--no-color"],
                 "reading Chocolatey installs",
             )?;
-            Ok(parse_chocolatey_packages(&output, query, limit))
+            Ok(parse_chocolatey_packages(&output, query))
         }
     }
 }
 
-fn apt_cache_candidates(
-    host: &HostPlatform,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+fn apt_cache_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
     if host.os != "linux" {
         return Err(GitxError::Message(
             "the apt source is available only on Linux hosts".to_string(),
@@ -169,7 +160,7 @@ fn apt_cache_candidates(
         ["--no-generate", "search", "--names-only", pattern.as_str()],
         "searching local APT package lists",
     )?;
-    let found = parse_apt_search(&search, limit);
+    let found = parse_apt_search(&search);
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -219,11 +210,7 @@ fn apt_cache_candidates(
         .collect())
 }
 
-fn pacman_cache_candidates(
-    host: &HostPlatform,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+fn pacman_cache_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
     if host.os != "linux" {
         return Err(GitxError::Message(
             "the pacman source is available only on Linux hosts".to_string(),
@@ -238,21 +225,20 @@ fn pacman_cache_candidates(
         ["-Ss", pattern.as_str()],
         "searching local pacman sync databases",
     )?;
-    Ok(parse_pacman_sync_packages(&output, limit))
+    Ok(parse_pacman_sync_packages(&output))
 }
 
-fn snap_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+fn snap_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     if !toolchain::exists_on_path("snap") {
         return Err(GitxError::MissingToolchain("snap".to_string()));
     }
     let output = run_command("snap", ["list"], "reading installed Snap packages")?;
-    Ok(parse_snap_packages(&output, query, limit))
+    Ok(parse_snap_packages(&output, query))
 }
 
 fn flatpak_candidates(
     host: &HostPlatform,
     query: &str,
-    limit: usize,
     local_only: bool,
 ) -> Result<Vec<CatalogCandidate>> {
     if !toolchain::exists_on_path("flatpak") {
@@ -288,7 +274,7 @@ fn flatpak_candidates(
         Ok(installed) => {
             read_a_view = true;
             candidates.extend(
-                parse_flatpak_rows(&installed, query, limit)
+                parse_flatpak_rows(&installed, query)
                     .into_iter()
                     .map(|app| flatpak_candidate(host, app, true)),
             );
@@ -303,14 +289,11 @@ fn flatpak_candidates(
     match cached {
         Some(Ok(cached)) => {
             read_a_view = true;
-            let remaining = limit.saturating_sub(candidates.len());
-            if remaining > 0 {
-                candidates.extend(
-                    parse_flatpak_rows(&cached, query, remaining)
-                        .into_iter()
-                        .map(|app| flatpak_candidate(host, app, false)),
-                );
-            }
+            candidates.extend(
+                parse_flatpak_rows(&cached, query)
+                    .into_iter()
+                    .map(|app| flatpak_candidate(host, app, false)),
+            );
         }
         Some(Err(error)) if !read_a_view => return Err(first_error.unwrap_or(error)),
         Some(Err(_)) | None => {}
@@ -322,15 +305,15 @@ fn flatpak_candidates(
     }
 }
 
-fn cargo_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+fn cargo_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     if !toolchain::exists_on_path("cargo") {
         return Err(GitxError::MissingToolchain("cargo".to_string()));
     }
     let output = run_command("cargo", ["install", "--list"], "reading Cargo installs")?;
-    Ok(parse_cargo_installs(&output, query, limit))
+    Ok(parse_cargo_installs(&output, query))
 }
 
-fn python_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+fn python_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let python = python_program()
         .ok_or_else(|| GitxError::MissingToolchain("python3 or python".to_string()))?;
     let output = run_command(
@@ -344,10 +327,10 @@ fn python_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>>
         ],
         "reading installed Python packages",
     )?;
-    parse_python_packages(&output, python, query, limit)
+    parse_python_packages(&output, python, query)
 }
 
-fn npm_global_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+fn npm_global_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     if !toolchain::exists_on_path("npm") {
         return Err(GitxError::MissingToolchain("npm".to_string()));
     }
@@ -356,7 +339,7 @@ fn npm_global_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandida
         ["ls", "--global", "--depth=0", "--json", "--silent"],
         "reading globally installed npm packages",
     )?;
-    parse_npm_global_packages(&output, query, limit)
+    parse_npm_global_packages(&output, query)
 }
 
 fn python_program() -> Option<&'static str> {
@@ -470,7 +453,7 @@ fn installed_compatibility(manager: &str) -> Compatibility {
     )
 }
 
-fn parse_dpkg_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_dpkg_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .filter_map(|line| {
@@ -507,11 +490,10 @@ fn parse_dpkg_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCa
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
-fn parse_pacman_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_pacman_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .filter_map(|line| {
@@ -539,7 +521,6 @@ fn parse_pacman_packages(output: &str, query: &str, limit: usize) -> Vec<Catalog
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
@@ -564,7 +545,7 @@ fn literal_regex_pattern(query: &str) -> String {
     })
 }
 
-fn parse_pacman_sync_packages(output: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_pacman_sync_packages(output: &str) -> Vec<CatalogCandidate> {
     let mut packages = Vec::<PacmanSyncPackage>::new();
     let mut current = None::<PacmanSyncPackage>;
     for line in output.lines() {
@@ -603,7 +584,6 @@ fn parse_pacman_sync_packages(output: &str, limit: usize) -> Vec<CatalogCandidat
 
     packages
         .into_iter()
-        .take(limit)
         .map(|package| {
             let mut information = BTreeMap::new();
             information.insert("Manager".to_string(), "pacman".to_string());
@@ -637,7 +617,7 @@ fn parse_pacman_sync_packages(output: &str, limit: usize) -> Vec<CatalogCandidat
         .collect()
 }
 
-fn parse_snap_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_snap_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .skip(1)
@@ -666,11 +646,10 @@ fn parse_snap_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCa
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
-fn parse_rpm_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_rpm_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .filter_map(|line| {
@@ -707,11 +686,10 @@ fn parse_rpm_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCan
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
-fn parse_brew_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_brew_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .filter_map(|line| {
@@ -739,11 +717,10 @@ fn parse_brew_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCa
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
-fn parse_chocolatey_packages(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_chocolatey_packages(output: &str, query: &str) -> Vec<CatalogCandidate> {
     output
         .lines()
         .filter_map(|line| {
@@ -771,7 +748,6 @@ fn parse_chocolatey_packages(output: &str, query: &str, limit: usize) -> Vec<Cat
                 }
             })
         })
-        .take(limit)
         .collect()
 }
 
@@ -781,7 +757,7 @@ struct AptSearchEntry {
     description: Option<String>,
 }
 
-fn parse_apt_search(output: &str, limit: usize) -> Vec<AptSearchEntry> {
+fn parse_apt_search(output: &str) -> Vec<AptSearchEntry> {
     output
         .lines()
         .filter_map(|line| {
@@ -798,7 +774,6 @@ fn parse_apt_search(output: &str, limit: usize) -> Vec<AptSearchEntry> {
                     .map(str::to_string),
             })
         })
-        .take(limit)
         .collect()
 }
 
@@ -863,7 +838,7 @@ struct FlatpakRow {
     origin: Option<String>,
 }
 
-fn parse_flatpak_rows(output: &str, query: &str, limit: usize) -> Vec<FlatpakRow> {
+fn parse_flatpak_rows(output: &str, query: &str) -> Vec<FlatpakRow> {
     output
         .lines()
         .filter_map(|line| {
@@ -899,7 +874,6 @@ fn parse_flatpak_rows(output: &str, query: &str, limit: usize) -> Vec<FlatpakRow
                 origin: origin.map(str::to_string),
             })
         })
-        .take(limit)
         .collect()
 }
 
@@ -984,7 +958,7 @@ struct CargoInstall {
     binaries: Vec<String>,
 }
 
-fn parse_cargo_installs(output: &str, query: &str, limit: usize) -> Vec<CatalogCandidate> {
+fn parse_cargo_installs(output: &str, query: &str) -> Vec<CatalogCandidate> {
     let mut installs = Vec::new();
     let mut current = None::<CargoInstall>;
     for line in output.lines() {
@@ -1023,7 +997,6 @@ fn parse_cargo_installs(output: &str, query: &str, limit: usize) -> Vec<CatalogC
                 std::iter::once(install.name.clone()).chain(install.binaries.clone()),
             )
         })
-        .take(limit)
         .map(|install| {
             let mut information = BTreeMap::new();
             if !install.binaries.is_empty() {
@@ -1063,12 +1036,7 @@ struct PythonPackage {
     version: String,
 }
 
-fn parse_python_packages(
-    output: &str,
-    python: &str,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+fn parse_python_packages(output: &str, python: &str, query: &str) -> Result<Vec<CatalogCandidate>> {
     let packages: Vec<PythonPackage> =
         serde_json::from_str(output).map_err(|source| GitxError::Json {
             context: "decoding installed Python package list".to_string(),
@@ -1077,7 +1045,6 @@ fn parse_python_packages(
     Ok(packages
         .into_iter()
         .filter(|package| matches_query(query, [package.name.clone()]))
-        .take(limit)
         .map(|package| {
             let mut information = BTreeMap::new();
             information.insert("Interpreter".to_string(), python.to_string());
@@ -1112,11 +1079,7 @@ struct NpmGlobalPackage {
     version: Option<String>,
 }
 
-fn parse_npm_global_packages(
-    output: &str,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+fn parse_npm_global_packages(output: &str, query: &str) -> Result<Vec<CatalogCandidate>> {
     let list: NpmGlobalList = serde_json::from_str(output).map_err(|source| GitxError::Json {
         context: "decoding globally installed npm package list".to_string(),
         source,
@@ -1125,7 +1088,6 @@ fn parse_npm_global_packages(
         .dependencies
         .into_iter()
         .filter(|(name, _)| matches_query(query, [name.clone()]))
-        .take(limit)
         .map(|(name, package)| {
             let mut information = BTreeMap::new();
             information.insert("Manager".to_string(), "npm".to_string());
@@ -1159,8 +1121,7 @@ mod tests {
 
     #[test]
     fn parses_dpkg_status_rows_with_origin_and_description() {
-        let results =
-            parse_dpkg_packages("ripgrep\t14.1.0-1\tfast line-oriented search\n", "grep", 10);
+        let results = parse_dpkg_packages("ripgrep\t14.1.0-1\tfast line-oriented search\n", "grep");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "ripgrep");
         assert_eq!(results[0].origin, "dpkg status database on this device");
@@ -1172,7 +1133,7 @@ mod tests {
 
     #[test]
     fn parses_apt_cache_search_and_control_stanzas() {
-        let found = parse_apt_search("ripgrep - fast search\nripgrep-doc - docs\n", 10);
+        let found = parse_apt_search("ripgrep - fast search\nripgrep-doc - docs\n");
         assert_eq!(found.len(), 2);
         let details = parse_apt_details(
             "Package: ripgrep\nVersion: 14.1.0-1\nHomepage: https://example.test/ripgrep\nDescription: Fast search\n more detail\n\n",
@@ -1191,7 +1152,7 @@ mod tests {
 
     #[test]
     fn parses_flatpak_rows_and_keeps_the_remote() {
-        let rows = parse_flatpak_rows("org.gnome.Builder\t46.2\tIDE\tflathub\n", "builder", 10);
+        let rows = parse_flatpak_rows("org.gnome.Builder\t46.2\tIDE\tflathub\n", "builder");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].origin.as_deref(), Some("flathub"));
     }
@@ -1201,7 +1162,6 @@ mod tests {
         assert_eq!(literal_regex_pattern("tool+test"), "tool\\+test");
         let results = parse_pacman_sync_packages(
             "extra/ripgrep 14.1.0-1 [installed]\n    Recursively searches directories\n",
-            10,
         );
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "ripgrep");
@@ -1216,7 +1176,6 @@ mod tests {
         let results = parse_snap_packages(
             "Name     Version  Rev  Tracking  Publisher  Notes\nhello    2.10     29   latest    canonical  -\n",
             "hello",
-            10,
         );
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].version.as_deref(), Some("2.10"));
@@ -1228,7 +1187,7 @@ mod tests {
 
     #[test]
     fn parses_cargo_installs_and_their_binaries() {
-        let results = parse_cargo_installs("ripgrep v14.1.0:\n    rg\n", "rg", 10);
+        let results = parse_cargo_installs("ripgrep v14.1.0:\n    rg\n", "rg");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "ripgrep");
         assert_eq!(results[0].version.as_deref(), Some("14.1.0"));
@@ -1240,19 +1199,14 @@ mod tests {
 
     #[test]
     fn parses_python_and_npm_json_without_network_data() {
-        let python = parse_python_packages(
-            r#"[{"name":"ruff","version":"0.9.1"}]"#,
-            "python3",
-            "ruff",
-            10,
-        )
-        .unwrap();
+        let python =
+            parse_python_packages(r#"[{"name":"ruff","version":"0.9.1"}]"#, "python3", "ruff")
+                .unwrap();
         assert_eq!(python[0].origin, "python3 environment on this device");
 
         let npm = parse_npm_global_packages(
             r#"{"dependencies":{"prettier":{"version":"3.5.0"}}}"#,
             "prett",
-            10,
         )
         .unwrap();
         assert_eq!(npm[0].version.as_deref(), Some("3.5.0"));

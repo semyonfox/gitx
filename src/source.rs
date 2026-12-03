@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -74,14 +74,27 @@ impl Source {
             return parse_npm(trimmed);
         }
 
+        // a checkout that happens to be named `x.git` is still a local tool,
+        // only a bare repository is a git remote
+        let path = Path::new(trimmed);
+        if path.is_dir()
+            && !is_bare_repository(path)
+            && (looks_like_path(trimmed) || trimmed.ends_with(".git"))
+        {
+            return Ok(Source::Local {
+                raw: trimmed.to_string(),
+                path: path.to_path_buf(),
+            });
+        }
+
         if looks_like_git_url(trimmed) {
             return parse_git_url(trimmed);
         }
 
-        if looks_like_local_path(trimmed) {
+        if looks_like_path(trimmed) {
             return Ok(Source::Local {
                 raw: trimmed.to_string(),
-                path: PathBuf::from(trimmed),
+                path: path.to_path_buf(),
             });
         }
 
@@ -160,7 +173,7 @@ fn parse_github(input: &str) -> Result<Source> {
     let body = input
         .strip_prefix("github:")
         .expect("caller checked github prefix");
-    let (repo_part, reference) = split_github_reference(body);
+    let (repo_part, reference) = split_reference(body, |_| true)?;
     let mut pieces = repo_part.split('/');
     let Some(owner) = pieces.next().filter(|part| !part.is_empty()) else {
         return Err(GitxError::InvalidGithubSource {
@@ -201,7 +214,7 @@ fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
             input: input.to_string(),
         }
     })?;
-    let (path, reference) = split_github_reference(body);
+    let (path, reference) = split_reference(body, |_| true)?;
     let path = path.strip_suffix(".git").unwrap_or(path);
     let segments: Vec<_> = path.split('/').collect();
     if segments.len() < 2
@@ -223,13 +236,40 @@ fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
 }
 
 fn parse_git_url(input: &str) -> Result<Source> {
-    let (remote, reference) = split_git_url_reference(input);
+    // `user@host:path.git` has an `@` too, so only a `.git` remote takes a ref
+    let (remote, reference) = split_reference(input, |remote| remote.ends_with(".git"))?;
 
     Ok(Source::Git {
         raw: input.to_string(),
-        remote: remote.to_string(),
+        remote: canonical_local_remote(remote)?,
         reference,
     })
+}
+
+/// git runs in a scratch directory, so a relative local remote would resolve
+/// against the wrong place. Local paths become absolute `file://` URLs.
+fn canonical_local_remote(remote: &str) -> Result<String> {
+    if remote.contains("://") || (!looks_like_path(remote) && remote.contains(':')) {
+        return Ok(remote.to_string());
+    }
+
+    let absolute = Path::new(remote)
+        .canonicalize()
+        .map_err(|source| GitxError::Io {
+            context: format!("resolving local git remote {remote}"),
+            source,
+        })?;
+    let absolute = absolute.to_str().ok_or_else(|| {
+        GitxError::Message(format!(
+            "local git remote {} is not valid UTF-8",
+            absolute.display()
+        ))
+    })?;
+    Ok(format!("file://{absolute}"))
+}
+
+fn is_bare_repository(path: &Path) -> bool {
+    path.join("HEAD").is_file() && path.join("objects").is_dir()
 }
 
 fn parse_npm(input: &str) -> Result<Source> {
@@ -249,37 +289,44 @@ fn parse_npm(input: &str) -> Result<Source> {
     })
 }
 
-fn split_github_reference(input: &str) -> (&str, Option<RefSpec>) {
-    if let Some((repo, commit)) = input.rsplit_once('#')
-        && !commit.is_empty()
-    {
-        return (repo, Some(RefSpec::Commit(commit.to_string())));
+/// Split a trailing `#commit` or `@ref`. `takes_named_ref` decides whether
+/// the part before an `@` can carry a ref at all.
+fn split_reference(
+    input: &str,
+    takes_named_ref: impl Fn(&str) -> bool,
+) -> Result<(&str, Option<RefSpec>)> {
+    if let Some((rest, commit)) = input.rsplit_once('#') {
+        return Ok((rest, Some(RefSpec::Commit(parse_commit(commit)?))));
     }
 
-    if let Some((repo, reference)) = input.rsplit_once('@')
-        && !reference.is_empty()
+    if let Some((rest, name)) = input.rsplit_once('@')
+        && takes_named_ref(rest)
     {
-        return (repo, Some(RefSpec::Named(reference.to_string())));
+        if name.is_empty() {
+            return Err(GitxError::Message(format!(
+                "`{input}` ends with `@` but names no ref"
+            )));
+        }
+        return Ok((rest, Some(RefSpec::Named(name.to_string()))));
     }
 
-    (input, None)
+    Ok((input, None))
 }
 
-fn split_git_url_reference(input: &str) -> (&str, Option<RefSpec>) {
-    if let Some((remote, commit)) = input.rsplit_once('#')
-        && !commit.is_empty()
+/// Commit pins must be full hashes. A prefix can only be matched against
+/// what is already on disk, which a planted directory could win.
+fn parse_commit(commit: &str) -> Result<String> {
+    if commit.len() == 40
+        && commit
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
     {
-        return (remote, Some(RefSpec::Commit(commit.to_string())));
+        Ok(commit.to_ascii_lowercase())
+    } else {
+        Err(GitxError::Message(format!(
+            "`#{commit}` is not a full commit hash; pin the full 40-character hash"
+        )))
     }
-
-    if let Some((remote, reference)) = input.rsplit_once('@')
-        && !reference.is_empty()
-        && remote.ends_with(".git")
-    {
-        return (remote, Some(RefSpec::Named(reference.to_string())));
-    }
-
-    (input, None)
 }
 
 fn split_npm_package_version(input: &str) -> Option<(&str, Option<&str>)> {
@@ -324,13 +371,13 @@ fn looks_like_git_url(input: &str) -> bool {
         || input.contains(".git#")
 }
 
-fn looks_like_local_path(input: &str) -> bool {
+/// Bare names are package names, never paths in the current directory.
+fn looks_like_path(input: &str) -> bool {
     input.starts_with("./")
         || input.starts_with("../")
         || input.starts_with('/')
         || input == "."
         || input == ".."
-        || PathBuf::from(input).exists()
 }
 
 #[cfg(test)]
@@ -360,10 +407,15 @@ mod tests {
 
     #[test]
     fn parses_github_commit() {
-        let source = Source::parse("github:owner/repo#abc123").unwrap();
+        let commit = "AbC1234567".repeat(4);
+        let source = Source::parse(&format!("github:owner/repo#{commit}")).unwrap();
 
-        assert_eq!(source.resolved_commit(), Some("abc123"));
+        assert_eq!(
+            source.resolved_commit(),
+            Some(commit.to_lowercase().as_str())
+        );
         assert_eq!(source.requested_ref(), None);
+        assert!(Source::parse("github:owner/repo#abc1234").is_err());
     }
 
     #[test]
@@ -405,11 +457,45 @@ mod tests {
         );
         assert_eq!(gitlab.requested_ref(), Some("main"));
 
-        let codeberg = Source::parse("codeberg:owner/tool#abc1234").unwrap();
+        let commit = "a".repeat(40);
+        let codeberg = Source::parse(&format!("codeberg:owner/tool#{commit}")).unwrap();
         assert_eq!(
             codeberg.resolved_remote(),
             Some("https://codeberg.org/owner/tool.git")
         );
-        assert_eq!(codeberg.resolved_commit(), Some("abc1234"));
+        assert_eq!(codeberg.resolved_commit(), Some(commit.as_str()));
+    }
+
+    #[test]
+    fn empty_refs_are_rejected_instead_of_kept_in_the_remote() {
+        for input in [
+            "github:owner/repo@",
+            "github:owner/repo#",
+            "https://example.test/tool.git@",
+            "https://example.test/tool.git#",
+        ] {
+            assert!(Source::parse(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn local_paths_are_resolved_by_shape_and_canonicalised() {
+        let temp = tempfile::tempdir().unwrap();
+        let checkout = temp.path().join("tool.git");
+        std::fs::create_dir(&checkout).unwrap();
+        let bare = temp.path().join("bare.git");
+        std::fs::create_dir_all(bare.join("objects")).unwrap();
+        std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let local = Source::parse(checkout.to_str().unwrap()).unwrap();
+        assert_eq!(local.local_path(), Some(&checkout));
+
+        let remote = Source::parse(&format!("{}@main", bare.display())).unwrap();
+        let canonical = format!("file://{}", bare.canonicalize().unwrap().display());
+        assert_eq!(remote.resolved_remote(), Some(canonical.as_str()));
+        assert_eq!(remote.requested_ref(), Some("main"));
+
+        // a bare name never matches a path in the current directory
+        assert!(Source::parse("src").is_err());
     }
 }

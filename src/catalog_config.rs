@@ -22,7 +22,6 @@ const CATALOG_FILE_LIMIT: u64 = 16 * 1024 * 1024;
 pub fn search(
     requested_ids: &[String],
     query: &str,
-    limit: usize,
     local_only: bool,
 ) -> Result<Vec<CatalogCandidate>> {
     let path = config_path();
@@ -31,10 +30,6 @@ pub fn search(
     let mut candidates = Vec::new();
 
     for catalog in selected {
-        let remaining = limit.saturating_sub(candidates.len());
-        if remaining == 0 {
-            break;
-        }
         if local_only && catalog.kind == CatalogKind::Command {
             return Err(GitxError::Message(format!(
                 "configured catalog `{}` runs a command and cannot be used with --offline or --device; use a kind = \"file\" snapshot for a strict on-device search",
@@ -45,9 +40,7 @@ pub fn search(
             CatalogKind::File => read_catalog_file(catalog, &path)?,
             CatalogKind::Command => run_catalog_command(catalog, query)?,
         };
-        candidates.extend(entries_to_candidates(
-            catalog, &path, data, query, remaining,
-        )?);
+        candidates.extend(entries_to_candidates(catalog, &path, data, query)?);
     }
 
     Ok(candidates)
@@ -334,13 +327,11 @@ fn entries_to_candidates(
     config_path: &Path,
     data: String,
     query: &str,
-    limit: usize,
 ) -> Result<Vec<CatalogCandidate>> {
     let entries = parse_entries(&data, catalog.format, &catalog.id)?;
     entries
         .into_iter()
         .filter(|entry| entry_matches(entry, query))
-        .take(limit)
         .map(|entry| entry_to_candidate(catalog, config_path, entry, query))
         .collect()
 }
@@ -501,7 +492,6 @@ mod tests {
             Path::new("/tmp/catalogs.toml"),
             r#"[{"name":"tool with spaces","version":"1.2.3","description":"internal tool","origin":"snapshot revision abc"}]"#.to_string(),
             "internal",
-            10,
         )
         .unwrap();
         assert_eq!(results.len(), 1);

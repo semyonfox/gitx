@@ -9,8 +9,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cache::{CachePaths, sanitize_key},
-    display::terminal_safe,
+    cache::{CachePaths, home_dir, sanitize_key},
+    display::{is_hidden_char, outln, terminal_safe},
     error::{GitxError, Result},
     git, inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
@@ -18,6 +18,7 @@ use crate::{
     prompt::{self, ConfirmAction},
     report,
     source::Source,
+    toolchain,
 };
 
 #[derive(Debug, Clone)]
@@ -26,18 +27,16 @@ pub struct InstallPaths {
 }
 
 impl InstallPaths {
-    pub fn discover() -> Self {
-        if let Ok(home) = env::var("GITX_HOME") {
-            return Self {
+    pub fn discover() -> Result<Self> {
+        if let Some(home) = env::var_os("GITX_HOME") {
+            return Ok(Self {
                 home: PathBuf::from(home),
-            };
+            });
         }
 
-        let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-
-        Self {
-            home: PathBuf::from(home).join(".gitx"),
-        }
+        Ok(Self {
+            home: home_dir("GITX_HOME")?.join(".gitx"),
+        })
     }
 
     pub fn bin_dir(&self) -> PathBuf {
@@ -240,7 +239,7 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
         ));
     }
 
-    let paths = InstallPaths::discover();
+    let paths = InstallPaths::discover()?;
     paths.ensure_dirs()?;
 
     let source = parse_install_source(input)?;
@@ -265,12 +264,26 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
             record.name
         )));
     }
+    // the repo picked this name, so it must not quietly shadow `git` or `sudo`
+    if name_override.is_none()
+        && let Some(existing) = toolchain::find_on_path(&record.name)
+    {
+        return Err(GitxError::Message(format!(
+            "`{}` already runs {} from PATH; pass --as NAME to pick another command name, or --as {} to shadow it on purpose",
+            terminal_safe(&record.name),
+            terminal_safe(&existing.display().to_string()),
+            terminal_safe(&record.name)
+        )));
+    }
+    let shim = shim_body(&shim_command(&record)?);
+    let record_body = encode_record(&record_path, &record)?;
     print_preflight("GitX install preflight", &record, &shim_path, &warnings);
     prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Install)?;
-    report::step("Writing the managed install record and shim");
-    write_record(&paths, &record)?;
-    if let Err(error) = write_shim(&shim_path, &shim_command(&record)) {
-        let _ = fs::remove_file(&record_path);
+    report::step("Writing the managed install shim and record");
+    // shim first: a record without its shim reads as installed but cannot run
+    write_atomic_new(&shim_path, shim.as_bytes(), true)?;
+    if let Err(error) = write_atomic_new(&record_path, &record_body, false) {
+        let _ = fs::remove_file(&shim_path);
         return Err(error);
     }
 
@@ -326,7 +339,7 @@ fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOutcome> {
     }
 
     validate_tool_name(name)?;
-    let paths = InstallPaths::discover();
+    let paths = InstallPaths::discover()?;
     paths.validate_root()?;
     if !paths.home.exists() {
         return Err(GitxError::Message(format!(
@@ -351,7 +364,10 @@ fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOutcome> {
             previous.name
         )));
     }
-    ensure_regular_file(&shim_path, "installed shim")?;
+    let shim_exists = fs::symlink_metadata(&shim_path).is_ok();
+    if shim_exists {
+        ensure_regular_file(&shim_path, "installed shim")?;
+    }
 
     report::step("Resolving the original source again");
     let source = parse_install_source(&previous.source)?;
@@ -370,38 +386,49 @@ fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOutcome> {
     // that originally used `--as`.
     next.name = previous.name.clone();
     next.source = previous.source.clone();
-    let expected_shim = shim_body(&shim_command(&next));
-    let current_shim = fs::read(&shim_path).map_err(|source| GitxError::Io {
-        context: format!("reading installed shim {}", shim_path.display()),
-        source,
-    })?;
-    #[cfg(unix)]
-    let shim_mode_changed = {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(&shim_path)
-            .map_err(|source| GitxError::Io {
-                context: format!("inspecting installed shim {}", shim_path.display()),
-                source,
-            })?
-            .permissions()
-            .mode()
-            & 0o777
-            != 0o755
+    let expected_shim = shim_body(&shim_command(&next)?);
+    // a deleted shim is out of sync, so update puts it back
+    let shim_changed = if shim_exists {
+        let current_shim = fs::read(&shim_path).map_err(|source| GitxError::Io {
+            context: format!("reading installed shim {}", shim_path.display()),
+            source,
+        })?;
+        #[cfg(unix)]
+        let shim_mode_changed = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::metadata(&shim_path)
+                .map_err(|source| GitxError::Io {
+                    context: format!("inspecting installed shim {}", shim_path.display()),
+                    source,
+                })?
+                .permissions()
+                .mode()
+                & 0o777
+                != 0o755
+        };
+        #[cfg(not(unix))]
+        let shim_mode_changed = false;
+        let changed = current_shim.as_slice() != expected_shim.as_bytes() || shim_mode_changed;
+        if changed && !is_generated_shim(&current_shim) {
+            return Err(GitxError::Message(format!(
+                "refusing to replace modified installed shim {}; inspect it before updating",
+                shim_path.display()
+            )));
+        }
+        changed
+    } else {
+        true
     };
-    #[cfg(not(unix))]
-    let shim_mode_changed = false;
-    let shim_changed = current_shim.as_slice() != expected_shim.as_bytes() || shim_mode_changed;
-    if shim_changed && !is_generated_shim(&current_shim) {
-        return Err(GitxError::Message(format!(
-            "refusing to replace modified installed shim {}; inspect it before updating",
-            shim_path.display()
-        )));
-    }
     let mut changes = record_changes(&previous, &next);
     if shim_changed {
         changes.push(UpdateChange {
             field: "Shim".to_string(),
-            current: "out of sync".to_string(),
+            current: if shim_exists {
+                "out of sync"
+            } else {
+                "missing"
+            }
+            .to_string(),
             resolved: "matches resolved pin".to_string(),
         });
     }
@@ -497,10 +524,10 @@ pub fn update_all(check: bool, yes: bool) -> Result<()> {
         ));
     }
 
-    let paths = InstallPaths::discover();
+    let paths = InstallPaths::discover()?;
     paths.validate_root()?;
     if !paths.home.exists() {
-        println!("No tools installed.");
+        outln!("No tools installed.")?;
         return Ok(());
     }
     paths.validate_managed_dirs()?;
@@ -512,7 +539,7 @@ pub fn update_all(check: bool, yes: bool) -> Result<()> {
     names.sort();
 
     if names.is_empty() {
-        println!("No tools installed.");
+        outln!("No tools installed.")?;
         return Ok(());
     }
 
@@ -522,21 +549,21 @@ pub fn update_all(check: bool, yes: bool) -> Result<()> {
         match update_one(name, check, yes) {
             Ok(outcome) => {
                 if !outcome.changed() {
-                    println!("{}: up to date", terminal_safe(name));
+                    outln!("{}: up to date", terminal_safe(name))?;
                 } else if check && outcome.shim_changed && !outcome.pin_changed {
                     let action = if outcome.changes.len() > 1 {
                         "would update metadata and repair shim"
                     } else {
                         "would repair shim"
                     };
-                    println!("{}: {action}", terminal_safe(name));
+                    outln!("{}: {action}", terminal_safe(name))?;
                 } else if check {
-                    println!(
+                    outln!(
                         "{}: would update {} -> {}",
                         terminal_safe(name),
                         terminal_safe(&outcome.current_pin),
                         terminal_safe(&outcome.resolved_pin)
-                    );
+                    )?;
                 } else if outcome.shim_changed && !outcome.pin_changed {
                     updated += 1;
                     let action = if outcome.changes.len() > 1 {
@@ -544,32 +571,32 @@ pub fn update_all(check: bool, yes: bool) -> Result<()> {
                     } else {
                         "repaired shim"
                     };
-                    println!("{}: {action}", terminal_safe(name));
+                    outln!("{}: {action}", terminal_safe(name))?;
                 } else {
                     updated += 1;
-                    println!(
+                    outln!(
                         "{}: updated {} -> {}",
                         terminal_safe(name),
                         terminal_safe(&outcome.current_pin),
                         terminal_safe(&outcome.resolved_pin)
-                    );
+                    )?;
                 }
             }
             Err(error) => {
                 failed += 1;
-                println!(
+                outln!(
                     "{}: failed: {}",
                     terminal_safe(name),
                     crate::render_error(&error)
-                );
+                )?;
             }
         }
     }
 
-    println!(
+    outln!(
         "Summary: {} checked, {updated} updated, {failed} failed",
         names.len()
-    );
+    )?;
 
     if failed > 0 {
         return Err(GitxError::ToolExit {
@@ -582,8 +609,8 @@ pub fn update_all(check: bool, yes: bool) -> Result<()> {
 
 /// Find installed commands by name, pin, or source kind without touching the
 /// network or executing a managed shim.
-pub fn search(query: &str, limit: usize) -> Result<Vec<InstalledToolMatch>> {
-    let paths = InstallPaths::discover();
+pub fn search(query: &str) -> Result<Vec<InstalledToolMatch>> {
+    let paths = InstallPaths::discover()?;
     paths.validate_root()?;
     if !paths.home.exists() {
         return Ok(Vec::new());
@@ -625,19 +652,31 @@ pub fn search(query: &str, limit: usize) -> Result<Vec<InstalledToolMatch>> {
         })
         .collect();
     matches.sort_by(|left, right| left.name.cmp(&right.name));
-    matches.truncate(limit);
     Ok(matches)
 }
 
 pub fn remove(name: &str) -> Result<String> {
     validate_tool_name(name)?;
-    let paths = InstallPaths::discover();
+    let paths = InstallPaths::discover()?;
     paths.validate_root()?;
     if paths.home.exists() {
         paths.validate_managed_dirs()?;
     }
     let shim_path = paths.shim_path(name);
     let record_path = paths.record_path(name);
+    if fs::symlink_metadata(&shim_path).is_ok() {
+        ensure_regular_file(&shim_path, "installed shim")?;
+        let body = fs::read(&shim_path).map_err(|source| GitxError::Io {
+            context: format!("reading installed shim {}", shim_path.display()),
+            source,
+        })?;
+        if !is_generated_shim(&body) {
+            return Err(GitxError::Message(format!(
+                "refusing to remove {} because GitX did not write it",
+                shim_path.display()
+            )));
+        }
+    }
     let mut removed = false;
 
     for path in [&shim_path, &record_path] {
@@ -660,7 +699,7 @@ pub fn remove(name: &str) -> Result<String> {
 }
 
 pub fn list() -> Result<String> {
-    let paths = InstallPaths::discover();
+    let paths = InstallPaths::discover()?;
     paths.validate_root()?;
     if paths.home.exists() {
         paths.validate_managed_dirs()?;
@@ -723,7 +762,15 @@ fn read_records(paths: &InstallPaths) -> Result<Vec<InstallRecord>> {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        records.push(read_record(&path)?);
+        // one stray or corrupt file must not hide every other tool
+        match read_record(&path) {
+            Ok(record) => records.push(record),
+            Err(error) => eprintln!(
+                "note: skipping install record {}: {}",
+                terminal_safe(&path.display().to_string()),
+                crate::render_error(&error)
+            ),
+        }
     }
 
     Ok(records)
@@ -758,8 +805,8 @@ fn validate_record(record: &InstallRecord) -> Result<()> {
     }
     if record.source.trim().is_empty()
         || record.pinned.trim().is_empty()
-        || record.source.chars().any(char::is_control)
-        || record.pinned.chars().any(char::is_control)
+        || record.source.chars().any(is_hidden_char)
+        || record.pinned.chars().any(is_hidden_char)
     {
         return Err(GitxError::Message(format!(
             "invalid install record for `{}`",
@@ -778,17 +825,15 @@ fn validate_record(record: &InstallRecord) -> Result<()> {
     if optional_text
         .into_iter()
         .flatten()
-        .any(|value| value.chars().any(char::is_control))
+        .any(|value| value.chars().any(is_hidden_char))
         || record
             .binaries
             .iter()
             .chain(record.platforms.iter())
             .chain(record.requirements.iter())
-            .any(|value| value.chars().any(char::is_control))
+            .any(|value| value.chars().any(is_hidden_char))
         || record.metadata.iter().any(|(key, value)| {
-            key.is_empty()
-                || key.chars().any(char::is_control)
-                || value.chars().any(char::is_control)
+            key.is_empty() || key.chars().any(is_hidden_char) || value.chars().any(is_hidden_char)
         })
     {
         return Err(GitxError::Message(format!(
@@ -1005,7 +1050,7 @@ fn install_npm(raw: &str) -> Result<ResolvedInstall> {
 }
 
 fn install_git(source: &Source) -> Result<ResolvedInstall> {
-    let cache_paths = CachePaths::discover();
+    let cache_paths = CachePaths::discover()?;
     cache_paths.ensure_base_dirs()?;
 
     let checkout = git::checkout_source(&cache_paths, source)?;
@@ -1101,17 +1146,30 @@ fn parse_install_source(input: &str) -> Result<Source> {
     }
 }
 
-fn shim_command(record: &InstallRecord) -> String {
-    match record.kind.as_str() {
+/// The shim calls this gitx by absolute path, so it cannot recurse into
+/// itself or into another `gitx` earlier on PATH.
+fn shim_command(record: &InstallRecord) -> Result<String> {
+    let gitx = env::current_exe().map_err(|source| GitxError::Io {
+        context: "finding the gitx executable for the shim".to_string(),
+        source,
+    })?;
+    let gitx = gitx.to_str().ok_or_else(|| {
+        GitxError::Message(format!(
+            "the gitx executable path {} is not valid UTF-8",
+            gitx.display()
+        ))
+    })?;
+    let gitx = shell_quote(gitx);
+    Ok(match record.kind.as_str() {
         "npm" => format!(
-            "exec gitx exec {} --yes -- \"$@\"",
+            "exec {gitx} exec {} --yes -- \"$@\"",
             shell_quote(record.pinned.trim_start_matches("npm:"))
         ),
         _ => format!(
-            "exec gitx run {} --yes -- \"$@\"",
+            "exec {gitx} run {} --yes -- \"$@\"",
             shell_quote(&record.pinned)
         ),
-    }
+    })
 }
 
 fn shell_quote(value: &str) -> String {
@@ -1119,6 +1177,11 @@ fn shell_quote(value: &str) -> String {
 }
 
 fn validate_tool_name(name: &str) -> Result<()> {
+    if name == "gitx" {
+        return Err(GitxError::Message(
+            "`gitx` is reserved for GitX itself; pass --as NAME".to_string(),
+        ));
+    }
     let valid = !name.is_empty()
         && !matches!(name, "." | "..")
         && name.chars().all(|character| {
@@ -1132,17 +1195,6 @@ fn validate_tool_name(name: &str) -> Result<()> {
             "invalid installed tool name `{name}`; expected letters, numbers, `.`, `-`, `_`, `+`, or `=`"
         )))
     }
-}
-
-fn write_shim(path: &Path, command: &str) -> Result<()> {
-    write_atomic_new(path, shim_body(command).as_bytes(), true)
-}
-
-fn write_record(paths: &InstallPaths, record: &InstallRecord) -> Result<()> {
-    let path = paths.record_path(&record.name);
-    let body = encode_record(&path, record)?;
-
-    write_atomic_new(&path, &body, false)
 }
 
 fn replace_record(paths: &InstallPaths, record: &InstallRecord) -> Result<()> {
@@ -1159,7 +1211,7 @@ fn replace_record_and_shim(
     let record_path = paths.record_path(&record.name);
     let shim_path = paths.shim_path(&record.name);
     let record_body = encode_record(&record_path, record)?;
-    let shim_body = shim_body(&shim_command(record));
+    let shim_body = shim_body(&shim_command(record)?);
 
     write_atomic_replace(&record_path, &record_body, false)?;
     if let Err(update_error) = write_atomic_replace(&shim_path, shim_body.as_bytes(), true) {
@@ -1177,6 +1229,8 @@ fn replace_record_and_shim(
 }
 
 fn encode_record(path: &Path, record: &InstallRecord) -> Result<Vec<u8>> {
+    // never write a record that the reader would reject
+    validate_record(record)?;
     serde_json::to_vec_pretty(record).map_err(|source| GitxError::Json {
         context: format!("encoding install record {}", path.display()),
         source,
@@ -1198,7 +1252,9 @@ fn is_generated_shim(body: &[u8]) -> bool {
     let Some(command) = command.strip_suffix(" --yes -- \"$@\"\n") else {
         return false;
     };
-    (command.starts_with("exec gitx run '") || command.starts_with("exec gitx exec '"))
+    // older shims called `gitx` from PATH, newer ones a quoted absolute path
+    command.starts_with("exec ")
+        && (command.contains(" run '") || command.contains(" exec '"))
         && command.ends_with('\'')
         && !command.chars().any(char::is_control)
 }
@@ -1297,7 +1353,7 @@ mod tests {
 
     #[test]
     fn installed_tool_names_cannot_escape_managed_directories() {
-        for invalid in ["", ".", "..", "../tool", "/tmp/tool", "tool/name"] {
+        for invalid in ["", ".", "..", "../tool", "/tmp/tool", "tool/name", "gitx"] {
             assert!(validate_tool_name(invalid).is_err(), "accepted {invalid:?}");
         }
         for valid in ["prettier", "+eslint=js", "tool-1.0"] {

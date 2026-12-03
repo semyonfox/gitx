@@ -121,9 +121,11 @@ struct PackageVersion {
     os: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient_string_list")]
     cpu: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient_object")]
     engines: Option<BTreeMap<String, serde_json::Value>>,
     #[serde(default, deserialize_with = "lenient_string_list")]
     keywords: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient_string_map")]
     scripts: Option<HashMap<String, String>>,
     #[serde(
         default,
@@ -132,10 +134,19 @@ struct PackageVersion {
         skip_serializing_if = "Option::is_none"
     )]
     has_install_script: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_string_map")]
     dependencies: Option<HashMap<String, String>>,
-    #[serde(rename = "optionalDependencies")]
+    #[serde(
+        default,
+        rename = "optionalDependencies",
+        deserialize_with = "lenient_string_map"
+    )]
     optional_dependencies: Option<HashMap<String, String>>,
-    #[serde(rename = "peerDependencies")]
+    #[serde(
+        default,
+        rename = "peerDependencies",
+        deserialize_with = "lenient_string_map"
+    )]
     peer_dependencies: Option<HashMap<String, String>>,
     dist: PackageDist,
 }
@@ -187,6 +198,42 @@ where
                 .filter_map(|item| item.as_str().map(str::to_string))
                 .collect(),
         ),
+        _ => None,
+    })
+}
+
+/// Keep the string entries of an object. npm drops non-string scripts and
+/// dependency specs too, so nothing dropped here would run.
+fn lenient_string_map<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<HashMap<String, String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Object(entries)) => Some(
+            entries
+                .into_iter()
+                .filter_map(|(key, value)| match value {
+                    serde_json::Value::String(text) => Some((key, text)),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+fn lenient_object<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<BTreeMap<String, serde_json::Value>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Object(entries)) => Some(entries.into_iter().collect()),
         _ => None,
     })
 }
@@ -325,8 +372,8 @@ pub fn search_registry_at(
 
 /// Return exact package versions already known to GitX without contacting the
 /// registry. Corrupt or unsafe cache entries are ignored rather than trusted.
-pub fn search_cached(query: &str, limit: usize) -> Result<Vec<PackageSearchMatch>> {
-    let paths = CachePaths::discover();
+pub fn search_cached(query: &str) -> Result<Vec<PackageSearchMatch>> {
+    let paths = CachePaths::discover()?;
     if !paths.has_safe_npm_version_cache()? {
         return Ok(Vec::new());
     }
@@ -417,12 +464,11 @@ pub fn search_cached(query: &str, limit: usize) -> Result<Vec<PackageSearchMatch
             .cmp(&right.name)
             .then_with(|| left.version.cmp(&right.version))
     });
-    matches.truncate(limit);
     Ok(matches)
 }
 
 pub fn run_package(request: PackageRunRequest) -> Result<()> {
-    let paths = CachePaths::discover();
+    let paths = CachePaths::discover()?;
     paths.ensure_base_dirs()?;
 
     let package_specs = package_specs_for_request(&request)?;
@@ -523,7 +569,7 @@ pub struct PackageInspection {
 }
 
 pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
-    let paths = CachePaths::discover();
+    let paths = CachePaths::discover()?;
     paths.ensure_base_dirs()?;
 
     let spec = parse_package_spec(input)?;
@@ -787,14 +833,9 @@ fn read_version_cache(
     version: &str,
 ) -> Result<Option<PackageVersion>> {
     let path = paths.package_version_path(package, version);
-    if !path.exists() {
+    let Some(body) = read_cache_body(&path, "unreadable version")? else {
         return Ok(None);
-    }
-
-    let body = fs::read_to_string(&path).map_err(|source| GitxError::Io {
-        context: format!("reading version cache {}", path.display()),
-        source,
-    })?;
+    };
     let cache = match serde_json::from_str::<PackageVersionCache>(&body) {
         Ok(cache) => cache,
         Err(_) => {
@@ -842,14 +883,9 @@ fn write_version_cache(paths: &CachePaths, version: &PackageVersion) -> Result<(
 
 fn read_tag_cache(paths: &CachePaths, package: &str) -> Result<Option<PackageTagCache>> {
     let path = paths.package_tag_path(package);
-    if !path.exists() {
+    let Some(body) = read_cache_body(&path, "unreadable tag")? else {
         return Ok(None);
-    }
-
-    let body = fs::read_to_string(&path).map_err(|source| GitxError::Io {
-        context: format!("reading tag cache {}", path.display()),
-        source,
-    })?;
+    };
     let cache = match serde_json::from_str::<PackageTagCache>(&body) {
         Ok(cache) => cache,
         Err(_) => {
@@ -935,8 +971,33 @@ fn write_cache_file(path: &Path, body: &[u8], kind: &str) -> Result<()> {
         })
 }
 
+/// A cache entry that cannot be read is a miss, whatever is in the way:
+/// a directory, a dangling symlink or a file without read permission.
+fn read_cache_body(path: &Path, kind: &str) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(body) => Ok(Some(body)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // a dangling symlink reads as missing but still blocks the write
+            if fs::symlink_metadata(path).is_ok() {
+                discard_cache_file(path, kind)?;
+            }
+            Ok(None)
+        }
+        Err(_) => {
+            discard_cache_file(path, kind)?;
+            Ok(None)
+        }
+    }
+}
+
 fn discard_cache_file(path: &Path, kind: &str) -> Result<()> {
-    fs::remove_file(path).map_err(|source| GitxError::Io {
+    let is_dir = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir());
+    let removed = if is_dir {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    removed.map_err(|source| GitxError::Io {
         context: format!("removing {kind} cache {}", path.display()),
         source,
     })
@@ -1779,12 +1840,12 @@ mod tests {
                     "bin": false,
                     "os": "linux",
                     "cpu": ["x64", 7],
-                    "engines": null,
+                    "engines": ["node >=0.4"],
                     "keywords": "one, two",
-                    "scripts": null,
-                    "dependencies": null,
-                    "optionalDependencies": null,
-                    "peerDependencies": null,
+                    "scripts": { "postinstall": "node setup.js", "test": ["not", "a", "string"] },
+                    "dependencies": ["lodash"],
+                    "optionalDependencies": { "fsevents": 1 },
+                    "peerDependencies": "react",
                     "dist": {
                         "tarball": "https://example.com/weird-1.0.0.tgz",
                         "integrity": null,
@@ -1821,6 +1882,14 @@ mod tests {
         let removed_bin = versions.get("1.0.0").unwrap();
         // `bin: false` means "no binaries", not "undecodable metadata"
         assert!(super::bin_names(removed_bin).is_empty());
+        // odd shapes in old versions (lodash, qs, jsdom) keep what is usable
+        let scripts = removed_bin.scripts.as_ref().unwrap();
+        assert_eq!(
+            scripts.get("postinstall").map(String::as_str),
+            Some("node setup.js")
+        );
+        assert!(!scripts.contains_key("test"));
+        assert!(super::engine_requirements(removed_bin).is_empty());
         // a bare-string `os` still expresses a constraint; junk array entries
         // are dropped while valid ones are kept
         assert_eq!(
@@ -1964,6 +2033,14 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
         fs::write(&path, "not json").unwrap();
+        assert!(
+            read_version_cache(&paths, "demo", "1.2.3")
+                .unwrap()
+                .is_none()
+        );
+        assert!(!path.exists());
+
+        fs::create_dir(&path).unwrap();
         assert!(
             read_version_cache(&paths, "demo", "1.2.3")
                 .unwrap()

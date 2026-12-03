@@ -1,4 +1,8 @@
-use std::{env, process::Command};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use crate::display::terminal_safe;
 
@@ -38,22 +42,38 @@ pub fn detect(name: &'static str) -> ToolchainStatus {
 /// Cheap PATH lookup for binaries whose `--version` behavior varies,
 /// such as `sh` and `git`.
 pub fn exists_on_path(name: &str) -> bool {
-    let Some(paths) = env::var_os("PATH") else {
-        return false;
-    };
+    find_on_path(name).is_some()
+}
 
-    env::split_paths(&paths).any(|dir| {
+/// The first executable called `name` on PATH, the one a shell would run.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let paths = env::var_os("PATH")?;
+
+    env::split_paths(&paths).find_map(|dir| {
         let candidate = dir.join(name);
-        if candidate.is_file() {
-            return true;
+        if is_executable(&candidate) {
+            return Some(candidate);
         }
 
         if cfg!(windows) {
-            return dir.join(format!("{name}.exe")).is_file();
+            let candidate = dir.join(format!("{name}.exe"));
+            return is_executable(&candidate).then_some(candidate);
         }
 
-        false
+        None
     })
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 pub fn render_doctor() -> String {

@@ -17,6 +17,9 @@ const GITHUB_API: &str = "https://api.github.com";
 const GITLAB_API: &str = "https://gitlab.com/api/v4";
 const CODEBERG_API: &str = "https://codeberg.org/api/v1";
 const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
+/// How many results to ask each remote for. Larger than any `--limit`, so the
+/// exact match a forge ranks low still reaches gitx's own ranking.
+const REMOTE_PAGE_SIZE: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryProfile {
@@ -134,17 +137,13 @@ fn apply_registry_file(
     Ok(())
 }
 
-pub fn npm_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
-    registry_candidates(npm::DEFAULT_REGISTRY, "npm registry", "npm", query, limit)
+pub fn npm_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
+    registry_candidates(npm::DEFAULT_REGISTRY, "npm registry", "npm", query)
 }
 
-pub fn bun_candidates(
-    profile: &RegistryProfile,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+pub fn bun_candidates(profile: &RegistryProfile, query: &str) -> Result<Vec<CatalogCandidate>> {
     let source = format!("Bun registry ({})", profile.display_url());
-    let mut candidates = registry_candidates(&profile.url, &source, "bunx", query, limit)?;
+    let mut candidates = registry_candidates(&profile.url, &source, "bunx", query)?;
     for candidate in &mut candidates {
         candidate
             .information
@@ -158,7 +157,6 @@ fn registry_candidates(
     source: &str,
     preferred_runner: &str,
     query: &str,
-    limit: usize,
 ) -> Result<Vec<CatalogCandidate>> {
     let available_runners: Vec<_> = ["bunx", "npm", "pnpm"]
         .into_iter()
@@ -186,7 +184,7 @@ fn registry_candidates(
         ))
     };
 
-    npm::search_registry_at(registry, query, limit).map(|matches| {
+    npm::search_registry_at(registry, query, REMOTE_PAGE_SIZE).map(|matches| {
         matches
             .into_iter()
             .map(|package| {
@@ -231,12 +229,12 @@ fn registry_candidates(
     })
 }
 
-pub fn github_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+pub fn github_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string());
     let origin = format!("GitHub API: {}", base.trim_end_matches('/'));
     let url = format!(
-        "{}/search/repositories?q={}&per_page={limit}",
+        "{}/search/repositories?q={}&per_page={REMOTE_PAGE_SIZE}",
         base.trim_end_matches('/'),
         urlencoding::encode(query)
     );
@@ -304,12 +302,12 @@ pub fn github_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandida
         .collect())
 }
 
-pub fn gitlab_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+pub fn gitlab_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string());
     let origin = format!("GitLab API: {}", base.trim_end_matches('/'));
     let url = format!(
-        "{}/projects?search={}&simple=true&per_page={limit}&order_by=star_count&sort=desc",
+        "{}/projects?search={}&simple=true&per_page={REMOTE_PAGE_SIZE}&order_by=star_count&sort=desc",
         base.trim_end_matches('/'),
         urlencoding::encode(query)
     );
@@ -371,12 +369,12 @@ pub fn gitlab_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandida
         .collect())
 }
 
-pub fn codeberg_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandidate>> {
+pub fn codeberg_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string());
     let origin = format!("Codeberg API: {}", base.trim_end_matches('/'));
     let url = format!(
-        "{}/repos/search?q={}&limit={limit}",
+        "{}/repos/search?q={}&limit={REMOTE_PAGE_SIZE}",
         base.trim_end_matches('/'),
         urlencoding::encode(query)
     );
@@ -445,11 +443,7 @@ pub fn codeberg_candidates(query: &str, limit: usize) -> Result<Vec<CatalogCandi
         .collect())
 }
 
-pub fn aur_candidates(
-    host: &HostPlatform,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogCandidate>> {
+pub fn aur_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
     let client = http::search_client()?;
     let base = env::var("GITX_AUR_RPC").unwrap_or_else(|_| AUR_RPC.to_string());
     let origin = format!("AUR RPC: {}", base.trim_end_matches('/'));
@@ -498,7 +492,7 @@ pub fn aur_candidates(
         )
     };
 
-    let mut results: Vec<_> = response
+    let results: Vec<_> = response
         .results
         .into_iter()
         .map(|package| {
@@ -537,7 +531,6 @@ pub fn aur_candidates(
             }
         })
         .collect();
-    results.truncate(limit);
     Ok(results)
 }
 

@@ -25,7 +25,7 @@ storage and the proposed CDN are documented in
 
 ```bash
 gitx run github:owner/repo@v1.0.0 -- --tool-flag
-gitx run github:owner/repo#0123456789abcdef --yes -- --tool-flag
+gitx run github:owner/repo#3f8c2a91d0b7e6f45a1c9d8e2b7f0a6c4e3d1b52 --yes -- --tool-flag
 gitx run ./local-tool --preview
 ```
 

@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
@@ -390,7 +390,7 @@ pub fn run() -> Result<()> {
     let output = execute(cli)?;
 
     if let Some(output) = output {
-        println!("{output}");
+        display::outln!("{output}")?;
     }
 
     Ok(())
@@ -529,8 +529,11 @@ fn execute(cli: Cli) -> Result<Option<String>> {
         }
         Command::Completion(command) => {
             let mut cli = Cli::command();
-            generate(command.shell, &mut cli, "gitx", &mut io::stdout());
-            Ok(None)
+            let mut script = Vec::new();
+            generate(command.shell, &mut cli, "gitx", &mut script);
+            Ok(Some(
+                String::from_utf8_lossy(&script).trim_end().to_string(),
+            ))
         }
     }
 }

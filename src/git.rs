@@ -1,8 +1,9 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -153,109 +154,184 @@ fn checkout_commit(
     let requested_ref = named_ref.map(|(name, _)| name);
     let commit = commit.to_ascii_lowercase();
 
-    if !(7..=40).contains(&commit.len())
-        || !commit
-            .chars()
-            .all(|character| character.is_ascii_hexdigit())
-    {
+    // the commit becomes a cache path, so check it even when git produced it
+    if !is_commit_dir_name(&commit) {
         return Err(GitxError::Message(format!(
-            "`{commit}` is not a valid commit hash; expected 7 to 40 hex characters"
+            "`{commit}` is not a full commit hash; expected 40 hex characters"
         )));
     }
 
     let remote_dir = paths.git_remote_dir(remote);
+    let final_dir = remote_dir.join(&commit);
 
-    if let Some((full_commit, dir)) = find_cached_snapshot(&remote_dir, remote, &commit)? {
+    if is_real_dir(&final_dir) && snapshot_is_valid(&remote_dir, remote, &commit) {
         report::step("Using a cached Git snapshot");
         return Ok(GitCheckout {
             remote: remote.to_string(),
             requested_ref: requested_ref.map(str::to_string),
-            commit: full_commit,
-            dir,
+            commit,
+            dir: final_dir,
             cache_hit: true,
         });
     }
 
     paths.ensure_managed_dir(&remote_dir)?;
+    sweep_abandoned_work(&remote_dir);
     report::step("Fetching a pinned Git snapshot");
 
-    let work = remote_dir.join(format!(".fetch-{}-{}", commit, std::process::id()));
-    if work.exists() {
-        remove_dir(&work)?;
-    }
-    fs::create_dir_all(&work).map_err(|source| GitxError::Io {
-        context: format!("creating fetch workspace {}", work.display()),
-        source,
-    })?;
-
-    let result = fetch_into(
-        &work,
+    let work = tempfile::Builder::new()
+        .prefix(WORK_PREFIX)
+        .tempdir_in(&remote_dir)
+        .map_err(|source| GitxError::Io {
+            context: format!("creating fetch workspace in {}", remote_dir.display()),
+            source,
+        })?;
+    fetch_into(
+        work.path(),
         remote,
         &commit,
         named_ref.map(|(_, refname)| refname),
-    );
-    let full_commit = match result {
-        Ok(full_commit) => full_commit,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&work);
-            return Err(error);
-        }
-    };
+    )?;
+    remove_dir(&work.path().join(".git"))?;
 
-    remove_dir(&work.join(".git"))?;
-
-    let final_dir = remote_dir.join(&full_commit);
-    if final_dir.exists() {
-        if snapshot_is_valid(&remote_dir, remote, &full_commit) {
-            // Another process completed the same snapshot first.
-            remove_dir(&work)?;
-        } else {
-            // Never bless a directory left behind before its completion marker.
-            remove_dir(&final_dir)?;
-            let marker = snapshot_marker_path(&remote_dir, &full_commit);
-            if marker.exists() {
-                fs::remove_file(&marker).map_err(|source| GitxError::Io {
-                    context: format!("removing corrupt snapshot marker {}", marker.display()),
-                    source,
-                })?;
-            }
-            move_snapshot(&work, &final_dir)?;
-        }
-    } else {
-        move_snapshot(&work, &final_dir)?;
-    }
-
-    let record = SnapshotRecord {
-        remote: remote.to_string(),
-        commit: full_commit.clone(),
-        requested_ref: requested_ref.map(str::to_string),
-        fetched_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or_default(),
-    };
-    let marker = snapshot_marker_path(&remote_dir, &full_commit);
-    let body = serde_json::to_string_pretty(&record).map_err(|source| GitxError::Json {
-        context: format!("encoding snapshot record {}", marker.display()),
-        source,
-    })?;
-    fs::write(&marker, body).map_err(|source| GitxError::Io {
-        context: format!("writing snapshot record {}", marker.display()),
-        source,
-    })?;
+    publish_snapshot(&remote_dir, remote, &commit, requested_ref, work)?;
 
     Ok(GitCheckout {
         remote: remote.to_string(),
         requested_ref: requested_ref.map(str::to_string),
-        commit: full_commit,
+        commit,
         dir: final_dir,
         cache_hit: false,
     })
 }
 
+/// Work dirs, marker temp files and stale snapshots all start with one of
+/// these, so a crashed run leaves nothing the sweep cannot recognise.
+const WORK_PREFIX: &str = ".fetch-";
+const STALE_PREFIX: &str = ".stale-";
+const ABANDONED_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Publish a fetched snapshot. The marker goes down first and the directory
+/// appears by one atomic rename, so a visible snapshot dir is always complete
+/// and nothing ever deletes a directory another process is publishing.
+fn publish_snapshot(
+    remote_dir: &Path,
+    remote: &str,
+    commit: &str,
+    requested_ref: Option<&str>,
+    work: tempfile::TempDir,
+) -> Result<()> {
+    let final_dir = remote_dir.join(commit);
+    if fs::symlink_metadata(&final_dir).is_ok() && !snapshot_is_valid(remote_dir, remote, commit) {
+        // left behind without a valid marker, possibly still in use, so move
+        // it aside for the sweep rather than deleting it under someone
+        let stale = remote_dir.join(format!(
+            "{STALE_PREFIX}{commit}-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        fs::rename(&final_dir, &stale).map_err(|source| GitxError::Io {
+            context: format!("moving aside stale snapshot {}", final_dir.display()),
+            source,
+        })?;
+    }
+
+    write_snapshot_record(
+        remote_dir,
+        &SnapshotRecord {
+            remote: remote.to_string(),
+            commit: commit.to_string(),
+            requested_ref: requested_ref.map(str::to_string),
+            fetched_at: unix_now(),
+        },
+    )?;
+
+    match fs::rename(work.path(), &final_dir) {
+        Ok(()) => {
+            // the directory now lives at final_dir, so there is nothing to clean up
+            let _ = work.keep();
+            Ok(())
+        }
+        // another process published the same commit first
+        Err(_) if is_real_dir(&final_dir) && snapshot_is_valid(remote_dir, remote, commit) => {
+            Ok(())
+        }
+        Err(source) => Err(GitxError::Io {
+            context: format!("moving snapshot into {}", final_dir.display()),
+            source,
+        }),
+    }
+}
+
+fn write_snapshot_record(remote_dir: &Path, record: &SnapshotRecord) -> Result<()> {
+    let marker = snapshot_marker_path(remote_dir, &record.commit);
+    let body = serde_json::to_vec_pretty(record).map_err(|source| GitxError::Json {
+        context: format!("encoding snapshot record {}", marker.display()),
+        source,
+    })?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(WORK_PREFIX)
+        .tempfile_in(remote_dir)
+        .map_err(|source| GitxError::Io {
+            context: format!("creating snapshot record in {}", remote_dir.display()),
+            source,
+        })?;
+    temp.write_all(&body).map_err(|source| GitxError::Io {
+        context: format!("writing snapshot record {}", marker.display()),
+        source,
+    })?;
+    temp.persist(&marker).map_err(|error| GitxError::Io {
+        context: format!("writing snapshot record {}", marker.display()),
+        source: error.error,
+    })?;
+    Ok(())
+}
+
+/// Best effort: remove work dirs and stale snapshots from runs that died.
+/// Anything younger than an hour may still belong to a live process.
+fn sweep_abandoned_work(remote_dir: &Path) {
+    let Ok(entries) = fs::read_dir(remote_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(WORK_PREFIX) && !name.starts_with(STALE_PREFIX) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let abandoned = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > ABANDONED_AFTER);
+        if !abandoned {
+            continue;
+        }
+        let _ = if metadata.is_dir() {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+    }
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default()
+}
+
 /// Fetch a single commit into a fresh workspace and check it out,
 /// mirroring how CI checkouts pin exact commits.
-fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<String> {
+fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<()> {
     run_git(
         Some(work),
         &["init", "--quiet"],
@@ -277,11 +353,6 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         // some servers refuse direct commit fetches; fall back to the named
         // ref and verify it still points at the commit we resolved
         let Some(name) = fetch_ref else {
-            if commit.len() < 40 {
-                return Err(GitxError::Message(format!(
-                    "could not fetch `{commit}` directly; use the full 40-character commit hash ({fetch_error})"
-                )));
-            }
             return Err(fetch_error);
         };
 
@@ -290,9 +361,10 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
             &["fetch", "--quiet", "--depth", "1", "origin", name],
             &format!("fetching ref `{name}` from {remote}"),
         )?;
+        // an annotated tag fetches the tag object, so peel it to its commit
         let fetched = run_git(
             Some(work),
-            &["rev-parse", "FETCH_HEAD"],
+            &["rev-parse", "FETCH_HEAD^{commit}"],
             "reading FETCH_HEAD",
         )?
         .trim()
@@ -319,62 +391,19 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         &isolated_config,
     )?;
 
-    let full_commit = run_git(
+    let checked_out = run_git(
         Some(work),
         &["rev-parse", "HEAD"],
         "reading checked out commit",
-    )?
-    .trim()
-    .to_string();
-
-    if !full_commit.starts_with(commit) {
+    )?;
+    if checked_out.trim() != commit {
         return Err(GitxError::Message(format!(
-            "fetched commit {full_commit} does not match requested {commit}"
+            "fetched commit {} does not match requested {commit}",
+            checked_out.trim()
         )));
     }
 
-    Ok(full_commit)
-}
-
-fn find_cached_snapshot(
-    remote_dir: &Path,
-    remote: &str,
-    commit: &str,
-) -> Result<Option<(String, PathBuf)>> {
-    if !remote_dir.exists() {
-        return Ok(None);
-    }
-
-    let entries = fs::read_dir(remote_dir).map_err(|source| GitxError::Io {
-        context: format!("reading git cache directory {}", remote_dir.display()),
-        source,
-    })?;
-
-    let mut matches = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| GitxError::Io {
-            context: format!("reading git cache entry in {}", remote_dir.display()),
-            source,
-        })?;
-        let name = entry.file_name().to_string_lossy().to_string();
-
-        if !is_commit_dir_name(&name) || !name.starts_with(commit) {
-            continue;
-        }
-
-        if entry.path().is_dir() && snapshot_is_valid(remote_dir, remote, &name) {
-            matches.push((name, entry.path()));
-        }
-    }
-
-    matches.sort_by(|left, right| left.0.cmp(&right.0));
-    match matches.len() {
-        0 => Ok(None),
-        1 => Ok(matches.pop()),
-        _ => Err(GitxError::Message(format!(
-            "commit prefix `{commit}` is ambiguous in the local cache; use a longer hash"
-        ))),
-    }
+    Ok(())
 }
 
 fn snapshot_is_valid(remote_dir: &Path, remote: &str, commit: &str) -> bool {
@@ -408,13 +437,6 @@ fn remove_dir(path: &Path) -> Result<()> {
 
     fs::remove_dir_all(path).map_err(|source| GitxError::Io {
         context: format!("removing {}", path.display()),
-        source,
-    })
-}
-
-fn move_snapshot(work: &Path, final_dir: &Path) -> Result<()> {
-    fs::rename(work, final_dir).map_err(|source| GitxError::Io {
-        context: format!("moving snapshot into {}", final_dir.display()),
         source,
     })
 }

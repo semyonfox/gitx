@@ -53,7 +53,7 @@ pub fn run_source(request: RunRequest) -> Result<()> {
             run_tool(&source, &dir, None, &request)
         }
         SourceKind::Github | SourceKind::Git => {
-            let paths = CachePaths::discover();
+            let paths = CachePaths::discover()?;
             paths.ensure_base_dirs()?;
             let checkout = git::checkout_source(&paths, &source)?;
             let dir = checkout.dir.clone();

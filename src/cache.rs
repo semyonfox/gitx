@@ -65,24 +65,27 @@ impl CachePaths {
         }
     }
 
-    pub fn discover() -> Self {
-        if let Ok(root) = env::var("GITX_CACHE_DIR") {
-            return Self {
+    pub fn discover() -> Result<Self> {
+        if let Some(root) = env::var_os("GITX_CACHE_DIR") {
+            return Ok(Self {
                 root: PathBuf::from(root),
-            };
+            });
         }
 
-        if let Ok(root) = env::var("XDG_CACHE_HOME") {
-            return Self {
-                root: PathBuf::from(root).join("gitx"),
-            };
+        // the XDG spec says relative values are invalid, and an empty one
+        // would put the cache in whatever directory gitx runs from
+        if let Some(root) = env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
+        {
+            return Ok(Self {
+                root: root.join("gitx"),
+            });
         }
 
-        let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-
-        Self {
-            root: PathBuf::from(home).join(".cache").join("gitx"),
-        }
+        Ok(Self {
+            root: home_dir("GITX_CACHE_DIR")?.join(".cache").join("gitx"),
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -136,20 +139,57 @@ impl CachePaths {
         self.git_snapshots_dir().join(remote_cache_key(remote))
     }
 
-    pub fn ensure_base_dirs(&self) -> Result<()> {
-        self.ensure_cache_root()?;
-        for path in [
+    fn base_dirs(&self) -> [PathBuf; 6] {
+        [
             self.npm_metadata_dir(),
             self.npm_backend_cache_dir(),
             self.npm_tags_dir(),
             self.npm_versions_dir(),
             self.npm_tarballs_dir(),
             self.git_snapshots_dir(),
-        ] {
+        ]
+    }
+
+    pub fn ensure_base_dirs(&self) -> Result<()> {
+        self.ensure_cache_root()?;
+        for path in self.base_dirs() {
             self.ensure_managed_dir_inner(&path)?;
         }
 
         Ok(())
+    }
+
+    /// Validate an existing cache for a read or a removal without creating
+    /// anything. Returns false when there is no cache yet.
+    fn validate_existing(&self) -> Result<bool> {
+        validate_cache_root_for_use(&self.root)?;
+        let root_metadata = match fs::symlink_metadata(&self.root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => {
+                return Err(GitxError::Io {
+                    context: format!("inspecting cache root {}", self.root.display()),
+                    source,
+                });
+            }
+        };
+        if !root_metadata.is_dir() {
+            return Err(GitxError::Message(format!(
+                "cache root {} is not a safe directory",
+                self.root.display()
+            )));
+        }
+        let is_empty = fs::read_dir(&self.root).is_ok_and(|mut entries| entries.next().is_none());
+        if is_empty {
+            return Ok(false);
+        }
+        validate_cache_marker(&self.root)?;
+        for path in self.base_dirs() {
+            if fs::symlink_metadata(&path).is_ok() {
+                self.validate_existing_managed_dir(&path)?;
+            }
+        }
+        Ok(true)
     }
 
     pub(crate) fn ensure_managed_dir(&self, path: &Path) -> Result<()> {
@@ -160,29 +200,7 @@ impl CachePaths {
     /// Confirm that an existing exact-version cache can be searched without
     /// creating cache directories or claiming an arbitrary filesystem path.
     pub fn has_safe_npm_version_cache(&self) -> Result<bool> {
-        validate_cache_root_for_use(&self.root)?;
-        if !self.root.exists() {
-            return Ok(false);
-        }
-
-        let root_metadata = fs::symlink_metadata(&self.root).map_err(|source| GitxError::Io {
-            context: format!("inspecting cache root {}", self.root.display()),
-            source,
-        })?;
-        if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-            return Err(GitxError::Message(format!(
-                "cache root {} is not a safe directory",
-                self.root.display()
-            )));
-        }
-        validate_cache_marker(&self.root)?;
-
-        let versions = self.npm_versions_dir();
-        if !versions.exists() {
-            return Ok(false);
-        }
-        self.validate_existing_managed_dir(&versions)?;
-        Ok(true)
+        Ok(self.validate_existing()? && self.npm_versions_dir().exists())
     }
 
     fn ensure_cache_root(&self) -> Result<()> {
@@ -213,10 +231,35 @@ impl CachePaths {
             )));
         }
 
-        fs::create_dir_all(path).map_err(|source| GitxError::Io {
-            context: format!("creating cache directory {}", path.display()),
-            source,
-        })?;
+        // one level at a time, so a planted symlink is refused before
+        // anything gets created on the far side of it
+        let relative = path.strip_prefix(&self.root).unwrap_or(path);
+        let mut current = self.root.clone();
+        for component in relative.components() {
+            let Component::Normal(part) = component else {
+                return Err(GitxError::Message(format!(
+                    "cache directory {} is outside the managed cache root",
+                    path.display()
+                )));
+            };
+            current.push(part);
+            if let Err(source) = fs::create_dir(&current)
+                && source.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(GitxError::Io {
+                    context: format!("creating cache directory {}", current.display()),
+                    source,
+                });
+            }
+            let is_real_dir =
+                fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.is_dir());
+            if !is_real_dir {
+                return Err(GitxError::Message(format!(
+                    "refusing unsafe cache directory {}",
+                    current.display()
+                )));
+            }
+        }
         self.validate_existing_managed_dir(path)
     }
 
@@ -255,8 +298,8 @@ impl CachePaths {
 }
 
 pub fn list_cache() -> Result<String> {
-    let paths = CachePaths::discover();
-    paths.ensure_base_dirs()?;
+    let paths = CachePaths::discover()?;
+    paths.validate_existing()?;
 
     let metadata_count = count_files(&paths.npm_metadata_dir())?;
     let tag_count = count_files(&paths.npm_tags_dir())?;
@@ -287,7 +330,7 @@ pub fn list_cache() -> Result<String> {
 }
 
 pub fn import_package_artifact(request: PackageArtifactImportRequest) -> Result<String> {
-    let paths = CachePaths::discover();
+    let paths = CachePaths::discover()?;
     paths.ensure_base_dirs()?;
 
     let sources = if request.sources.is_empty() {
@@ -554,7 +597,7 @@ fn file_name_string(path: &Path) -> String {
 }
 
 pub fn clear_cache() -> Result<String> {
-    let paths = CachePaths::discover();
+    let paths = CachePaths::discover()?;
     validate_cache_root_for_use(paths.root())?;
 
     if paths.root().exists() {
@@ -576,10 +619,23 @@ pub fn remove_cache_key(key: &str) -> Result<String> {
         ));
     }
 
-    let paths = CachePaths::discover();
-    paths.ensure_base_dirs()?;
+    let paths = CachePaths::discover()?;
     let mut removed = Vec::new();
+    if paths.validate_existing()? {
+        remove_matching_entries(&paths, key, &mut removed)?;
+    }
 
+    if !removed.is_empty() {
+        return Ok(format!("Removed cached {}", removed.join(", ")));
+    }
+
+    Err(GitxError::Message(format!(
+        "no cache entry found for `{key}`; cache root is {}",
+        paths.root().display()
+    )))
+}
+
+fn remove_matching_entries(paths: &CachePaths, key: &str, removed: &mut Vec<String>) -> Result<()> {
     if let Some((package, version)) = split_package_version_key(key) {
         let version_path = paths.package_version_path(package, version);
         if version_path.exists() {
@@ -622,16 +678,8 @@ pub fn remove_cache_key(key: &str) -> Result<String> {
         removed.push(format!("versions {key}"));
     }
 
-    removed.extend(remove_git_snapshots(&paths, key)?);
-
-    if !removed.is_empty() {
-        return Ok(format!("Removed cached {}", removed.join(", ")));
-    }
-
-    Err(GitxError::Message(format!(
-        "no cache entry found for `{key}`; cache root is {}",
-        paths.root().display()
-    )))
+    removed.extend(remove_git_snapshots(paths, key)?);
+    Ok(())
 }
 
 fn display_path(path: &Path) -> String {
@@ -923,6 +971,20 @@ fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The user's home directory, which must be absolute. Falling back to `.`
+/// would let a repo in the current directory stand in for the cache or the
+/// install root.
+pub(crate) fn home_dir(override_variable: &str) -> Result<PathBuf> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .ok_or_else(|| {
+            GitxError::Message(format!(
+                "cannot find your home directory because HOME is unset or not absolute; set HOME or {override_variable}"
+            ))
+        })
 }
 
 fn validate_cache_root_for_use(root: &Path) -> Result<()> {

@@ -54,7 +54,8 @@ pub fn inspect_source(input: &str, json: bool) -> Result<String> {
 pub fn build_report(input: &str) -> Result<InspectReport> {
     let source = Source::parse(input)?;
     let mut warnings = source_warnings(&source);
-    let mut resolved_commit = source.resolved_commit().map(str::to_string);
+    // only a successful checkout proves the commit exists on the remote
+    let mut resolved_commit = None;
     let mut package = source.npm_package().map(str::to_string);
     let mut package_version = source.npm_version().map(str::to_string);
     let mut tool_name = None;
@@ -74,10 +75,10 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
         }
         SourceKind::Github | SourceKind::Git => {
             report::step("Resolving the Git source for inspection");
-            let paths = CachePaths::discover();
-            let checkout = paths
-                .ensure_base_dirs()
-                .and_then(|()| git::checkout_source(&paths, &source));
+            let checkout = CachePaths::discover().and_then(|paths| {
+                paths.ensure_base_dirs()?;
+                git::checkout_source(&paths, &source)
+            });
 
             match checkout {
                 Ok(checkout) => {
