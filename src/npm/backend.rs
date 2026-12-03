@@ -5,8 +5,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+use sha2::{Digest, Sha256};
+
 use crate::{
-    cache::CachePaths,
+    cache::{CachePaths, hex_encode},
     display::terminal_safe,
     error::{GitxError, Result},
     report, toolchain,
@@ -109,12 +111,22 @@ pub(super) fn run_with_npm(
         command.arg(format!("--package={}", package.backend_spec()));
     }
     command.arg("--").arg(command_name).args(&request.args);
-    command.env("npm_config_cache", paths.npm_backend_cache_dir());
+    command.env("npm_config_cache", registry_cache_dir(paths, &registry));
     report::detail(format!(
         "npm argv: {:?}",
         command.get_args().collect::<Vec<_>>()
     ));
     run_command(command, "npm exec")
+}
+
+/// npm reuses an unpacked `npx` install by package name and version without
+/// checking which registry it came from, so each registry gets its own cache
+fn registry_cache_dir(paths: &CachePaths, registry: &str) -> PathBuf {
+    let digest = Sha256::digest(registry.trim_end_matches('/').as_bytes());
+    paths
+        .npm_backend_cache_dir()
+        .join("registries")
+        .join(&hex_encode(&digest)[..16])
 }
 
 /// Names a shebang or the tool's own subprocesses look up on PATH. npm exec
@@ -220,7 +232,10 @@ pub(super) fn run_with_pnpm(
         command.arg("--config.ignore-scripts=true");
     }
     command.arg("dlx");
-    command.env("pnpm_config_cache_dir", &backend_cache);
+    command.env(
+        "pnpm_config_cache_dir",
+        registry_cache_dir(paths, &registry),
+    );
     command.env("pnpm_config_store_dir", backend_cache.join("pnpm-store"));
     if request.allow_scripts {
         for package in resolved {

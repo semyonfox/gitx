@@ -1353,11 +1353,20 @@ fn pnpm_execution_keeps_dlx_cache_and_store_inside_gitx_cache() {
         .success();
 
     let backend_cache = cache.path().join("npm/backend-cache");
+    let captured = std::fs::read_to_string(capture.path()).unwrap();
+    let (cache_line, rest) = captured.split_once('\n').unwrap();
+    // the dlx cache is per registry, the content-addressed store is shared
+    assert!(
+        cache_line.starts_with(&format!(
+            "cache={}/",
+            backend_cache.join("registries").display()
+        )),
+        "{cache_line}"
+    );
     assert_eq!(
-        std::fs::read_to_string(capture.path()).unwrap(),
+        rest,
         format!(
-            "cache={}\nstore={}\nargs=--dir {} --config.registry=https://registry.npmjs.org/ --config.ignore-scripts=true dlx demo@1.2.3\n",
-            backend_cache.display(),
+            "store={}\nargs=--dir {} --config.registry=https://registry.npmjs.org/ --config.ignore-scripts=true dlx demo@1.2.3\n",
             backend_cache.join("pnpm-store").display(),
             backend_cache.join("pnpm-project").display(),
         )

@@ -130,11 +130,14 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
     for entry in archive.entries().map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
         let entry_path = entry.path().map_err(io_error)?.into_owned();
-        let mut components = entry_path
-            .components()
-            .filter(|component| !matches!(component, Component::CurDir));
-        let is_manifest = matches!(components.next(), Some(Component::Normal(_)))
-            && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
+        // npm drops the first component whatever it is, `.` included, so
+        // `./package.json` and `package/package.json` both become the root
+        // manifest, while `./x/package.json` does not
+        let mut components = entry_path.components();
+        let is_manifest = matches!(
+            components.next(),
+            Some(Component::Normal(_) | Component::CurDir)
+        ) && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
             && components.next().is_none();
         if !is_manifest {
             continue;
@@ -522,13 +525,15 @@ mod tests {
             let mut builder = tar::Builder::new(encoder);
             for (index, entry) in entries.iter().enumerate() {
                 let body = format!("{{\"name\":\"demo{index}\",\"version\":\"1.0.0\"}}");
-                let mut header = tar::Header::new_gnu();
+                // raw name bytes, since `append_data` would normalise `./`
+                // away and a hostile archive is free not to
+                let mut header = tar::Header::new_old();
+                header.as_old_mut().name[..entry.len()].copy_from_slice(entry.as_bytes());
                 header.set_size(body.len() as u64);
                 header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
                 header.set_cksum();
-                builder
-                    .append_data(&mut header, entry, body.as_bytes())
-                    .unwrap();
+                builder.append(&header, body.as_bytes()).unwrap();
             }
             builder.into_inner().unwrap().finish().unwrap();
             path
@@ -550,6 +555,8 @@ mod tests {
             &["package/package.json", "other/package.json"],
         );
         assert!(read_package_json(shadowed).is_err());
+        let dotted = pack("dotted.tgz", &["package/package.json", "./package.json"]);
+        assert!(read_package_json(dotted).is_err());
     }
 
     fn hex_for_test(bytes: &[u8]) -> String {
