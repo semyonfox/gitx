@@ -153,8 +153,19 @@ impl CachePaths {
         for path in self.base_dirs() {
             self.ensure_managed_dir_inner(&path)?;
         }
+        self.remove_retired_dirs();
 
         Ok(())
+    }
+
+    /// Older versions kept a write-only `npm/metadata` cache that nothing
+    /// reads any more. Best effort, and `remove_dir_all` removes a symlink
+    /// itself rather than what it points at.
+    fn remove_retired_dirs(&self) {
+        let retired = self.root.join("npm").join("metadata");
+        if fs::symlink_metadata(&retired).is_ok() {
+            let _ = fs::remove_dir_all(&retired).or_else(|_| fs::remove_file(&retired));
+        }
     }
 
     /// Validate an existing cache for a read or a removal without creating

@@ -22,8 +22,10 @@ pub(super) fn ensure_cache_marker(root: &Path) -> Result<()> {
         .all(|entry| {
             entry.is_ok_and(|entry| {
                 let name = entry.file_name();
+                // a concurrent first run may have just written the marker
                 name.to_str().is_some_and(|name| {
-                    matches!(name, "npm" | "git") || name.starts_with(CACHE_MARKER_TEMP_PREFIX)
+                    matches!(name, "npm" | "git" | CACHE_MARKER)
+                        || name.starts_with(CACHE_MARKER_TEMP_PREFIX)
                 })
             })
         });
