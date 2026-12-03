@@ -60,6 +60,50 @@ pub(super) struct InstallRecord {
     pub(super) installed_at: u64,
 }
 
+impl InstallRecord {
+    /// Descriptions, links and `[metadata]` are free text from a repo or a
+    /// registry. The record keeps them on one line with no invisible
+    /// formatting, so `list` and `search` show what is there and the reader
+    /// accepts them: line breaks and tabs become spaces and format characters
+    /// such as zero-width joiners are dropped.
+    pub(super) fn normalize_free_text(&mut self) {
+        for value in [&mut self.description, &mut self.homepage, &mut self.license]
+            .into_iter()
+            .flatten()
+        {
+            *value = single_line(value);
+        }
+        for value in self
+            .platforms
+            .iter_mut()
+            .chain(self.requirements.iter_mut())
+        {
+            *value = single_line(value);
+        }
+        self.metadata = std::mem::take(&mut self.metadata)
+            .into_iter()
+            .map(|(key, value)| (single_line(&key), single_line(&value)))
+            .filter(|(key, _)| !key.is_empty())
+            .collect();
+    }
+}
+
+fn single_line(value: &str) -> String {
+    let visible: String = value
+        .chars()
+        .filter_map(|character| {
+            if character.is_control() {
+                Some(' ')
+            } else if is_hidden_char(character) {
+                None
+            } else {
+                Some(character)
+            }
+        })
+        .collect();
+    visible.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(super) fn read_records(paths: &InstallPaths) -> Result<Vec<InstallRecord>> {
     let records_dir = paths.records_dir();
     if !records_dir.exists() {

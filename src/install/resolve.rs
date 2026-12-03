@@ -20,14 +20,16 @@ pub(super) struct ResolvedInstall {
 }
 
 pub(super) fn resolve_install_record(source: &Source) -> Result<ResolvedInstall> {
-    match source {
+    let mut resolved = match source {
         Source::Npm { .. } => install_npm(source.raw()),
         Source::Github { .. } | Source::Git { .. } => install_git(source),
         Source::Local { .. } => Err(GitxError::Message(
             "installing local paths is not supported yet; run them directly with `gitx run`"
                 .to_string(),
         )),
-    }
+    }?;
+    resolved.record.normalize_free_text();
+    Ok(resolved)
 }
 
 pub(super) fn install_npm(raw: &str) -> Result<ResolvedInstall> {

@@ -1446,6 +1446,48 @@ fn git_install_with_warnings_needs_consent_before_writing() {
 
 #[cfg(unix)]
 #[test]
+fn free_text_with_line_breaks_and_joiners_runs_and_installs() {
+    let repo = tempfile::tempdir().unwrap();
+    let manifest = "schema = 1\nname = \"text-tool\"\ndescription = \"\"\"two\nlines \u{1f468}\u{200d}\u{1f469} \u{0645}\u{06cc}\u{200c}\u{062e}\"\"\"\nruntime = \"shell\"\nentry = \"run.sh\"\n[metadata]\nnotes = \"a\\tb\"\n";
+    let remote = git_tool_remote(repo.path(), manifest, "run.sh", "echo text-tool ran\n");
+    let cache = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let gitx = |args: &[&str]| {
+        let mut command = Command::cargo_bin("gitx").unwrap();
+        command
+            .env("GITX_CACHE_DIR", cache.path())
+            .env("GITX_HOME", home.path())
+            .args(args);
+        command
+    };
+
+    gitx(&[
+        "run",
+        &repo.path().join("work").display().to_string(),
+        "--yes",
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("text-tool ran"));
+    gitx(&["install", &format!("{remote}@main"), "--yes"])
+        .assert()
+        .success();
+    gitx(&[
+        "search",
+        "text-tool",
+        "--source",
+        "installed",
+        "--details",
+        "1",
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("two lines \u{1f468}\u{1f469}"))
+    .stdout(predicate::str::contains("a b"));
+}
+
+#[cfg(unix)]
+#[test]
 fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
     let repo = tempfile::tempdir().unwrap();
     let remote = git_tool_remote(

@@ -173,19 +173,14 @@ fn validate_manifest_text(manifest: &Manifest, path: &Path) -> Result<()> {
         ));
     }
 
-    if let Some(description) = &manifest.description {
-        validate_single_line("description", description, path)?;
-    }
-    // install records keep these, and the record reader rejects the same things
-    for (key, value) in &manifest.metadata {
-        if key.trim().is_empty() {
-            return Err(invalid_manifest(
-                path,
-                "`[metadata]` keys cannot be empty".to_string(),
-            ));
-        }
-        validate_single_line("metadata", key, path)?;
-        validate_single_line(&format!("metadata.{key}"), value, path)?;
+    // `description` and `[metadata]` are free text: line breaks, ZWJ emoji
+    // and Persian ZWNJ are fine there. Display escapes them and install
+    // folds them onto one line before writing its record.
+    if manifest.metadata.keys().any(|key| key.trim().is_empty()) {
+        return Err(invalid_manifest(
+            path,
+            "`[metadata]` keys cannot be empty".to_string(),
+        ));
     }
 
     for (field, values) in [
@@ -323,6 +318,28 @@ mod tests {
                 .to_string()
                 .contains("field `name` cannot be empty")
         );
+    }
+
+    #[test]
+    fn hidden_characters_are_refused_in_identifiers_but_not_in_free_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = |name: &str, extra: &str| {
+            let path = temp.path().join("gitx.toml");
+            fs::write(
+                &path,
+                format!("schema = 1\nname = \"{name}\"\nruntime = \"node\"\nentry = \"index.js\"\n{extra}"),
+            )
+            .unwrap();
+            Manifest::from_path(path)
+        };
+
+        let free_text = "description = \"\"\"two\nlines \u{1f468}\u{200d}\u{1f469} \u{0645}\u{06cc}\u{200c}\u{062e}\"\"\"\n[metadata]\nnotes = \"a\\tb\"\n";
+        let parsed = manifest("demo", free_text).unwrap();
+        assert!(parsed.description.unwrap().contains('\u{200d}'));
+        assert_eq!(parsed.metadata["notes"], "a\tb");
+
+        assert!(manifest("demo\u{202e}", "").is_err());
+        assert!(manifest("demo", "[permissions]\nenv = [\"TOKEN\u{200b}\"]\n").is_err());
     }
 
     #[test]
