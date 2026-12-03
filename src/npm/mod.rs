@@ -14,6 +14,7 @@ mod resolve;
 mod version_cache;
 
 pub(crate) use registry::search_registry_at;
+pub(crate) use resolve::looks_like_exact_version;
 pub(crate) use version_cache::search_cached;
 
 use backend::{backend_name, choose_backend, run_with_npm, run_with_pnpm};

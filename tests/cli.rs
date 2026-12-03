@@ -387,6 +387,12 @@ fn a_corrupt_record_is_skipped_beside_a_healthy_one() {
     let home = tempfile::tempdir().unwrap();
     seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
     std::fs::write(home.path().join("installed/broken.json"), "{ not json").unwrap();
+    // records from before full commit pins could hold a short prefix
+    std::fs::write(
+        home.path().join("installed/oldtool.json"),
+        r#"{"name":"oldtool","kind":"git","source":"github:o/r#abc1234","pinned":"github:o/r#abc1234","runtime":null,"integrity":null,"installedAt":1}"#,
+    )
+    .unwrap();
     let gitx = |args: &[&str]| {
         let mut command = Command::cargo_bin("gitx").unwrap();
         command.env("GITX_HOME", home.path()).args(args);
@@ -397,7 +403,11 @@ fn a_corrupt_record_is_skipped_beside_a_healthy_one() {
         .assert()
         .success()
         .stdout(predicate::str::contains("demo-tool"))
-        .stderr(predicate::str::contains("skipping install record"));
+        .stdout(predicate::str::contains("oldtool").not())
+        .stderr(predicate::str::contains("skipping install record"))
+        .stderr(predicate::str::contains(
+            "not an exact npm version or a full commit",
+        ));
     gitx(&[
         "search",
         "demo",

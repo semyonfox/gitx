@@ -349,7 +349,7 @@ pub(super) fn metadata_text(value: Option<&serde_json::Value>) -> Option<String>
     }
 }
 
-pub(super) fn looks_like_exact_version(version: &str) -> bool {
+pub(crate) fn looks_like_exact_version(version: &str) -> bool {
     let core = version.split(['-', '+']).next().unwrap_or(version);
     let mut parts = core.split('.');
 

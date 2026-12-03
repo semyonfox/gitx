@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     display::{is_hidden_char, terminal_safe},
     error::{GitxError, Result},
+    git, npm,
 };
 
 use super::paths::InstallPaths;
@@ -169,6 +170,16 @@ pub(super) fn validate_record(record: &InstallRecord) -> Result<()> {
         )));
     }
 
+    // records from before M5 could pin a short commit prefix, which only
+    // matches what is already on disk
+    if !is_exact_pin(record.kind, &record.pinned) {
+        return Err(GitxError::Message(format!(
+            "`{}` is pinned to `{}`, which is not an exact npm version or a full commit; remove and reinstall it",
+            record.name,
+            terminal_safe(&record.pinned)
+        )));
+    }
+
     let optional_text = [
         record.description.as_deref(),
         record.homepage.as_deref(),
@@ -198,6 +209,19 @@ pub(super) fn validate_record(record: &InstallRecord) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn is_exact_pin(kind: InstallKind, pinned: &str) -> bool {
+    match kind {
+        InstallKind::Npm => pinned
+            .strip_prefix("npm:")
+            .and_then(|spec| npm::parse_package_spec(spec).ok())
+            .and_then(|spec| spec.requested)
+            .is_some_and(|version| npm::looks_like_exact_version(&version)),
+        InstallKind::Git => pinned
+            .rsplit_once('#')
+            .is_some_and(|(remote, commit)| !remote.is_empty() && git::is_commit_dir_name(commit)),
+    }
 }
 
 pub(super) fn ensure_regular_file(path: &Path, kind: &str) -> Result<()> {
