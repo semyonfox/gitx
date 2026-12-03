@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     artifact,
@@ -24,8 +24,9 @@ pub(super) struct ResolvedPackage {
     // worked out once here, then read by warnings, the preflight and policy
     pub(super) scan: scanner::ScanReport,
     pub(super) compatibility: Compatibility,
-    /// verified copy of a tarball source, handed to the backend instead of
-    /// the URL so it runs exactly the bytes the preflight described
+    /// verified copy of the package tarball, handed to the backend instead
+    /// of a registry spec or URL. Registry packages only get one in
+    /// `verify_tarball`, so inspect and install stay metadata-only
     pub(super) local_tarball: Option<PathBuf>,
 }
 
@@ -35,6 +36,7 @@ impl ResolvedPackage {
         version: PackageVersion,
         requested_was_mutable: bool,
         cache_status: ResolutionCacheStatus,
+        local_tarball: Option<PathBuf>,
     ) -> Self {
         Self {
             spec: spec.clone(),
@@ -43,17 +45,56 @@ impl ResolvedPackage {
             version,
             requested_was_mutable,
             cache_status,
-            local_tarball: None,
+            local_tarball,
         }
     }
 
-    /// what the backend installs: the verified local file for tarball
-    /// sources, otherwise the exact registry version
-    pub(super) fn backend_spec(&self) -> String {
-        match &self.local_tarball {
-            Some(path) => path.display().to_string(),
-            None => format!("{}@{}", self.version.name, self.version.version),
+    /// what the backend installs: the verified local tarball, so it runs
+    /// exactly the bytes the preflight described. Never a registry spec the
+    /// backend would download again
+    pub(super) fn backend_spec(&self) -> Result<String> {
+        self.local_tarball
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .ok_or_else(|| {
+                GitxError::Message(format!(
+                    "{}@{} has no verified tarball to hand to the backend",
+                    self.version.name, self.version.version
+                ))
+            })
+    }
+
+    /// Fetch the registry tarball through the integrity cache and describe
+    /// the package from its own package.json. A pinned cached tarball needs
+    /// no network.
+    pub(super) fn verify_tarball(self, paths: &CachePaths) -> Result<Self> {
+        if self.local_tarball.is_some() {
+            return Ok(self);
         }
+        let label = format!("{}@{}", self.version.name, self.version.version);
+        // resolution only succeeds with a canonical sha512
+        let integrity = self.version.dist.integrity.clone().unwrap_or_default();
+        let tarball_url = self.version.dist.tarball.as_deref().ok_or_else(|| {
+            GitxError::NpmResolution(format!(
+                "registry metadata for `{label}` has no tarball URL"
+            ))
+        })?;
+        let cached = artifact::tarball_path(paths.root(), &integrity)?.exists();
+        let path = artifact::ensure_tarball(paths.root(), tarball_url, &integrity)?;
+        report::detail(if cached {
+            format!("Using the verified cached tarball for {label}")
+        } else {
+            format!("Downloaded and verified the tarball for {label}")
+        });
+
+        let version = with_packed_manifest(self.version, &path)?;
+        Ok(Self::new(
+            &self.spec,
+            version,
+            self.requested_was_mutable,
+            self.cache_status,
+            Some(path),
+        ))
     }
 
     /// spec that reproduces exactly this resolution, without the `npm:` prefix
@@ -63,9 +104,14 @@ impl ResolvedPackage {
                 "{url}#{}",
                 self.version.dist.integrity.as_deref().unwrap_or_default()
             ),
-            PackageSpec::Registry { .. } => {
-                format!("{}@{}", self.version.name, self.version.version)
-            }
+            // resolution only succeeds with a sha512, so registry pins
+            // always carry the bytes they were checked against
+            PackageSpec::Registry { .. } => format!(
+                "{}@{}#{}",
+                self.version.name,
+                self.version.version,
+                self.version.dist.integrity.as_deref().unwrap_or_default()
+            ),
         }
     }
 }
@@ -93,9 +139,17 @@ pub(super) enum ResolutionCacheStatus {
 
 pub(super) fn resolve_package(paths: &CachePaths, spec: &PackageSpec) -> Result<ResolvedPackage> {
     match spec {
-        PackageSpec::Registry { name, requested } => {
-            resolve_registry_package(paths, spec, name, requested.as_deref())
-        }
+        PackageSpec::Registry {
+            name,
+            requested,
+            integrity,
+        } => resolve_registry_package(
+            paths,
+            spec,
+            name,
+            requested.as_deref(),
+            integrity.as_deref(),
+        ),
         PackageSpec::Tarball { url, integrity } => {
             resolve_tarball(paths, spec, url, integrity.as_deref())
         }
@@ -141,9 +195,13 @@ fn resolve_tarball(
         ..PackageDist::default()
     };
 
-    let mut resolved = ResolvedPackage::new(spec, version, !pinned, cache_status);
-    resolved.local_tarball = Some(path);
-    Ok(resolved)
+    Ok(ResolvedPackage::new(
+        spec,
+        version,
+        !pinned,
+        cache_status,
+        Some(path),
+    ))
 }
 
 fn resolve_registry_package(
@@ -151,22 +209,131 @@ fn resolve_registry_package(
     spec: &PackageSpec,
     name: &str,
     requested: Option<&str>,
+    pin: Option<&str>,
 ) -> Result<ResolvedPackage> {
+    let (mut version, requested_was_mutable, cache_status) =
+        resolve_registry_metadata(paths, name, requested, pin)?;
+    let label = format!("{}@{}", version.name, version.version);
+
+    // the backend runs the tarball this integrity names, so a version without
+    // a sha512 has nothing to verify it against. registry.npmjs.org
+    // backfilled sha512 for every version, so this only trips on a mirror
+    // that drops it
+    let integrity = version
+        .dist
+        .integrity
+        .as_deref()
+        .filter(|integrity| {
+            integrity
+                .split_whitespace()
+                .any(|hash| hash.starts_with("sha512-"))
+        })
+        .ok_or_else(|| {
+            GitxError::NpmResolution(format!(
+                "registry metadata for `{label}` has no sha512 integrity, so GitX cannot verify the tarball it would run"
+            ))
+        })
+        .and_then(artifact::canonical_sha512)?;
+    if let Some(pin) = pin
+        && artifact::canonical_sha512(pin)? != integrity
+    {
+        return Err(GitxError::NpmResolution(format!(
+            "registry now serves `{label}` with integrity {integrity}, but it is pinned to {pin}; refusing to run different bytes under the same version"
+        )));
+    }
+    version.dist.integrity = Some(integrity);
+
+    Ok(ResolvedPackage::new(
+        spec,
+        version,
+        requested_was_mutable,
+        cache_status,
+        None,
+    ))
+}
+
+/// npm installs from the package.json inside the tarball, not from the
+/// registry's copy of it, and the two can disagree. Scripts, bins,
+/// dependencies and platform fields come from the tarball so the preflight
+/// and the script policy describe what will run. Display fields stay as the
+/// registry normalised them at publish.
+fn with_packed_manifest(registry: PackageVersion, tarball: &Path) -> Result<PackageVersion> {
+    let manifest = artifact::read_package_json(tarball)?;
+    let packed: PackageVersion =
+        serde_json::from_slice(&manifest).map_err(|source| GitxError::Json {
+            context: format!(
+                "decoding package.json from the tarball for {}@{}",
+                registry.name, registry.version
+            ),
+            source,
+        })?;
+    if packed.name != registry.name
+        || clean_version(&packed.version) != clean_version(&registry.version)
+    {
+        return Err(GitxError::NpmResolution(format!(
+            "the tarball for `{}@{}` contains package.json for `{}@{}`",
+            registry.name, registry.version, packed.name, packed.version
+        )));
+    }
+
+    Ok(PackageVersion {
+        scripts: packed.scripts,
+        // publish turns `directories.bin` into `bin`, the raw file may not
+        bin: packed.bin.or(registry.bin),
+        dependencies: packed.dependencies,
+        optional_dependencies: packed.optional_dependencies,
+        peer_dependencies: packed.peer_dependencies,
+        os: packed.os,
+        cpu: packed.cpu,
+        engines: packed.engines,
+        // the registry derives these from binding.gyp and install scripts
+        has_install_script: (registry.has_install_script == Some(true)
+            || packed.has_install_script == Some(true))
+        .then_some(true),
+        gypfile: (registry.gypfile == Some(true) || packed.gypfile == Some(true)).then_some(true),
+        ..registry
+    })
+}
+
+/// npm cleans `v1.2.3` and build metadata out of versions at publish
+fn clean_version(version: &str) -> &str {
+    let version = version.trim().trim_start_matches(['v', '=']);
+    version.split_once('+').map_or(version, |(core, _)| core)
+}
+
+fn same_sha512(integrity: Option<&str>, pin: &str) -> bool {
+    match (
+        integrity.map(artifact::canonical_sha512),
+        artifact::canonical_sha512(pin),
+    ) {
+        (Some(Ok(left)), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Registry metadata for one version: whether the request was a dist-tag,
+/// and how the version cache answered
+fn resolve_registry_metadata(
+    paths: &CachePaths,
+    name: &str,
+    requested: Option<&str>,
+    pin: Option<&str>,
+) -> Result<(PackageVersion, bool, ResolutionCacheStatus)> {
     let pinned = requested.is_some();
     let requested = requested.unwrap_or("latest");
     report::step(format!("Resolving npm package {name}@{requested}"));
 
-    if pinned && let Some(version) = read_version_cache(paths, name, requested)? {
+    // a cached entry that disagrees with the pin may come from another
+    // registry, so ask the registry before refusing
+    if pinned
+        && let Some(version) = read_version_cache(paths, name, requested)?
+        && pin.is_none_or(|pin| same_sha512(version.dist.integrity.as_deref(), pin))
+    {
         report::detail(format!(
             "Using cached exact metadata for {name}@{requested}"
         ));
         validate_package_version(&version, name, requested)?;
-        return Ok(ResolvedPackage::new(
-            spec,
-            version,
-            false,
-            ResolutionCacheStatus::ExactHit,
-        ));
+        return Ok((version, false, ResolutionCacheStatus::ExactHit));
     }
 
     if pinned
@@ -176,12 +343,7 @@ fn resolve_registry_package(
         report::detail(format!("Fetched exact metadata for {name}@{requested}"));
         validate_package_version(&version, name, requested)?;
         write_version_cache(paths, &version)?;
-        return Ok(ResolvedPackage::new(
-            spec,
-            version,
-            false,
-            ResolutionCacheStatus::ExactFetched,
-        ));
+        return Ok((version, false, ResolutionCacheStatus::ExactFetched));
     }
 
     let previous_tags = read_tag_cache(paths, name)?;
@@ -234,12 +396,7 @@ fn resolve_registry_package(
 
     write_version_cache(paths, &version)?;
 
-    Ok(ResolvedPackage::new(
-        spec,
-        version,
-        requested_was_mutable,
-        cache_status,
-    ))
+    Ok((version, requested_was_mutable, cache_status))
 }
 
 pub(super) fn validate_package_version(

@@ -21,7 +21,7 @@ After that, the robustness bugs, then speed, then structure.
 | --- | --- | --- | --- |
 | S1 | `ls-remote` tail matching lets `refs/heads/x/main`, `refs/tags/x/main` or `refs/heads/x/HEAD` win over the real ref | `git.rs` `resolve_ref` | Keep only exact refnames: `HEAD` when asked for `HEAD`, otherwise `refs/tags/N^{}`, `refs/tags/N`, `refs/heads/N`, or the exact name when it starts with `refs/`. Error when a tag and a branch both match |
 | S2 | Tag resolution uses the abbreviated packument, which has no `scripts`, so the lifecycle and deny scan sees nothing. The script-less version is then cached as the exact version | `npm.rs` `fetch_metadata`, `write_version_cache` | After resolving a tag, fetch the full version document and scan and cache that. Read `hasInstallScript` and treat `true` with no `scripts` as a lifecycle finding. Never cache abbreviated data as an exact version |
-| S3 | `install` and `update` never build a preflight or ask, and shims bake in `--yes` | `install.rs` | Build the same preflight as `run` and `exec`, show it, and call `confirm_if_needed`. Add `--yes` to `install` and `update`. The shim's `--yes` then skips the prompt for a pin that was shown and accepted. The bytes behind that pin are not re-checked on each run, see Deferred |
+| S3 | `install` and `update` never build a preflight or ask, and shims bake in `--yes` | `install.rs` | Build the same preflight as `run` and `exec`, show it, and call `confirm_if_needed`. Add `--yes` to `install` and `update`. The shim's `--yes` then skips the prompt for a pin that was shown and accepted. The bytes behind a Git pin are not re-checked on each run, see Deferred. An npm pin now carries the tarball's sha512 and runs only that file |
 | S4 | npm exec honours the project `.npmrc` (registry, allow-scripts) and a checked-in `node_modules/.bin`, so it can run something other than what was inspected | `npm.rs` backend argv | Pin the registry on the command line and override script settings through `npm_config_*` env vars, which beat project config. Stop npm resolving the package from the project tree. Prove each against npm 12 with the fake registry repro before claiming it. If a vector cannot be closed, refuse when it is present |
 
 ### Security and correctness, medium
@@ -83,9 +83,7 @@ when git is missing.
 | Problem | Reason |
 | --- | --- |
 | Cached snapshots are run in place and can rewrite themselves after the pin. A Git shim then reruns the changed code with `--yes` | Making snapshots read-only or running from a copy changes what tools may do at runtime. Needs a product decision |
-| The npm half of the pin is not checked at run time. An npm shim runs `gitx exec <name>@<version> --yes` and npm fetches that version again, so a registry or `GITX_NPM_REGISTRY` mirror that serves a different tarball for the same version runs without a prompt once npm no longer has the old copy in its npx cache. `update` now catches a changed integrity, a shim run does not | Needs the backend to run the verified tarball, deferred below. Help text and docs no longer call the pin immutable and say what the shim trusts |
 | The repo's own `[permissions]` decide whether gitx asks. First-run consent per commit | Product decision about the consent model |
-| Run the verified tarball instead of letting npm fetch, so the exact version cache cannot drift | Backend redesign. S4 closes the proved vectors first |
 | Fork-only commits presented as `owner/repo` | Needs network to verify, GitHub-specific |
 | SHA-256 repositories | No users yet |
 | `cache import` should work offline from the npm cache alone | Feature gap, not a defect |
@@ -99,4 +97,4 @@ when git is missing.
 
 | Claim | Reason |
 | --- | --- |
-| `--strict-allow-scripts` missing on old npm (read only, not reproduced) | Folded into S4, which checks the npm version it runs against |
+| `--strict-allow-scripts` missing on old npm (read only, not reproduced) | Moot. GitX now passes `--ignore-scripts --allow-git=none` and refuses npm before 11.9.0 for script-free runs |

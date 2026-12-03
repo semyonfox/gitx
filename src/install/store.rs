@@ -217,6 +217,7 @@ fn is_exact_pin(kind: InstallKind, pinned: &str) -> bool {
             .strip_prefix("npm:")
             .and_then(|spec| npm::parse_package_spec(spec).ok())
         {
+            // records from before the integrity suffix are still exact pins
             Some(npm::PackageSpec::Registry {
                 requested: Some(version),
                 ..

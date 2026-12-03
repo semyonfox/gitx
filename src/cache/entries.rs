@@ -71,6 +71,7 @@ pub(super) fn remove_matching_entries(
     if let Ok(PackageSpec::Registry {
         name: package,
         requested: Some(version),
+        ..
     }) = npm::parse_package_spec(key)
     {
         let version_path = paths.package_version_path(&package, &version);

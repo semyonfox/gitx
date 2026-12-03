@@ -1,6 +1,7 @@
 use std::fs;
 
 use crate::{
+    artifact::canonical_sha512,
     display::{outln, terminal_safe},
     error::{GitxError, Result},
     preflight::Warning,
@@ -13,8 +14,8 @@ use super::print_preflight;
 use super::resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
 use super::shim::{is_generated_shim, is_legacy_shim, shim_body, shim_command, validate_tool_name};
 use super::store::{
-    InstallRecord, ensure_regular_file, read_record_with_body, read_records, replace_record,
-    replace_record_and_shim,
+    InstallKind, InstallRecord, ensure_regular_file, read_record_with_body, read_records,
+    replace_record, replace_record_and_shim,
 };
 
 /// Re-resolve the source originally used for an installed tool and replace its
@@ -151,11 +152,12 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     }
     // the same version with different bytes is a new pin, not a metadata
     // refresh, because the shim would run whatever the registry now serves
-    let integrity_changed = previous.integrity != next.integrity;
-    if integrity_changed && previous.pinned == next.pinned {
+    let integrity_changed =
+        !same_integrity(previous.integrity.as_deref(), next.integrity.as_deref());
+    if integrity_changed && pinned_version(&previous) == pinned_version(&next) {
         warnings.push(Warning::elevated(format!(
             "`{}` now has a different integrity for the same version: {} -> {}",
-            next.pinned,
+            pinned_version(&next),
             previous.integrity.as_deref().unwrap_or("<none>"),
             next.integrity.as_deref().unwrap_or("<none>")
         )));
@@ -165,7 +167,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         source: previous.source.clone(),
         current_pin: previous.pinned.clone(),
         resolved_pin: next.pinned.clone(),
-        pin_changed: previous.pinned != next.pinned || integrity_changed,
+        pin_changed: pinned_version(&previous) != pinned_version(&next) || integrity_changed,
         shim_changed,
         changes,
     };
@@ -200,6 +202,30 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         replace_record(&paths, &next)?;
     }
     Ok(outcome)
+}
+
+/// An npm pin without its `#sha512-...` suffix. Records from before registry
+/// pins carried the suffix name the same bytes through their `integrity`, so
+/// adding it is a shim refresh, not a new pin. Git pins end in a commit and
+/// stay whole.
+fn pinned_version(record: &InstallRecord) -> &str {
+    match record.kind {
+        InstallKind::Npm => record
+            .pinned
+            .rsplit_once("#sha512-")
+            .map_or(record.pinned.as_str(), |(version, _)| version),
+        InstallKind::Git => &record.pinned,
+    }
+}
+
+fn same_integrity(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => match (canonical_sha512(left), canonical_sha512(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => left == right,
+        },
+        (left, right) => left == right,
+    }
 }
 
 pub(super) fn render_update_detail(outcome: &UpdateOutcome, check: bool) -> String {

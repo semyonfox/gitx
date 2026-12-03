@@ -20,7 +20,8 @@ pub(crate) use version_cache::search_cached;
 
 use backend::{backend_name, choose_backend, run_with_npm, run_with_pnpm};
 use policy::{
-    has_deny_scan_findings, incompatible_package_names, metadata_warnings, package_warnings,
+    has_deny_scan_findings, incompatible_package_names, lifecycle_script_packages,
+    metadata_warnings, package_warnings,
 };
 use registry::BinField;
 use resolve::{
@@ -52,9 +53,12 @@ pub struct PackageRunRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageSpec {
+    /// `name`, `name@version` or `name@version#sha512-...`. The pin makes
+    /// resolution refuse a registry that now serves other bytes.
     Registry {
         name: String,
         requested: Option<String>,
+        integrity: Option<String>,
     },
     /// An https tarball, optionally pinned as `<url>#sha512-...` so a cached
     /// copy can run without touching the network.
@@ -91,7 +95,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     ));
     let mut resolved = Vec::new();
     for spec in package_specs {
-        resolved.push(resolve_package(&paths, &spec)?);
+        resolved.push(resolve_package(&paths, &spec)?.verify_tarball(&paths)?);
     }
 
     let backend = choose_backend(&request)?;
@@ -102,13 +106,19 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     let incompatible_packages = incompatible_package_names(&resolved);
     let warnings = package_warnings(
         &resolved,
-        backend,
         request.allow_scripts,
         request.allow_dangerous_scripts,
     );
 
     report::step("Checking package metadata and lifecycle policy");
-    print_preflight(&resolved, backend, &paths, &command_name, &warnings);
+    print_preflight(
+        &resolved,
+        backend,
+        &paths,
+        &command_name,
+        &request,
+        &warnings,
+    );
     if request.preview {
         return Ok(());
     }
@@ -124,6 +134,13 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
             "scanner produced deny-level findings; review the preflight and rerun with --allow-scripts --allow-dangerous-scripts to override"
                 .to_string(),
         ));
+    }
+    let lifecycle_packages = lifecycle_script_packages(&resolved);
+    if !request.allow_scripts && !lifecycle_packages.is_empty() {
+        return Err(GitxError::Message(format!(
+            "refusing to run {} without its install scripts; read them in the preflight and rerun with --allow-scripts to run them",
+            terminal_safe(&lifecycle_packages.join(", "))
+        )));
     }
     prompt::confirm_if_needed(&warnings, request.yes, prompt::ConfirmAction::Run)?;
     report::step(format!(
@@ -204,6 +221,14 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         return parse_tarball_spec(input);
     }
 
+    let (input, integrity) = match input.split_once('#') {
+        Some((spec, pin)) => {
+            validate_sha512_pin(pin)?;
+            (spec, Some(pin.to_string()))
+        }
+        None => (input, None),
+    };
+
     let version_separator = input.rfind('@').filter(|index| *index > 0);
     let (name, requested) = match version_separator {
         Some(index) => {
@@ -244,10 +269,31 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
         }
     }
 
+    if integrity.is_some()
+        && !requested
+            .as_deref()
+            .is_some_and(resolve::looks_like_exact_version)
+    {
+        return Err(GitxError::NpmResolution(format!(
+            "package spec `{input}` has an integrity pin, which needs an exact version like `name@1.2.3#sha512-...`"
+        )));
+    }
+
     Ok(PackageSpec::Registry {
         name: name.to_string(),
         requested,
+        integrity,
     })
+}
+
+fn validate_sha512_pin(pin: &str) -> Result<()> {
+    if !pin.starts_with("sha512-") {
+        return Err(GitxError::NpmResolution(format!(
+            "package pin `#{pin}` must be a sha512 integrity like `#sha512-...`"
+        )));
+    }
+    artifact::integrity_sha512_hex(pin)?;
+    Ok(())
 }
 
 fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
@@ -266,12 +312,7 @@ fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
     }
 
     if let Some(integrity) = integrity {
-        if !integrity.starts_with("sha512-") {
-            return Err(GitxError::NpmResolution(format!(
-                "tarball pin `#{integrity}` must be a sha512 integrity like `#sha512-...`"
-            )));
-        }
-        artifact::integrity_sha512_hex(integrity)?;
+        validate_sha512_pin(integrity)?;
     }
 
     Ok(PackageSpec::Tarball {
@@ -303,6 +344,17 @@ fn command_name_for_request(
     resolved: &[ResolvedPackage],
 ) -> Result<String> {
     if !request.packages.is_empty() {
+        // npm runs a name none of these packages provide from PATH or the
+        // caller's node_modules/.bin, which the preflight never covered
+        if !resolved
+            .iter()
+            .any(|package| bin_names(&package.version).contains(&request.target))
+        {
+            return Err(GitxError::NpmResolution(format!(
+                "none of the requested packages provides a bin named `{}`",
+                request.target
+            )));
+        }
         return Ok(request.target.clone());
     }
 
@@ -325,6 +377,7 @@ fn print_preflight(
     backend: PackageBackend,
     paths: &CachePaths,
     command_name: &str,
+    request: &PackageRunRequest,
     warnings: &[Warning],
 ) {
     eprintln!("GitX package preflight");
@@ -379,6 +432,12 @@ fn print_preflight(
         if let Some(tarball) = &package.version.dist.tarball {
             eprintln!("Tarball: {}", terminal_safe(tarball));
         }
+        if let Some(path) = &package.local_tarball {
+            eprintln!(
+                "Runs: verified copy {}",
+                terminal_safe(&path.display().to_string())
+            );
+        }
         if let Some(file_count) = package.version.dist.file_count {
             eprintln!("Files: {file_count}");
         }
@@ -401,6 +460,16 @@ fn print_preflight(
         }
     }
 
+    eprintln!(
+        "Install scripts: {}",
+        match (request.allow_scripts, backend) {
+            (false, _) => "skipped for these packages and all their dependencies",
+            (true, PackageBackend::Pnpm) => {
+                "allowed for these packages, skipped for their dependencies"
+            }
+            (true, _) => "allowed for these packages and their dependencies",
+        }
+    );
     preflight::print(warnings);
 }
 
@@ -424,7 +493,8 @@ mod tests {
             parse_package_spec("prettier@3.6.2").unwrap(),
             PackageSpec::Registry {
                 name: "prettier".to_string(),
-                requested: Some("3.6.2".to_string())
+                requested: Some("3.6.2".to_string()),
+                integrity: None
             }
         );
     }
@@ -435,7 +505,8 @@ mod tests {
             parse_package_spec("@eslint/js@9.30.0").unwrap(),
             PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
-                requested: Some("9.30.0".to_string())
+                requested: Some("9.30.0".to_string()),
+                integrity: None
             }
         );
     }
@@ -446,7 +517,8 @@ mod tests {
             parse_package_spec("@eslint/js").unwrap(),
             PackageSpec::Registry {
                 name: "@eslint/js".to_string(),
-                requested: None
+                requested: None,
+                integrity: None
             }
         );
     }
@@ -477,6 +549,28 @@ mod tests {
             "https://example.com/tool-1.0.0.tgz#sha512-short",
         ] {
             assert!(parse_package_spec(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn parses_registry_specs_with_sha512_pin_on_exact_versions_only() {
+        let pin = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
+        assert_eq!(
+            parse_package_spec(&format!("npm:@scope/tool@1.2.3#{pin}")).unwrap(),
+            PackageSpec::Registry {
+                name: "@scope/tool".to_string(),
+                requested: Some("1.2.3".to_string()),
+                integrity: Some(pin.to_string())
+            }
+        );
+
+        for input in [
+            format!("tool#{pin}"),
+            format!("tool@latest#{pin}"),
+            "tool@1.2.3#sha1-abc".to_string(),
+            "tool@1.2.3#".to_string(),
+        ] {
+            assert!(parse_package_spec(&input).is_err(), "{input}");
         }
     }
 

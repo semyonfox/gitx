@@ -95,9 +95,18 @@ versions can be reused from GitX's version-record cache. Omitted versions and
 dist-tags (including `latest`) are refreshed from the registry and recorded as
 mutable pointers to exact versions. Semver ranges are not implemented.
 
-GitX currently caches metadata and delegates dependency materialization and
-execution. Its verified tarball cache is not yet connected to `gitx exec`; see
-[CDN cache design](cdn-cache.md#implemented-local-cache).
+Before it runs a package, GitX downloads the version's tarball into its
+verified tarball cache, checks it against the registry's sha512 integrity and
+reads the `package.json` inside it. The preflight then shows the scripts,
+bins and dependencies npm will actually use, not only the registry's copy of
+them. npm or pnpm installs that local file and its dependencies and runs it. A
+cached tarball with the right integrity needs no network. A version without a
+sha512 integrity is refused.
+
+A `name@version#sha512-...` spec refuses a registry whose integrity for that
+version has changed, and installed npm tools record that form. `inspect`,
+`install` and `cache import` read metadata only and do not download the
+tarball. See [CDN cache design](cdn-cache.md#implemented-local-cache).
 
 For an exact package, `npm.rs` also reads published `os`, `cpu`, and `engines`
 metadata. An OS or CPU mismatch is a deny-level compatibility result and stops

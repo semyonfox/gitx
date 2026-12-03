@@ -65,7 +65,8 @@ gitx exec ts-node -p typescript@5.8.3 -p ts-node@10.9.2 -- script.ts
   several packages must be present;
 - `--backend auto|npm|bun|pnpm`;
 - `--yes` to pass the GitX confirmation gate;
-- `--allow-scripts` to opt into backend install lifecycle scripts;
+- `--allow-scripts` to run install lifecycle scripts, which are skipped by
+  default;
 - `--allow-dangerous-scripts`, together with `--allow-scripts`, to override a
   deny-level finding in an install lifecycle script; and
 - `--preview` or `-n` to stop after resolution, scanning, and preflight.
@@ -79,15 +80,25 @@ downloads it, shows the name, version and install scripts from its
 `#sha512-<integrity>` to pin the bytes. The preflight prints the pin for an
 unpinned URL, and `gitx install` records it.
 
+A registry package can be pinned the same way, as
+`name@1.2.3#sha512-<integrity>`. The pin needs an exact version. GitX refuses
+to run it when the registry's integrity for that version differs, and
+`gitx install` records registry packages in this form.
+
 ### Resolution behavior
 
-GitX reads package metadata from `https://registry.npmjs.org`. It does not
-use project npm registry configuration for preflight or support private registry
-metadata. The delegated npm, Bun, or pnpm process still inherits its own
-registry configuration. A configured backend may therefore install a package
-from a different registry than the one GitX inspected. GitX displays the
-public registry integrity value, but does not bind backend execution to that
-value. Check the backend registry before relying on package preflight.
+GitX reads package metadata from `https://registry.npmjs.org`, or from
+`GITX_NPM_REGISTRY` when it is set. It does not use project npm registry
+configuration or support private registry metadata.
+
+Before it runs anything, GitX downloads the version's tarball into its own
+cache and checks it against the sha512 integrity in that metadata. A version
+without a sha512 integrity is refused. The backend gets the path of that
+verified file, never `name@version`, so it cannot fetch different bytes for the
+package itself. A cached tarball with the right integrity needs no network.
+GitX reads the `package.json` inside the tarball for scripts, bins,
+dependencies and platform fields, because that is the file npm installs from.
+Dependencies are still resolved and downloaded by the backend.
 
 Resolution follows these rules:
 
@@ -119,8 +130,8 @@ fall back from an explicit choice.
 
 | Backend | Command emitted | Script handling | Current limits |
 | --- | --- | --- | --- |
-| npm | `npm exec --yes --prefix=<npm global prefix> --registry=<registry> --package=<name>@<exact> -- <bin> ...` | Adds `--strict-allow-scripts --dangerously-allow-all-scripts=false` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | Strict mode can refuse packages whose required scripts are not approved. GitX refuses to run without `--allow-scripts` when npm does not know the strict setting (npm 10 and older) |
-| pnpm | `pnpm --dir <gitx-cache>/npm/backend-cache/pnpm-project --config.registry=<registry> --config.ignore-scripts=true dlx ...` by default | Explicitly enables `ignoreScripts`; with `--allow-scripts`, adds `--allow-build <name>` for selected packages | Transitive build behavior still follows pnpm policy when scripts are allowed |
+| npm | `npm exec --yes --prefix=<npm global prefix> --registry=<registry> --package=<verified .tgz> -- <bin> ...` | Adds `--ignore-scripts --allow-git=none` by default or `--dangerously-allow-all-scripts` with `--allow-scripts` | npm counts `prepare` in a local tarball as an install script, so GitX does not use `--strict-allow-scripts`. Dependency install scripts are skipped without a refusal. Without `--allow-scripts` GitX needs npm 11.9.0 or later, the first with `--allow-git`, because a git dependency runs `prepare` despite `--ignore-scripts` |
+| pnpm | `pnpm --dir <gitx-cache>/npm/backend-cache/pnpm-project --config.registry=<registry> --config.ignore-scripts=true dlx <verified .tgz> ...` by default | Explicitly enables `ignoreScripts`. With `--allow-scripts`, adds `--allow-build` for each selected package, by name and by the `name@file:` id pnpm 12 gives a local tarball | Dependency build scripts follow pnpm policy and stay skipped even with `--allow-scripts` |
 
 npm runs with `--prefix` set to the user's own global prefix, read with
 `npm config get prefix` from inside the GitX cache. npm then reads no project
@@ -147,12 +158,13 @@ credentials.
 
 npm receives `npm_config_cache=<gitx-cache>/npm/backend-cache`. pnpm receives
 `pnpm_config_cache_dir=<gitx-cache>/npm/backend-cache` and stores its package
-store below that directory too. These are backend-managed downloads, separate
-from GitX's verified tarball store.
+store below that directory too. They hold the dependencies the backend
+downloads. The package itself comes from GitX's verified tarball store.
 
 ### Preflight and confirmation
 
-The current npm scan uses registry metadata to check:
+The npm scan uses the registry metadata and the `package.json` inside the
+verified tarball to check:
 
 - missing SHA-512 integrity;
 - `preinstall`, `install`, and `postinstall` scripts;
@@ -160,8 +172,7 @@ The current npm scan uses registry metadata to check:
 - a combined dependency count of 75 or more; and
 - native/platform-looking package names.
 
-Although file-level scan primitives exist, `gitx exec` does not download and
-inspect tarball contents before delegating. It does not yet query advisory
+`gitx exec` does not yet scan the tarball's other files, query advisory
 databases or scan the complete dependency graph.
 
 Warnings require confirmation before execution. In a non-interactive session,
@@ -172,7 +183,13 @@ A suspicious install lifecycle command is a deny-level finding. Execution
 requires both `--allow-scripts` and the separate
 `--allow-dangerous-scripts` acknowledgement. Non-lifecycle package scripts are
 not treated as execution denials because the delegated one-shot install does
-not invoke them. Package preflight renders the effective `allow`, `ask`, or
+not invoke them.
+
+Install scripts are skipped unless `--allow-scripts` is given. A requested
+package with its own `preinstall`, `install` or `postinstall` script, or a
+native build, would then be left half installed, so GitX refuses to run it and
+names the scripts. Dependency install scripts are skipped without a refusal,
+and the preflight says so on its `Install scripts` line. Package preflight renders the effective `allow`, `ask`, or
 `deny` policy separately from its risk level; an unoverridden deny finding is
 reported as high risk rather than as a confirmation-only warning.
 
