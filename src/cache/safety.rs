@@ -96,8 +96,7 @@ pub(super) fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
             context: "resolving current directory before clearing cache".to_string(),
             source,
         })?;
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = env::home_dir()
         .map(|path| resolve_with_existing_ancestor(&path))
         .transpose()?;
 
@@ -121,13 +120,13 @@ pub(super) fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
 /// The user's home directory, which must be absolute. Falling back to `.`
 /// would let a repo in the current directory stand in for the cache or the
 /// install root.
+/// `env::home_dir` reads `USERPROFILE` on Windows, where `HOME` is usually unset.
 pub(crate) fn home_dir(override_variable: &str) -> Result<PathBuf> {
-    env::var_os("HOME")
-        .map(PathBuf::from)
+    env::home_dir()
         .filter(|home| home.is_absolute())
         .ok_or_else(|| {
             GitxError::Message(format!(
-                "cannot find your home directory because HOME is unset or not absolute; set HOME or {override_variable}"
+                "cannot find your home directory; set HOME or {override_variable}"
             ))
         })
 }
@@ -173,8 +172,7 @@ pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
             context: format!("resolving current directory for {name}"),
             source,
         })?;
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = env::home_dir()
         .map(|path| resolve_with_existing_ancestor(&path))
         .transpose()?;
 

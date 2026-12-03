@@ -7,6 +7,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
+    cache::home_dir,
     catalog::{CatalogAction, CatalogCandidate, Compatibility},
     catalog_local::run_command,
     catalog_providers::{Forge, GiteaInstance, forge_candidates},
@@ -26,7 +27,7 @@ pub fn search(
     query: &str,
     local_only: bool,
 ) -> Result<Vec<CatalogCandidate>> {
-    let path = config_path();
+    let path = config_path()?;
     let config = read_config(&path)?;
     let selected = select_catalogs(&config.catalogs, requested_ids, &path)?;
     let mut candidates = Vec::new();
@@ -57,20 +58,22 @@ pub fn search(
     Ok(candidates)
 }
 
-pub fn config_path() -> PathBuf {
-    if let Ok(path) = env::var("GITX_CATALOG_CONFIG") {
-        return PathBuf::from(path);
+/// a catalog can run a command or send a token, so a missing home must never
+/// fall back to a config file in whatever repo gitx runs from
+pub fn config_path() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("GITX_CATALOG_CONFIG") {
+        return Ok(PathBuf::from(path));
     }
-    if let Ok(config_home) = env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(config_home)
-            .join("gitx")
-            .join("catalogs.toml");
+    if let Some(config_home) = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+    {
+        return Ok(config_home.join("gitx").join("catalogs.toml"));
     }
-    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
+    Ok(home_dir("GITX_CATALOG_CONFIG")?
         .join(".config")
         .join("gitx")
-        .join("catalogs.toml")
+        .join("catalogs.toml"))
 }
 
 #[derive(Debug, Deserialize)]
