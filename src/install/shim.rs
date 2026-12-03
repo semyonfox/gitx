@@ -76,6 +76,15 @@ pub(super) fn is_generated_shim(body: &[u8]) -> bool {
         && !command.chars().any(char::is_control)
 }
 
+/// Shims from before install asked for consent called `gitx` from PATH.
+pub(super) fn is_legacy_shim(body: &[u8]) -> bool {
+    is_generated_shim(body)
+        && body
+            .split(|byte| *byte == b'\n')
+            .nth(2)
+            .is_some_and(|command| command.starts_with(b"exec gitx "))
+}
+
 pub(super) fn path_env_contains(dir: &Path) -> bool {
     let Some(paths) = env::var_os("PATH") else {
         return false;

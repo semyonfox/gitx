@@ -3,6 +3,7 @@ use std::fs;
 use crate::{
     display::{outln, terminal_safe},
     error::{GitxError, Result},
+    preflight::Warning,
     prompt::{self, ConfirmAction},
     report,
 };
@@ -10,7 +11,7 @@ use crate::{
 use super::paths::InstallPaths;
 use super::print_preflight;
 use super::resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
-use super::shim::{is_generated_shim, shim_body, shim_command, validate_tool_name};
+use super::shim::{is_generated_shim, is_legacy_shim, shim_body, shim_command, validate_tool_name};
 use super::store::{
     InstallRecord, ensure_regular_file, read_record_with_body, read_records, replace_record,
     replace_record_and_shim,
@@ -84,7 +85,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     let source = parse_install_source(&previous.source)?;
     let ResolvedInstall {
         record: mut next,
-        warnings,
+        mut warnings,
     } = resolve_install_record(&source)?;
     if next.kind != previous.kind {
         return Err(GitxError::Message(format!(
@@ -99,11 +100,15 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     next.source = previous.source.clone();
     let expected_shim = shim_body(&shim_command(&next)?);
     // a deleted shim is out of sync, so update puts it back
-    let shim_changed = if shim_exists {
-        let current_shim = fs::read(&shim_path).map_err(|source| GitxError::Io {
+    let current_shim = if shim_exists {
+        Some(fs::read(&shim_path).map_err(|source| GitxError::Io {
             context: format!("reading installed shim {}", shim_path.display()),
             source,
-        })?;
+        })?)
+    } else {
+        None
+    };
+    let shim_changed = if let Some(current_shim) = &current_shim {
         #[cfg(unix)]
         let shim_mode_changed = {
             use std::os::unix::fs::PermissionsExt;
@@ -143,24 +148,39 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
             resolved: "matches resolved pin".to_string(),
         });
     }
+    // the same version with different bytes is a new pin, not a metadata
+    // refresh, because the shim would run whatever the registry now serves
+    let integrity_changed = previous.integrity != next.integrity;
+    if integrity_changed && previous.pinned == next.pinned {
+        warnings.push(Warning::elevated(format!(
+            "`{}` now has a different integrity for the same version: {} -> {}",
+            next.pinned,
+            previous.integrity.as_deref().unwrap_or("<none>"),
+            next.integrity.as_deref().unwrap_or("<none>")
+        )));
+    }
     let outcome = UpdateOutcome {
         name: name.to_string(),
         source: previous.source.clone(),
         current_pin: previous.pinned.clone(),
         resolved_pin: next.pinned.clone(),
-        pin_changed: previous.pinned != next.pinned,
+        pin_changed: previous.pinned != next.pinned || integrity_changed,
         shim_changed,
         changes,
     };
 
-    // an unchanged pin keeps the consent given when it was installed
-    if outcome.pin_changed {
+    // an unchanged pin keeps the consent given when it was installed. Shims
+    // written before install asked for consent never recorded any, so
+    // repairing one is a fresh install of that pin.
+    let legacy_shim = shim_changed && current_shim.as_deref().is_some_and(is_legacy_shim);
+    let needs_consent = outcome.pin_changed || legacy_shim;
+    if needs_consent {
         print_preflight("GitX update preflight", &next, &shim_path, &warnings);
     }
     if check || !outcome.changed() {
         return Ok(outcome);
     }
-    if outcome.pin_changed {
+    if needs_consent {
         prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Update)?;
     }
 
