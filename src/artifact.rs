@@ -130,6 +130,16 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
     for entry in archive.entries().map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
         let entry_path = entry.path().map_err(io_error)?.into_owned();
+        // npm turns `/package.json` into the root manifest too, and nothing
+        // legitimate packs absolute or parent paths, so refuse them outright
+        if entry_path.components().any(|component| {
+            matches!(
+                component,
+                Component::RootDir | Component::Prefix(_) | Component::ParentDir
+            )
+        }) {
+            return refuse("it has an absolute or parent-relative entry path");
+        }
         // npm drops the first component whatever it is, `.` included, so
         // `./package.json` and `package/package.json` both become the root
         // manifest, while `./x/package.json` does not
@@ -557,6 +567,8 @@ mod tests {
         assert!(read_package_json(shadowed).is_err());
         let dotted = pack("dotted.tgz", &["package/package.json", "./package.json"]);
         assert!(read_package_json(dotted).is_err());
+        let absolute = pack("absolute.tgz", &["package/package.json", "/package.json"]);
+        assert!(read_package_json(absolute).is_err());
     }
 
     fn hex_for_test(bytes: &[u8]) -> String {
