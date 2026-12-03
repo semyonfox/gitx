@@ -99,6 +99,7 @@ pub(super) fn scan_package_metadata(version: &PackageVersion) -> scanner::ScanRe
         .into_iter()
         .collect();
     input.has_install_script = version.has_install_script == Some(true);
+    input.gypfile = version.gypfile == Some(true);
     input.dependency_count = version
         .dependencies
         .as_ref()
@@ -124,6 +125,7 @@ pub(super) fn lifecycle_script_packages(resolved: &[ResolvedPackage]) -> Vec<&st
         .filter(|package| {
             lifecycle_scripts(&package.version).is_some()
                 || package.version.has_install_script == Some(true)
+                || package.version.gypfile == Some(true)
         })
         .map(|package| package.version.name.as_str())
         .collect()

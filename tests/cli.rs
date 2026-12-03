@@ -1112,12 +1112,14 @@ fn tag_resolution_scans_the_full_version_document() {
         "dist-tags": {"latest": "1.0.0"},
         "versions": {"1.0.0": {"name": "demo", "version": "1.0.0", "hasInstallScript": true, "dist": dist}}
     });
+    // the full version document never carries hasInstallScript. A package
+    // with only a binding.gyp shows up as `gypfile` and no scripts
     let full = serde_json::json!({
         "name": "demo", "version": "1.0.0", "bin": "cli.js",
-        "scripts": {"postinstall": "node setup.js"}, "hasInstallScript": true, "dist": dist
+        "scripts": {"postinstall": "node setup.js"}, "dist": dist
     });
     let gyp_only = serde_json::json!({
-        "name": "demo", "version": "2.0.0", "bin": "cli.js", "hasInstallScript": true, "dist": dist
+        "name": "demo", "version": "2.0.0", "bin": "cli.js", "gypfile": true, "dist": dist
     });
     let (registry, server) = serve_registry(
         vec![
@@ -1152,7 +1154,7 @@ fn tag_resolution_scans_the_full_version_document() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "`demo@2.0.0` runs install scripts that its metadata does not list",
+            "`demo@2.0.0` builds a native addon on install: npm runs `node-gyp rebuild` (gypfile)",
         ));
 
     assert_eq!(

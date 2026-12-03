@@ -659,6 +659,7 @@ mod tests {
             keywords: None,
             scripts: None,
             has_install_script: None,
+            gypfile: None,
             dependencies: None,
             optional_dependencies: None,
             peer_dependencies: None,

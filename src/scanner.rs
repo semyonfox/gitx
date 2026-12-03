@@ -114,9 +114,13 @@ pub struct NpmPackageScanInput {
     pub version: String,
     pub integrity: Option<String>,
     pub scripts: BTreeMap<String, String>,
-    /// The registry's `hasInstallScript` flag. npm also sets it for an implicit
-    /// `node-gyp rebuild`, which never appears in `scripts`.
+    /// The abbreviated packument's `hasInstallScript` flag. npm also sets it
+    /// for an implicit `node-gyp rebuild`, which never appears in `scripts`.
     pub has_install_script: bool,
+    /// The full version document's `gypfile` flag. The full document never
+    /// carries `hasInstallScript`, so this is how it shows that npm will run
+    /// `node-gyp rebuild` when the package has no install script of its own.
+    pub gypfile: bool,
     pub dependency_count: usize,
     pub optional_dependency_count: usize,
     pub peer_dependency_count: usize,
@@ -180,7 +184,17 @@ pub fn scan_npm_package(input: &NpmPackageScanInput) -> ScanReport {
         ));
     }
 
-    if input.has_install_script && lifecycle_scripts.is_empty() {
+    let has_own_install =
+        input.scripts.contains_key("install") || input.scripts.contains_key("preinstall");
+    if input.gypfile && !has_own_install {
+        findings.push(ScanFinding::new(
+            ScanSeverity::Warn,
+            ScanCategory::LifecycleScript,
+            format!(
+                "`{label}` builds a native addon on install: npm runs `node-gyp rebuild` (gypfile)"
+            ),
+        ));
+    } else if input.has_install_script && lifecycle_scripts.is_empty() {
         findings.push(ScanFinding::new(
             ScanSeverity::Warn,
             ScanCategory::LifecycleScript,
