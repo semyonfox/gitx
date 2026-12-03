@@ -126,7 +126,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         #[cfg(not(unix))]
         let shim_mode_changed = false;
         let changed = current_shim.as_slice() != expected_shim.as_bytes() || shim_mode_changed;
-        if changed && !is_generated_shim(&current_shim) {
+        if changed && !is_generated_shim(current_shim) {
             return Err(GitxError::Message(format!(
                 "refusing to replace modified installed shim {}; inspect it before updating",
                 shim_path.display()
