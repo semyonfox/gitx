@@ -75,9 +75,13 @@ with `npm:` and may be scoped.
 
 ### Resolution behavior
 
-GitX talks directly to `https://registry.npmjs.org` for package metadata and
-search. It does not currently honor project npm registry configuration or
-implement authenticated/private registry access.
+GitX reads package metadata from `https://registry.npmjs.org`. It does not
+use project npm registry configuration for preflight or support private registry
+metadata. The delegated npm, Bun, or pnpm process still inherits its own
+registry configuration. A configured backend may therefore install a package
+from a different registry than the one GitX inspected. GitX displays the
+public registry integrity value, but does not bind backend execution to that
+value. Check the backend registry before relying on package preflight.
 
 Resolution follows these rules:
 

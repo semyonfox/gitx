@@ -9,7 +9,64 @@ permissions:
   contents: read
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable Rust with lint components
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint all targets
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+      - name: Run tests
+        run: cargo test --all-targets --locked
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install minimum supported Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: 1.88.0
+      - name: Test minimum supported Rust
+        run: cargo test --all-targets --locked
+
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Audit Rust dependencies
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    needs: [quality, test, msrv, audit]
     name: Build ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -19,7 +76,7 @@ jobs:
             os: ubuntu-latest
             binary: gitx
           - name: x86_64-apple-darwin
-            os: macos-13
+            os: macos-15-intel
             binary: gitx
           - name: aarch64-apple-darwin
             os: macos-14
@@ -67,7 +124,7 @@ jobs:
           cd artifacts/gitx-x86_64-pc-windows-msvc
           zip "../../dist/gitx-${tag}-x86_64-pc-windows-msvc.zip" gitx.exe
           cd ../..
-          sha256sum dist/* > dist/SHA256SUMS
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
       - name: Create GitHub release
         shell: bash
         env:

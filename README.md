@@ -20,26 +20,8 @@ See [Product Scope](docs/product-scope.md) for the durable product contract.
 
 ## Install
 
-GitX 0.3.0-rc.1 has prebuilt binaries for Linux, macOS, and Windows. Download
-the archive for your platform from the [release page](https://github.com/semyonfox/gitx/releases), extract it, then put `gitx` on your `PATH`.
-
-On Linux and macOS:
-
-```bash
-tar -xzf gitx-*.tar.gz
-mkdir -p ~/.local/bin
-install -m 755 gitx ~/.local/bin/gitx
-gitx --version
-```
-
-On Windows, extract the ZIP archive and add its directory to `PATH`, then run:
-
-```powershell
-gitx.exe --version
-```
-
-GitX needs Git at runtime. If you prefer to build from source, install Rust
-1.88 or newer with Cargo, then run:
+GitX 0.4.0 is currently available from source. Install Rust 1.88 or newer
+with Cargo, then run:
 
 ```bash
 git clone https://github.com/semyonfox/gitx.git
@@ -48,11 +30,13 @@ cargo install --path . --locked
 gitx --version
 ```
 
-`cargo install` builds the binary and installs it in
-`$CARGO_HOME/bin`, usually `~/.cargo/bin`. Rustup normally adds that directory
-to `PATH`. If `gitx --version` is not found, run
-`export PATH="$HOME/.cargo/bin:$PATH"` and retry. Install Rust with
-[rustup](https://rustup.rs/) if `cargo --version` fails.
+GitX needs Git at runtime. `cargo install` puts the binary in `$CARGO_HOME/bin`,
+usually `~/.cargo/bin`. Rustup normally adds that directory to `PATH`. If
+`gitx --version` is not found, add that directory to `PATH` and retry. Install
+Rust with [rustup](https://rustup.rs/) if `cargo --version` fails.
+
+No release archives are published yet. When binaries are available, they will
+appear on the [release page](https://github.com/semyonfox/gitx/releases).
 
 ## Quick start
 
@@ -109,7 +93,7 @@ gitx update repo-tool --check
 | Check detected Git, runtime, and package toolchains | `gitx doctor` |
 | Enable tab completion | `gitx completion <shell>` |
 
-GitX 0.3 intentionally has one command grammar: the commands in the table are the supported interface. For `run` and `exec`, `--preview` (or `-n`) resolves and shows the preflight without executing. For `update`, `--check` resolves and shows the diff without writing. Completion supports Bash, Zsh, Fish, PowerShell, and Elvish. Put tool arguments after `--` so GitX can reliably distinguish them from its own safety options. Use `gitx <command> --help` for copyable examples and the complete options.
+GitX 0.4 has one command grammar: the commands in the table are the supported interface. For `run` and `exec`, `--preview` (or `-n`) resolves and shows the preflight without executing. For `update`, `--check` resolves and shows the diff without writing. Completion supports Bash, Zsh, Fish, PowerShell, and Elvish. Put tool arguments after `--` so GitX can reliably distinguish them from its own safety options. Use `gitx <command> --help` for copyable examples and the complete options.
 
 Use `-v` or `--verbose` to send high-level stages to standard error, and `-vv` for provider-level search detail. `--progress auto|always|never` controls GitX's animated transfer and Git activity display. GitX reports exact bytes only for transfers it owns, such as a cache import. Package execution remains delegated to npm, Bun, or pnpm, whose own download output stays visible. This keeps `--format json` safe for scripts because its data remains on standard output.
 
@@ -146,7 +130,7 @@ GitX currently:
 
 ## Development checks
 
-The repository CI runs formatting, strict Clippy, tests on Linux, macOS, and Windows, a Rust 1.88 compatibility job, and a RustSec advisory audit. Run the local equivalent with:
+The repository CI and tag release workflow run formatting, strict Clippy, tests on Linux, macOS, and Windows, a Rust 1.88 compatibility job, and a RustSec advisory audit. The release workflow waits for these checks before building binaries. Run the local code checks with:
 
 ```bash
 cargo fmt --all -- --check

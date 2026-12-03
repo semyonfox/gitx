@@ -32,7 +32,6 @@ This is a report of code in the worktree, not a claim that GitX has been publish
 - Npm metadata caches and integrity-addressed tarball imports use atomic writes, recover from corrupt records, retain old exact versions when tags move, and tolerate concurrent imports.
 - Hermetic Git tests cover named refs, exact commits, cache hits, moved refs, and recovery from incomplete snapshots; CLI tests cover JSON contracts, previews, exit-code propagation, cache removal/import, installed-shim forwarding and updates, multi-source search, and destructive-path guards.
 - Formatting, strict Clippy, multi-OS tests, MSRV tests, and RustSec auditing are defined in CI.
-- `cargo test --all-targets` passes for the current worktree.
 
 ## Active Milestones
 

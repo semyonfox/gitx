@@ -302,12 +302,13 @@ struct UpdateOutcome {
     resolved_pin: String,
     changes: Vec<UpdateChange>,
     pin_changed: bool,
+    shim_changed: bool,
     notes: Vec<String>,
 }
 
 impl UpdateOutcome {
     fn changed(&self) -> bool {
-        !self.changes.is_empty()
+        !self.changes.is_empty() || self.shim_changed
     }
 }
 
@@ -363,13 +364,49 @@ fn update_one(name: &str, check: bool) -> Result<UpdateOutcome> {
     // that originally used `--as`.
     next.name = previous.name.clone();
     next.source = previous.source.clone();
+    let expected_shim = shim_body(&shim_command(&next));
+    let current_shim = fs::read(&shim_path).map_err(|source| GitxError::Io {
+        context: format!("reading installed shim {}", shim_path.display()),
+        source,
+    })?;
+    #[cfg(unix)]
+    let shim_mode_changed = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(&shim_path)
+            .map_err(|source| GitxError::Io {
+                context: format!("inspecting installed shim {}", shim_path.display()),
+                source,
+            })?
+            .permissions()
+            .mode()
+            & 0o777
+            != 0o755
+    };
+    #[cfg(not(unix))]
+    let shim_mode_changed = false;
+    let shim_changed = current_shim.as_slice() != expected_shim.as_bytes() || shim_mode_changed;
+    if shim_changed && !is_generated_shim(&current_shim) {
+        return Err(GitxError::Message(format!(
+            "refusing to replace modified installed shim {}; inspect it before updating",
+            shim_path.display()
+        )));
+    }
+    let mut changes = record_changes(&previous, &next);
+    if shim_changed {
+        changes.push(UpdateChange {
+            field: "Shim".to_string(),
+            current: "out of sync".to_string(),
+            resolved: "matches resolved pin".to_string(),
+        });
+    }
     let outcome = UpdateOutcome {
         name: name.to_string(),
         source: previous.source.clone(),
         current_pin: previous.pinned.clone(),
         resolved_pin: next.pinned.clone(),
         pin_changed: previous.pinned != next.pinned,
-        changes: record_changes(&previous, &next),
+        shim_changed,
+        changes,
         notes,
     };
 
@@ -377,7 +414,7 @@ fn update_one(name: &str, check: bool) -> Result<UpdateOutcome> {
         return Ok(outcome);
     }
 
-    if outcome.pin_changed {
+    if outcome.pin_changed || outcome.shim_changed {
         report::step("Writing the new immutable pin and shim");
         replace_record_and_shim(&paths, &next, &previous_record_body)?;
     } else {
@@ -405,6 +442,9 @@ fn render_update_detail(outcome: &UpdateOutcome, check: bool) -> String {
         output.push(if outcome.changed() {
             if outcome.pin_changed {
                 "Action: would replace the pinned target and record the shown metadata".to_string()
+            } else if outcome.shim_changed {
+                "Action: would repair the installed shim and refresh any changed metadata"
+                    .to_string()
             } else {
                 "Action: would refresh the recorded metadata; the pinned target is unchanged"
                     .to_string()
@@ -425,6 +465,11 @@ fn render_update_detail(outcome: &UpdateOutcome, check: bool) -> String {
             "Updated pin: {}",
             terminal_safe(&outcome.resolved_pin)
         ));
+    } else if outcome.shim_changed {
+        if outcome.changes.len() > 1 {
+            output.push("Updated metadata.".to_string());
+        }
+        output.push("Repaired installed shim.".to_string());
     } else {
         output.push("Updated metadata.".to_string());
     }
@@ -467,6 +512,13 @@ pub fn update_all(check: bool) -> Result<()> {
             Ok(outcome) => {
                 if !outcome.changed() {
                     println!("{}: up to date", terminal_safe(name));
+                } else if check && outcome.shim_changed && !outcome.pin_changed {
+                    let action = if outcome.changes.len() > 1 {
+                        "would update metadata and repair shim"
+                    } else {
+                        "would repair shim"
+                    };
+                    println!("{}: {action}", terminal_safe(name));
                 } else if check {
                     println!(
                         "{}: would update {} -> {}",
@@ -474,6 +526,14 @@ pub fn update_all(check: bool) -> Result<()> {
                         terminal_safe(&outcome.current_pin),
                         terminal_safe(&outcome.resolved_pin)
                     );
+                } else if outcome.shim_changed && !outcome.pin_changed {
+                    updated += 1;
+                    let action = if outcome.changes.len() > 1 {
+                        "updated metadata and repaired shim"
+                    } else {
+                        "repaired shim"
+                    };
+                    println!("{}: {action}", terminal_safe(name));
                 } else {
                     updated += 1;
                     println!(
@@ -1085,6 +1145,22 @@ fn encode_record(path: &Path, record: &InstallRecord) -> Result<Vec<u8>> {
 
 fn shim_body(command: &str) -> String {
     format!("#!/bin/sh\n# generated by gitx install; do not edit\n{command}\n")
+}
+
+fn is_generated_shim(body: &[u8]) -> bool {
+    let Ok(body) = std::str::from_utf8(body) else {
+        return false;
+    };
+    let Some(command) = body.strip_prefix("#!/bin/sh\n# generated by gitx install; do not edit\n")
+    else {
+        return false;
+    };
+    let Some(command) = command.strip_suffix(" --yes -- \"$@\"\n") else {
+        return false;
+    };
+    (command.starts_with("exec gitx run '") || command.starts_with("exec gitx exec '"))
+        && command.ends_with('\'')
+        && !command.chars().any(char::is_control)
 }
 
 fn write_atomic_new(path: &Path, body: &[u8], executable: bool) -> Result<()> {

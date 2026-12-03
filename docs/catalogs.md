@@ -203,9 +203,10 @@ not trust signals.
 
 ## Update checks
 
-`gitx update <tool>` handles one installed tool at a time. That is intentional.
-It must preserve the record and shim as one recoverable change, so parallel
-updates would add contention without making one update safer or clearer.
+`gitx update <tool>` handles one installed tool at a time. It replaces the
+record and shim as separate files. An ordinary shim-write error triggers a
+record rollback, but process interruption between the writes can leave them
+out of sync until the next successful update repairs the shim.
 
 The sequence is:
 
@@ -215,8 +216,9 @@ The sequence is:
    point, binary names, platform constraints, runtime requirements, and manifest
    metadata.
 4. Print the exact diff.
-5. With `--check`, stop before writes. Without it, atomically replace the shim
-   only if the pin changed. Metadata-only changes replace only the record.
+5. With `--check`, stop before writes. Without it, replace the record and
+   shim if the pin changed or the shim differs from the resolved record.
+   Metadata-only changes replace only the record when the shim already matches.
 
 ```bash
 gitx update prettier --check

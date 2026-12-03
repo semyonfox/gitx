@@ -284,7 +284,11 @@ installs pin an exact version and integrity value. Git installs pin a commit.
 Updates compare the pin, integrity, description, homepage, license, entry
 point, binary names, platform rules, runtime requirements, and manifest
 metadata. A metadata-only change updates the record without rewriting the
-shim. A changed pin replaces the record and shim atomically.
+shim. A changed pin replaces the record and shim in separate file operations.
+If the process stops between those writes, the record and shim can disagree.
+The next successful `gitx update` checks the shim against the resolved record
+and repairs a mismatch, even when the pin is already current. If the shim no
+longer has GitX's generated format, the update stops rather than replacing it.
 
 Records live under `$GITX_HOME/installed` and shims under `$GITX_HOME/bin`.
 The default `GITX_HOME` is `~/.gitx`.
