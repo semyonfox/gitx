@@ -9,7 +9,7 @@ use crate::{
 };
 
 use super::paths::InstallPaths;
-use super::shim::{shim_body, shim_command, validate_tool_name};
+use super::shim::validate_tool_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -250,31 +250,6 @@ pub(super) fn replace_record(paths: &InstallPaths, record: &InstallRecord) -> Re
     let path = paths.record_path(&record.name);
     let body = encode_record(&path, record)?;
     write_atomic_replace(&path, &body, false)
-}
-
-pub(super) fn replace_record_and_shim(
-    paths: &InstallPaths,
-    record: &InstallRecord,
-    previous_record_body: &[u8],
-) -> Result<()> {
-    let record_path = paths.record_path(&record.name);
-    let shim_path = paths.shim_path(&record.name);
-    let record_body = encode_record(&record_path, record)?;
-    let shim_body = shim_body(&shim_command(record)?);
-
-    write_atomic_replace(&record_path, &record_body, false)?;
-    if let Err(update_error) = write_atomic_replace(&shim_path, shim_body.as_bytes(), true) {
-        if let Err(rollback_error) = write_atomic_replace(&record_path, previous_record_body, false)
-        {
-            return Err(GitxError::Message(format!(
-                "updating `{}` failed: {update_error}; restoring the previous install record also failed: {rollback_error}",
-                record.name
-            )));
-        }
-        return Err(update_error);
-    }
-
-    Ok(())
 }
 
 pub(super) fn encode_record(path: &Path, record: &InstallRecord) -> Result<Vec<u8>> {
