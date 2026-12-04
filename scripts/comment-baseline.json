@@ -13,7 +13,7 @@
   "src/catalog_providers.rs": 19,
   "src/cli.rs": 58,
   "src/display.rs": 15,
-  "src/git.rs": 41,
+  "src/git.rs": 36,
   "src/http.rs": 4,
   "src/inspect.rs": 5,
   "src/install/lifecycle.rs": 17,

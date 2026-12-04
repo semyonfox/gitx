@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -156,53 +156,53 @@ fn checkout_commit(
     }
 
     let remote_dir = paths.git_remote_dir(remote);
-    let final_dir = remote_dir.join(&commit);
-
-    if is_real_dir(&final_dir) && snapshot_is_valid(&remote_dir, remote, &commit) {
+    let cache_hit = if snapshot_is_valid(&remote_dir, remote, &commit) {
+        true
+    } else {
+        paths.ensure_managed_dir(&remote_dir)?;
+        let work = fetch_snapshot(
+            &remote_dir,
+            remote,
+            &commit,
+            named_ref.map(|(_, name)| name),
+        )?;
+        publish_snapshot(&remote_dir, remote, &commit, requested_ref, work)?
+    };
+    if cache_hit {
         report::step("Using a cached Git snapshot");
-        return Ok(GitCheckout {
-            remote: remote.to_string(),
-            requested_ref: requested_ref.map(str::to_string),
-            commit,
-            dir: final_dir,
-            cache_hit: true,
-        });
     }
-
-    paths.ensure_managed_dir(&remote_dir)?;
-    sweep_abandoned_work(&remote_dir);
-    report::step("Fetching a pinned Git snapshot");
-
-    let work = tempfile::Builder::new()
-        .prefix(&work_prefix())
-        .tempdir_in(&remote_dir)
-        .map_err(|source| GitxError::Io {
-            context: format!("creating fetch workspace in {}", remote_dir.display()),
-            source,
-        })?;
-    fetch_into(
-        work.path(),
-        remote,
-        &commit,
-        named_ref.map(|(_, refname)| refname),
-    )?;
-    remove_dir(&work.path().join(".git"))?;
-
-    publish_snapshot(&remote_dir, remote, &commit, requested_ref, work)?;
 
     Ok(GitCheckout {
         remote: remote.to_string(),
         requested_ref: requested_ref.map(str::to_string),
+        dir: remote_dir.join(&commit),
         commit,
-        dir: final_dir,
-        cache_hit: false,
+        cache_hit,
     })
 }
 
-/// Work dirs, marker temp files and stale snapshots all start with one of
-/// these, so a crashed run leaves nothing the sweep cannot recognise. Work
-/// names carry the owning pid as `.fetch-<pid>-<random>` and stale names the
-/// time they were moved aside as `.stale-<commit>-<pid>-<unix time>`.
+fn fetch_snapshot(
+    remote_dir: &Path,
+    remote: &str,
+    commit: &str,
+    fetch_ref: Option<&str>,
+) -> Result<tempfile::TempDir> {
+    sweep_abandoned_work(remote_dir);
+    report::step("Fetching a pinned Git snapshot");
+
+    let work = tempfile::Builder::new()
+        .prefix(&work_prefix())
+        .tempdir_in(remote_dir)
+        .map_err(|source| GitxError::Io {
+            context: format!("creating fetch workspace in {}", remote_dir.display()),
+            source,
+        })?;
+    fetch_into(work.path(), remote, commit, fetch_ref)?;
+    remove_dir(&work.path().join(".git"))?;
+    Ok(work)
+}
+
+/// Work names carry their owner's PID for the sweep.
 const WORK_PREFIX: &str = ".fetch-";
 const STALE_PREFIX: &str = ".stale-";
 /// A stale snapshot may still be running a tool when it is moved aside.
@@ -216,38 +216,54 @@ fn work_prefix() -> String {
     format!("{WORK_PREFIX}{}-", std::process::id())
 }
 
-/// Publish a fetched snapshot. The marker goes down first and the directory
-/// appears by one atomic rename, so a visible snapshot dir is always complete
-/// and nothing ever deletes a directory another process is publishing.
+/// Returns true if another process published the snapshot while we fetched.
 fn publish_snapshot(
     remote_dir: &Path,
     remote: &str,
     commit: &str,
     requested_ref: Option<&str>,
     work: tempfile::TempDir,
-) -> Result<()> {
+) -> Result<bool> {
+    // keep the lock file so waiting processes always lock the same file
+    let lock_path = remote_dir.join(format!(".{commit}.lock"));
+    let _lock = fs::File::create_new(&lock_path)
+        .or_else(|error| {
+            if error.kind() == ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&lock_path)?.is_file()
+            {
+                fs::OpenOptions::new().write(true).open(&lock_path)
+            } else {
+                Err(error)
+            }
+        })
+        .and_then(|file| {
+            fs4::FileExt::lock(&file)?;
+            Ok(file)
+        })
+        .map_err(|source| GitxError::Io {
+            context: format!("locking snapshot {}", lock_path.display()),
+            source,
+        })?;
+
+    if snapshot_is_valid(remote_dir, remote, commit) {
+        return Ok(true);
+    }
+
     let final_dir = remote_dir.join(commit);
-    if fs::symlink_metadata(&final_dir).is_ok() && !snapshot_is_valid(remote_dir, remote, commit) {
-        // left behind without a valid marker, possibly still in use, so move
-        // it aside for the sweep rather than deleting it under someone
+    if fs::symlink_metadata(&final_dir).is_ok() {
+        // a running tool may still need the old snapshot, so leave it for the sweep
         let stale = remote_dir.join(format!(
             "{STALE_PREFIX}{commit}-{}-{}",
             std::process::id(),
             unix_now()
         ));
-        match fs::rename(&final_dir, &stale) {
-            Ok(()) => {}
-            // another process moved it aside first
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(GitxError::Io {
-                    context: format!("moving aside stale snapshot {}", final_dir.display()),
-                    source,
-                });
-            }
-        }
+        fs::rename(&final_dir, &stale).map_err(|source| GitxError::Io {
+            context: format!("moving aside stale snapshot {}", final_dir.display()),
+            source,
+        })?;
     }
 
+    // marker first, then one atomic rename, so a visible dir is complete
     write_snapshot_record(
         remote_dir,
         &SnapshotRecord {
@@ -258,20 +274,12 @@ fn publish_snapshot(
         },
     )?;
 
-    match fs::rename(work.path(), &final_dir) {
-        Ok(()) => {
-            let _ = work.keep();
-            Ok(())
-        }
-        // another process published the same commit first
-        Err(_) if is_real_dir(&final_dir) && snapshot_is_valid(remote_dir, remote, commit) => {
-            Ok(())
-        }
-        Err(source) => Err(GitxError::Io {
-            context: format!("moving snapshot into {}", final_dir.display()),
-            source,
-        }),
-    }
+    fs::rename(work.path(), &final_dir).map_err(|source| GitxError::Io {
+        context: format!("moving snapshot into {}", final_dir.display()),
+        source,
+    })?;
+    let _ = work.keep();
+    Ok(false)
 }
 
 fn write_snapshot_record(remote_dir: &Path, record: &SnapshotRecord) -> Result<()> {
@@ -358,10 +366,6 @@ fn process_is_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
-fn is_real_dir(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
-}
-
 fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<()> {
     run_git(
         Some(work),
@@ -443,8 +447,10 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
 }
 
 fn snapshot_is_valid(remote_dir: &Path, remote: &str, commit: &str) -> bool {
+    // read the marker first, so a new marker cannot validate a directory already moved aside
     read_snapshot_record(remote_dir, commit)
         .is_some_and(|record| record.remote == remote && record.commit == commit)
+        && fs::symlink_metadata(remote_dir.join(commit)).is_ok_and(|metadata| metadata.is_dir())
 }
 
 pub(crate) fn snapshot_identity(remote_dir: &Path, commit: &str) -> Option<(String, String)> {
