@@ -20,7 +20,7 @@ See [Product Scope](docs/product-scope.md) for the durable product contract.
 
 ## Install
 
-GitX 0.4.0 is currently available from source. Install Rust 1.88 or newer
+GitX 0.4.0 is currently available from source. Install Rust 1.89 or newer
 with Cargo, then run:
 
 ```bash
@@ -135,7 +135,7 @@ GitX currently:
 
 ## Development checks
 
-The repository CI and tag release workflow run formatting, strict Clippy, tests on Linux, macOS, and Windows, a Rust 1.88 compatibility job, and a RustSec advisory audit. The release workflow waits for these checks before building binaries. Run the local code checks with:
+The repository CI and tag release workflow run formatting, strict Clippy, tests on Linux, macOS, and Windows, a Rust 1.89 compatibility job, and a RustSec advisory audit. The release workflow waits for these checks before building binaries. Run the local code checks with:
 
 ```bash
 cargo fmt --all -- --check

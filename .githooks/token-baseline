@@ -4,7 +4,7 @@
 39102 src/catalog_local.rs
 27905 src/catalog_providers.rs
 21081 src/cli.rs
-30459 src/git.rs
+30442 src/git.rs
 28657 src/npm/mod.rs
 21760 src/npm/resolve.rs
 37953 src/search.rs
