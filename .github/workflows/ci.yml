@@ -18,6 +18,15 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+      - name: Check file token sizes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch --depth=1 origin "$BASE_REF"
+            export BASELINE_REF=FETCH_HEAD
+          fi
+          .githooks/pre-commit --all
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint all targets
