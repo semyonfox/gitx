@@ -1,5 +1,3 @@
-use std::fs;
-
 use crate::{
     artifact::canonical_sha512,
     display::{outln, terminal_safe},
@@ -9,14 +7,12 @@ use crate::{
     report,
 };
 
-use super::lifecycle::replace_record_and_shim;
+use super::lifecycle::{ShimSnapshot, UpdateBase, UpdateWrite};
 use super::paths::InstallPaths;
 use super::print_preflight;
 use super::resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
 use super::shim::{is_generated_shim, is_legacy_shim, shim_body, shim_command, validate_tool_name};
-use super::store::{
-    InstallKind, InstallRecord, ensure_regular_file, read_record, read_records, replace_record,
-};
+use super::store::{InstallKind, InstallRecord, read_record_with_body, read_records};
 
 /// Re-resolve the source originally used for an installed tool and replace its
 /// pin only when the resolved identity changed.
@@ -69,7 +65,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         )));
     }
     report::step("Reading the installed record and shim");
-    let previous = read_record(&record_path)?;
+    let (previous, record_body) = read_record_with_body(&record_path)?;
     if previous.name != name {
         return Err(GitxError::Message(format!(
             "install record {} belongs to `{}` instead of `{name}`",
@@ -77,10 +73,10 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
             previous.name
         )));
     }
-    let shim_exists = fs::symlink_metadata(&shim_path).is_ok();
-    if shim_exists {
-        ensure_regular_file(&shim_path, "installed shim")?;
-    }
+    let base = UpdateBase {
+        record_body,
+        shim: ShimSnapshot::read(&shim_path)?,
+    };
 
     report::step("Resolving the original source again");
     let source = parse_install_source(&previous.source)?;
@@ -102,32 +98,9 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     next.source = previous.source.clone();
     let expected_shim = shim_body(&shim_command(&next)?);
     // a deleted shim is out of sync, so update puts it back
-    let current_shim = if shim_exists {
-        Some(fs::read(&shim_path).map_err(|source| GitxError::Io {
-            context: format!("reading installed shim {}", shim_path.display()),
-            source,
-        })?)
-    } else {
-        None
-    };
-    let shim_changed = if let Some(current_shim) = &current_shim {
-        #[cfg(unix)]
-        let shim_mode_changed = {
-            use std::os::unix::fs::PermissionsExt;
-            fs::metadata(&shim_path)
-                .map_err(|source| GitxError::Io {
-                    context: format!("inspecting installed shim {}", shim_path.display()),
-                    source,
-                })?
-                .permissions()
-                .mode()
-                & 0o777
-                != 0o755
-        };
-        #[cfg(not(unix))]
-        let shim_mode_changed = false;
-        let changed = current_shim.as_slice() != expected_shim.as_bytes() || shim_mode_changed;
-        if changed && !is_generated_shim(current_shim) {
+    let shim_changed = if let Some(current_shim) = &base.shim {
+        let changed = current_shim.needs_repair(expected_shim.as_bytes());
+        if changed && !is_generated_shim(&current_shim.body) {
             return Err(GitxError::Message(format!(
                 "refusing to replace modified installed shim {}; inspect it before updating",
                 shim_path.display()
@@ -141,7 +114,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     if shim_changed {
         changes.push(UpdateChange {
             field: "Shim".to_string(),
-            current: if shim_exists {
+            current: if base.shim.is_some() {
                 "out of sync"
             } else {
                 "missing"
@@ -176,7 +149,11 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     // written before install asked for consent never recorded any, so
     // repairing one is a fresh install of that pin.
     // a missing shim leaves no trace of whether it was ever consented to
-    let legacy_shim = shim_changed && current_shim.as_deref().is_none_or(is_legacy_shim);
+    let legacy_shim = shim_changed
+        && base
+            .shim
+            .as_ref()
+            .is_none_or(|shim| is_legacy_shim(&shim.body));
     let needs_consent = outcome.pin_changed || legacy_shim;
     if needs_consent {
         print_preflight(
@@ -194,13 +171,14 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Update)?;
     }
 
-    if outcome.pin_changed || outcome.shim_changed {
+    let write = if outcome.pin_changed || outcome.shim_changed {
         report::step("Writing the new pin and shim");
-        replace_record_and_shim(&paths, &next)?;
+        UpdateWrite::RecordAndShim(expected_shim)
     } else {
         report::step("Refreshing managed install metadata");
-        replace_record(&paths, &next)?;
-    }
+        UpdateWrite::RecordOnly
+    };
+    base.publish(&paths, &next, write)?;
     Ok(outcome)
 }
 
