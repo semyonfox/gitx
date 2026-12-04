@@ -27,6 +27,8 @@ jobs:
             export BASELINE_REF=FETCH_HEAD
           fi
           .githooks/pre-commit --all
+      - name: Check source comments
+        run: python3 scripts/check-comments.py
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint all targets

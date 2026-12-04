@@ -38,9 +38,7 @@ pub(super) fn shim_command(record: &InstallRecord) -> Result<String> {
     })
 }
 
-/// Homebrew, Nix and mise put a stable symlink on PATH whose target moves on
-/// every upgrade, and `current_exe` has already followed it. Pin the PATH
-/// entry when it is this same binary, so upgrades keep shims working.
+/// Keep a matching PATH symlink so shims survive upgrades that replace its target.
 fn gitx_executable() -> Result<PathBuf> {
     let exe = env::current_exe().map_err(|source| GitxError::Io {
         context: "finding the gitx executable for the shim".to_string(),

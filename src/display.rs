@@ -6,7 +6,6 @@ use std::{
 
 use crate::error::{GitxError, Result};
 
-/// Output colour policy selected by the root CLI flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorMode {
     Auto,
@@ -19,7 +18,6 @@ const COLOR_ALWAYS: u8 = 1;
 const COLOR_NEVER: u8 = 2;
 static COLOR_MODE: AtomicU8 = AtomicU8::new(COLOR_AUTO);
 
-/// The small set of terminal roles used by the interactive output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Style {
     Accent,
@@ -88,7 +86,6 @@ pub(crate) fn terminal_width() -> usize {
         .unwrap_or(100)
 }
 
-/// Cut `value` to `width` characters, marking the cut with `...`.
 pub(crate) fn truncate(value: &str, width: usize) -> String {
     if value.chars().count() <= width {
         return value.to_string();
@@ -131,7 +128,6 @@ pub(crate) fn write_stdout(text: &str) -> Result<()> {
     }
 }
 
-/// `println!` that goes through [`write_stdout`] and returns its result.
 macro_rules! outln {
     ($($arg:tt)*) => {
         $crate::display::write_stdout(&format!("{}\n", format_args!($($arg)*)))

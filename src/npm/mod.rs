@@ -157,8 +157,6 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     }
 }
 
-/// Resolved package facts for inspect and install flows that need
-/// metadata without executing anything.
 #[derive(Debug, Clone)]
 pub struct PackageInspection {
     pub package: String,

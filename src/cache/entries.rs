@@ -184,8 +184,6 @@ pub(super) fn remove_git_snapshots(paths: &CachePaths, key: &str) -> Result<Vec<
         return Ok(removed);
     }
 
-    // a git source key removes snapshots for that remote, optionally
-    // narrowed to a single pinned commit
     if let Ok(parsed) = source::Source::parse(key)
         && let Some(remote) = parsed.resolved_remote()
     {
@@ -207,7 +205,6 @@ pub(super) fn remove_git_snapshots(paths: &CachePaths, key: &str) -> Result<Vec<
         return Ok(removed);
     }
 
-    // a bare hex key removes matching commits across all remotes
     if key.len() >= 7 && key.chars().all(|character| character.is_ascii_hexdigit()) {
         for remote_entry in read_dir_entries(&snapshots_dir)? {
             if !remote_entry.is_dir() {

@@ -33,8 +33,6 @@ struct SnapshotRecord {
     fetched_at: u64,
 }
 
-/// Resolve a git source to an exact commit and materialize a pinned snapshot
-/// of that commit in the GitX cache.
 pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckout> {
     report::step("Resolving a Git source");
     let remote = source
@@ -69,7 +67,6 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
     }
 }
 
-/// A user-supplied ref name resolved to one exact refname on the remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ResolvedRef {
     refname: String,
@@ -148,7 +145,6 @@ fn checkout_commit(
     commit: &str,
     named_ref: Option<(&str, &str)>,
 ) -> Result<GitCheckout> {
-    // the name the user asked for, and the exact refname it resolved to
     let requested_ref = named_ref.map(|(name, _)| name);
     let commit = commit.to_ascii_lowercase();
 
@@ -264,7 +260,6 @@ fn publish_snapshot(
 
     match fs::rename(work.path(), &final_dir) {
         Ok(()) => {
-            // the directory now lives at final_dir, so there is nothing to clean up
             let _ = work.keep();
             Ok(())
         }
@@ -367,8 +362,6 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
-/// Fetch a single commit into a fresh workspace and check it out,
-/// mirroring how CI checkouts pin exact commits.
 fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<()> {
     run_git(
         Some(work),

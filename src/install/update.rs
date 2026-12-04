@@ -14,8 +14,6 @@ use super::resolve::{ResolvedInstall, parse_install_source, resolve_install_reco
 use super::shim::{is_generated_shim, is_legacy_shim, shim_body, shim_command, validate_tool_name};
 use super::store::{InstallKind, InstallRecord, read_record_with_body, read_records};
 
-/// Re-resolve the source originally used for an installed tool and replace its
-/// pin only when the resolved identity changed.
 pub fn update(name: &str, check: bool, yes: bool) -> Result<String> {
     let outcome = update_one(name, check, yes)?;
     Ok(render_update_detail(&outcome, check))
@@ -38,8 +36,6 @@ impl UpdateOutcome {
     }
 }
 
-/// Resolve the latest identity for one installed tool; unless `check` is set,
-/// apply any resulting pin or metadata change.
 pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOutcome> {
     if !cfg!(unix) {
         return Err(GitxError::Message(
@@ -97,7 +93,6 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
     next.name = previous.name.clone();
     next.source = previous.source.clone();
     let expected_shim = shim_body(&shim_command(&next)?);
-    // a deleted shim is out of sync, so update puts it back
     let shim_changed = if let Some(current_shim) = &base.shim {
         let changed = current_shim.needs_repair(expected_shim.as_bytes());
         if changed && !is_generated_shim(&current_shim.body) {

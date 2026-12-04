@@ -18,8 +18,7 @@ const GITHUB_API: &str = "https://api.github.com";
 const GITLAB_API: &str = "https://gitlab.com/api/v4";
 const CODEBERG_API: &str = "https://codeberg.org/api/v1";
 const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
-/// How many results to ask each remote for. Larger than any `--limit`, so the
-/// exact match a forge ranks low still reaches gitx's own ranking.
+/// Ask for more results than the CLI can show so its ranking can recover a match the forge ranks low.
 const REMOTE_PAGE_SIZE: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,8 +229,6 @@ fn registry_candidates(
     })
 }
 
-/// The code forges GitX searches for repositories. They differ only in
-/// endpoint, auth header and response shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forge {
     GitHub,
@@ -333,7 +330,6 @@ impl Forge {
         })
     }
 
-    /// the `gitx inspect` source for a repository found on this forge
     fn repository_source(&self, repository: &ForgeRepository) -> String {
         match self {
             Self::GitHub => format!("github:{}", repository.full_name),
@@ -678,8 +674,6 @@ struct ForgeSearchResponse {
     items: Vec<ForgeRepository>,
 }
 
-/// GitHub and Gitea repositories share field names apart from the star
-/// count. GitLab projects differ more and convert through `From`.
 #[derive(Debug, Deserialize)]
 struct ForgeRepository {
     full_name: String,

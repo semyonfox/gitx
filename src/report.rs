@@ -12,7 +12,6 @@ use std::{
 
 use crate::display::{Style, colorize_stderr, terminal_safe, terminal_width, truncate};
 
-/// Progress policy selected by the root CLI flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProgressMode {
     Auto,
@@ -58,7 +57,6 @@ pub(crate) fn step(message: impl AsRef<str>) {
     }
 }
 
-/// Print a more granular operation when the caller passes `-vv`.
 pub(crate) fn detail(message: impl AsRef<str>) {
     if VERBOSITY.load(Ordering::Relaxed) > 1 {
         write_line(&format!(
@@ -69,8 +67,6 @@ pub(crate) fn detail(message: impl AsRef<str>) {
     }
 }
 
-/// Render an indeterminate terminal activity indicator for work whose byte
-/// count is unavailable, such as a Git transport operation.
 pub(crate) fn activity(label: impl AsRef<str>) -> Progress {
     Progress::start(label.as_ref(), None)
 }
@@ -139,8 +135,6 @@ impl Progress {
         }
     }
 
-    /// Finish a transfer with a durable final line. This is useful for a
-    /// download or cache import where the completed byte count is meaningful.
     pub(crate) fn finish(mut self) {
         let Some(state) = self.stop() else {
             return;
@@ -159,7 +153,6 @@ impl Progress {
         ));
     }
 
-    /// Stop an activity indicator without adding a persistent completion line.
     pub(crate) fn finish_quietly(mut self) {
         let _ = self.stop();
     }

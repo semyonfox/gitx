@@ -66,8 +66,6 @@ impl DeviceProvider {
     }
 }
 
-/// A package manager's record of what is installed, read with one command
-/// that prints a row per package.
 struct InstalledDatabase {
     manager: &'static str,
     source: &'static str,
@@ -95,7 +93,6 @@ fn on_linux(host: &HostPlatform) -> bool {
     host.os == "linux"
 }
 
-// probed in this order, the first one present is the system database
 const SYSTEM_DATABASES: &[InstalledDatabase] = &[
     InstalledDatabase {
         manager: "dpkg",
@@ -404,9 +401,8 @@ where
         .into_iter()
         .map(|arg| arg.as_ref().to_string())
         .collect();
-    // A package database can be larger than a pipe buffer. Writing it to an
-    // unlinked temporary file avoids deadlocking the child while retaining a
-    // time and size bound for the catalog path.
+    // Use a temporary file so large stdout cannot block the child on a full pipe.
+    // The byte limit applies when reading the finished file.
     let mut stdout = tempfile::tempfile().map_err(|source| GitxError::Io {
         context: format!("creating temporary output for {context}"),
         source,
@@ -657,10 +653,7 @@ fn parse_pacman_sync_packages(output: &str) -> Vec<CatalogCandidate> {
         .collect()
 }
 
-/// `apt-cache show` for every match of a short query such as `lib` runs past
-/// the output limit, so rank the names first and keep only as many as a search
-/// can show. The final ranking uses the same order, so nothing it would have
-/// picked is lost.
+/// Rank first so enriching a broad APT query stays within the output limit.
 fn best_apt_matches(output: &str, query: &str) -> Vec<AptSearchEntry> {
     let mut found = parse_apt_search(output);
     let query = query.to_ascii_lowercase();
