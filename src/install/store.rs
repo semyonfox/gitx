@@ -232,6 +232,10 @@ fn is_exact_pin(kind: InstallKind, pinned: &str) -> bool {
 }
 
 pub(super) fn ensure_regular_file(path: &Path, kind: &str) -> Result<()> {
+    regular_file_metadata(path, kind).map(|_| ())
+}
+
+pub(super) fn regular_file_metadata(path: &Path, kind: &str) -> Result<fs::Metadata> {
     let metadata = fs::symlink_metadata(path).map_err(|source| GitxError::Io {
         context: format!("inspecting {kind} {}", path.display()),
         source,
@@ -243,7 +247,7 @@ pub(super) fn ensure_regular_file(path: &Path, kind: &str) -> Result<()> {
         )));
     }
 
-    Ok(())
+    Ok(metadata)
 }
 
 pub(super) fn replace_record(paths: &InstallPaths, record: &InstallRecord) -> Result<()> {

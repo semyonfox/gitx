@@ -4,7 +4,7 @@
 //! did that. `list` and `search` then reported the new pin while the command
 //! still ran the old one.
 
-use std::{fs, path::Path};
+use std::{fs, io::ErrorKind, path::Path};
 
 use crate::{
     display::terminal_safe,
@@ -12,9 +12,10 @@ use crate::{
 };
 
 use super::paths::InstallPaths;
-use super::shim::{executed_pin, shim_body, shim_command, shim_target};
+use super::shim::{executed_pin, shim_target};
 use super::store::{
-    InstallRecord, encode_record, read_records, write_atomic_new, write_atomic_replace,
+    InstallRecord, encode_record, read_record_with_body, read_records, regular_file_metadata,
+    replace_record, write_atomic_new, write_atomic_replace,
 };
 
 /// Which managed file is published. The legal order is the shim, then the
@@ -270,38 +271,107 @@ pub(super) fn publish_new(
     Ok(())
 }
 
-pub(super) fn replace_record_and_shim(paths: &InstallPaths, record: &InstallRecord) -> Result<()> {
-    admit_publish_order(&publish_steps())?;
-    let record_path = paths.record_path(&record.name);
-    let shim_path = paths.shim_path(&record.name);
-    let record_body = encode_record(&record_path, record)?;
-    let next_shim = shim_body(&shim_command(record)?);
-    let previous_shim = match fs::symlink_metadata(&shim_path) {
-        Ok(_) => Some(fs::read(&shim_path).map_err(|source| GitxError::Io {
-            context: format!("reading installed shim {}", shim_path.display()),
+pub(super) enum UpdateWrite {
+    RecordOnly,
+    RecordAndShim(String),
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct ShimSnapshot {
+    pub(super) body: Vec<u8>,
+    permissions: fs::Permissions,
+}
+
+impl ShimSnapshot {
+    pub(super) fn read(path: &Path) -> Result<Option<Self>> {
+        let metadata = match regular_file_metadata(path, "installed shim") {
+            Ok(metadata) => metadata,
+            Err(GitxError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let body = fs::read(path).map_err(|source| GitxError::Io {
+            context: format!("reading installed shim {}", path.display()),
             source,
-        })?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(source) => {
-            return Err(GitxError::Io {
-                context: format!("inspecting installed shim {}", shim_path.display()),
-                source,
-            });
+        })?;
+        Ok(Some(Self {
+            body,
+            permissions: metadata.permissions(),
+        }))
+    }
+
+    pub(super) fn needs_repair(&self, expected: &[u8]) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if self.permissions.mode() & 0o777 != 0o755 {
+                return true;
+            }
         }
-    };
+        self.body != expected
+    }
+}
+
+pub(super) struct UpdateBase {
+    pub(super) record_body: Vec<u8>,
+    pub(super) shim: Option<ShimSnapshot>,
+}
+
+impl UpdateBase {
+    pub(super) fn publish(
+        self,
+        paths: &InstallPaths,
+        next: &InstallRecord,
+        write: UpdateWrite,
+    ) -> Result<()> {
+        paths.validate_root()?;
+        paths.validate_managed_dirs()?;
+        let record_path = paths.record_path(&next.name);
+        let shim_path = paths.shim_path(&next.name);
+        let record_matches = match read_record_with_body(&record_path) {
+            Ok((_, body)) => body == self.record_body,
+            Err(GitxError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
+        if !record_matches || ShimSnapshot::read(&shim_path)? != self.shim {
+            return Err(GitxError::Message(format!(
+                "refusing to update `{}` because its install changed during resolution or confirmation",
+                next.name
+            )));
+        }
+
+        match write {
+            UpdateWrite::RecordOnly => replace_record(paths, next),
+            UpdateWrite::RecordAndShim(shim) => {
+                let previous_shim = self.shim.as_ref().map(|shim| shim.body.as_slice());
+                replace_record_and_shim(&record_path, &shim_path, next, &shim, previous_shim)
+            }
+        }
+    }
+}
+
+fn replace_record_and_shim(
+    record_path: &Path,
+    shim_path: &Path,
+    record: &InstallRecord,
+    next_shim: &str,
+    previous_shim: Option<&[u8]>,
+) -> Result<()> {
+    admit_publish_order(&publish_steps())?;
+    let record_body = encode_record(record_path, record)?;
 
     let mut shim_written = false;
     for step in publish_steps() {
         match step {
             PublishStep::Shim => {
-                write_atomic_replace(&shim_path, next_shim.as_bytes(), true)?;
+                write_atomic_replace(shim_path, next_shim.as_bytes(), true)?;
                 shim_written = true;
             }
             PublishStep::Record => {
-                if let Err(error) = write_atomic_replace(&record_path, &record_body, false) {
+                if let Err(error) = write_atomic_replace(record_path, &record_body, false) {
                     if shim_written
-                        && let Err(rollback_error) =
-                            restore_shim(&shim_path, previous_shim.as_deref())
+                        && let Err(rollback_error) = restore_shim(shim_path, previous_shim)
                     {
                         return Err(GitxError::Message(format!(
                             "updating `{}` failed: {error}. Restoring the previous shim also failed: {rollback_error}",
@@ -331,8 +401,8 @@ mod tests {
     use std::{collections::BTreeMap, fs};
 
     use super::{
-        InstallEvent, InstallPhase, PublishStep, admit_publish_order, classify_record,
-        publish_steps, visible_records,
+        InstallEvent, InstallPhase, PublishStep, ShimSnapshot, UpdateBase, UpdateWrite,
+        admit_publish_order, classify_record, publish_steps, visible_records,
     };
     use crate::install::paths::InstallPaths;
     use crate::install::shim::{shim_body, shim_command};
@@ -379,6 +449,35 @@ mod tests {
         let old_order = [PublishStep::Record, PublishStep::Shim];
         assert!(admit_publish_order(&old_order).is_err());
         assert!(admit_publish_order(&publish_steps()).is_ok());
+    }
+
+    #[test]
+    fn an_update_cannot_recreate_an_install_removed_since_resolution_started() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = InstallPaths {
+            home: temp.path().join("home"),
+        };
+        paths.ensure_dirs().unwrap();
+        let previous = record("demo", "npm:demo@1.0.0");
+        let record_path = paths.record_path("demo");
+        let shim_path = paths.shim_path("demo");
+        write_record(&paths, &previous);
+        fs::write(&shim_path, shim_body(&shim_command(&previous).unwrap())).unwrap();
+        let base = UpdateBase {
+            record_body: fs::read(&record_path).unwrap(),
+            shim: ShimSnapshot::read(&shim_path).unwrap(),
+        };
+        fs::remove_file(&shim_path).unwrap();
+        fs::remove_file(&record_path).unwrap();
+
+        let next = record("demo", "npm:demo@2.0.0");
+        let shim = shim_body(&shim_command(&next).unwrap());
+        let error = base
+            .publish(&paths, &next, UpdateWrite::RecordAndShim(shim))
+            .unwrap_err();
+        assert!(error.to_string().contains("install changed"));
+        assert!(!shim_path.exists());
+        assert!(!record_path.exists());
     }
 
     #[test]
