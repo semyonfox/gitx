@@ -143,6 +143,14 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-targets --locked
 ```
 
+Turn on the versioned Git hooks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The pre-commit hook blocks staged text files over 5,000 tokens (bytes / 4, so 20,000 bytes) and explains how to split them. Lockfiles, binaries, vendored code and generated files are skipped, either by path, by a generated-file marker near the top, or by `linguist-generated` and `linguist-vendored` in `.gitattributes`. Files that were already too big are listed with a byte ceiling in `.githooks/token-baseline`. They may shrink but not grow, and the list may only get shorter. After shrinking one, run `.githooks/pre-commit --tighten` and commit the updated baseline. CI runs `.githooks/pre-commit --all` so a skipped hook still gets caught.
+
 ## Documentation
 
 | Document | Use it for |

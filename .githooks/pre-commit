@@ -1,0 +1,213 @@
+#!/bin/sh
+# blocks staged files over 5,000 tokens, counted as bytes / 4
+#
+# usage
+#   .githooks/pre-commit            check staged files (what git runs)
+#   .githooks/pre-commit --all      check every file in the index (what CI runs)
+#   .githooks/pre-commit --tighten  lower baseline ceilings to current sizes
+#
+# files already over the limit live in .githooks/token-baseline with a byte
+# ceiling. they may not grow past it, and the baseline may only shrink.
+set -eu
+
+limit_tokens=5000
+limit_bytes=$((limit_tokens * 4))
+baseline=.githooks/token-baseline
+empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+
+cd "$(git rev-parse --show-toplevel)"
+mode=${1:-staged}
+case "$mode" in
+    staged | --all | --tighten) ;;
+    *) echo "usage: .githooks/pre-commit [--all | --tighten]" >&2; exit 2 ;;
+esac
+
+# reads "<bytes> <path>" lines from the baseline in the index, or from a ref
+baseline_from() {
+    git show "$1:$baseline" 2>/dev/null | grep -v '^#' | grep -v '^$' || true
+}
+
+ceiling_for() {
+    printf '%s\n' "$current_baseline" | awk -v p="$1" '{ b = $1; sub(/^[0-9]+ /, ""); if ($0 == p) { print b; exit } }'
+}
+
+is_ignored() {
+    path=$1
+    case "$path" in
+        $baseline) return 0 ;;
+        Cargo.lock | */Cargo.lock | package-lock.json | */package-lock.json | \
+        pnpm-lock.yaml | */pnpm-lock.yaml | yarn.lock | */yarn.lock | \
+        bun.lock | */bun.lock | bun.lockb | */bun.lockb | npm-shrinkwrap.json | */npm-shrinkwrap.json | \
+        go.sum | */go.sum | flake.lock | */flake.lock | uv.lock | */uv.lock | \
+        poetry.lock | */poetry.lock | Gemfile.lock | */Gemfile.lock | composer.lock | */composer.lock)
+            return 0 ;;
+        vendor/* | */vendor/* | third_party/* | */third_party/* | third-party/* | */third-party/* | \
+        node_modules/* | */node_modules/* | target/* | dist/* | build/*)
+            return 0 ;;
+        */generated/* | generated/* | *.generated.* | *_generated.* | *.gen.* | *.pb.go | *_pb2.py | \
+        *.min.js | *.min.css | *.map | *.snap)
+            return 0 ;;
+    esac
+    # .gitattributes can mark anything else generated or vendored
+    if git check-attr linguist-generated linguist-vendored -- "$path" | grep -Eq ': (set|true)$'; then
+        return 0
+    fi
+    # generated-file markers near the top of the staged content
+    if git cat-file blob ":$path" | head -n 5 | grep -Eq '@generated|DO NOT EDIT|[Cc]ode generated|[Aa]uto-?generated'; then
+        return 0
+    fi
+    return 1
+}
+
+advice_for() {
+    case "$1" in
+        tests/*.rs)
+            echo "  - split the integration tests by command or feature into several files under tests/"
+            echo "  - put shared helpers in tests/common/mod.rs and pull them in with mod common"
+            echo "  - move large inline JSON, TOML or text expectations into fixtures/" ;;
+        *.rs)
+            echo "  - turn the module into a directory: keep the public surface in foo/mod.rs (or foo.rs)"
+            echo "    and move each responsibility into its own child module, e.g. foo/parse.rs, foo/render.rs"
+            echo "  - move shared structs and enums into foo/types.rs"
+            echo "  - move #[cfg(test)] mod tests into foo/tests.rs with #[cfg(test)] mod tests; in the parent"
+            echo "  - move large test inputs into fixtures/ and load them with include_str!" ;;
+        *.tsx | *.jsx)
+            echo "  - one component per file, named after the component"
+            echo "  - move hooks into their own use*.ts files and types into a types.ts next to them"
+            echo "  - move fixtures and mock data into __fixtures__/" ;;
+        *.ts | *.js | *.mjs | *.cjs)
+            echo "  - split by responsibility into sibling modules and re-export from an index file if callers need one path"
+            echo "  - move types into a types.ts file"
+            echo "  - move fixtures and mock data into __fixtures__/" ;;
+        *.py)
+            echo "  - turn the module into a package and split by responsibility into submodules"
+            echo "  - move dataclasses and type aliases into types.py"
+            echo "  - move test data into fixture files" ;;
+        *.sh | *.bash | *.zsh)
+            echo "  - move reusable functions into a sourced lib file"
+            echo "  - split independent steps into separate scripts" ;;
+        *.md)
+            echo "  - split by topic into separate pages under docs/ and link them from an index"
+            echo "  - move long examples or logs into their own files" ;;
+        *.json | *.yaml | *.yml | *.toml)
+            echo "  - split the data by section into several files"
+            echo "  - if it is test data, move it under fixtures/ and trim it to what the test needs"
+            echo "  - if it is generated, mark it linguist-generated in .gitattributes" ;;
+        *)
+            echo "  - split it by responsibility into smaller files"
+            echo "  - if it is generated or vendored, mark it in .gitattributes with linguist-generated or linguist-vendored" ;;
+    esac
+}
+
+tokens() {
+    echo $((($1 + 3) / 4))
+}
+
+# lists "<path>" for text files to check. binaries show as "-" in numstat
+list_files() {
+    if [ "$mode" = staged ]; then
+        git -c core.quotePath=false diff --cached --numstat --no-renames --diff-filter=ACM
+    else
+        git -c core.quotePath=false diff --cached --numstat --no-renames "$empty_tree"
+    fi | awk -F '\t' '$1 != "-" { print $3 }'
+}
+
+current_baseline=$(baseline_from "")
+
+if [ "$mode" = --tighten ]; then
+    {
+        echo "# <bytes> <path> for files that were already over $limit_tokens tokens"
+        echo "# ceilings may only go down. run .githooks/pre-commit --tighten after shrinking a file"
+        printf '%s\n' "$current_baseline" | while read -r ceiling path; do
+            [ -n "$path" ] || continue
+            size=$(git cat-file -s ":$path" 2>/dev/null || echo 0)
+            [ "$size" -gt "$limit_bytes" ] || continue
+            [ "$size" -lt "$ceiling" ] && ceiling=$size
+            echo "$ceiling $path"
+        done
+    } > "$baseline"
+    echo "tightened $baseline, review it and stage it"
+    exit 0
+fi
+
+failed=0
+
+# the baseline may only shrink: no new entries and no raised ceilings.
+# staged mode compares with HEAD. --all compares with $BASELINE_REF when CI sets it.
+# a ref without a baseline is the bootstrap commit, so there is nothing to compare
+if [ "$mode" = --all ]; then
+    ref=${BASELINE_REF:-}
+elif git diff --cached --quiet -- "$baseline"; then
+    ref=
+else
+    ref=HEAD
+fi
+if [ -n "$ref" ] && git cat-file -e "$ref:$baseline" 2>/dev/null; then
+    head_baseline=$(baseline_from "$ref")
+    grown=$(printf '%s\n' "$current_baseline" | while read -r ceiling path; do
+        [ -n "$path" ] || continue
+        old=$(printf '%s\n' "$head_baseline" | awk -v p="$path" '{ b = $1; sub(/^[0-9]+ /, ""); if ($0 == p) { print b; exit } }')
+        if [ -z "$old" ] || [ "$ceiling" -gt "$old" ]; then
+            echo "  $path"
+        fi
+    done)
+    if [ -n "$grown" ]; then
+        echo "error: $baseline may only shrink, but these entries were added or raised:"
+        echo "$grown"
+        echo "split the file instead of raising its ceiling"
+        failed=1
+    fi
+fi
+
+files=$(list_files)
+old_ifs=$IFS
+IFS='
+'
+for path in $files; do
+    IFS=$old_ifs
+    size=$(git cat-file -s ":$path")
+    ceiling=$(ceiling_for "$path")
+
+    if [ -n "$ceiling" ]; then
+        if [ "$size" -gt "$ceiling" ]; then
+            echo "error: $path is $size bytes (~$(tokens "$size") tokens) and grew past its baseline of $ceiling bytes"
+            echo "it was already over the $limit_tokens token limit, so it may shrink but not grow. to bring it down:"
+            advice_for "$path"
+            echo
+            failed=1
+        elif [ "$size" -lt "$ceiling" ]; then
+            echo "error: $path shrank to $size bytes, below its baseline of $ceiling bytes"
+            echo "lock in the gain: run .githooks/pre-commit --tighten and stage $baseline"
+            echo
+            failed=1
+        fi
+        continue
+    fi
+
+    [ "$size" -gt "$limit_bytes" ] || continue
+    is_ignored "$path" && continue
+
+    echo "error: $path is $size bytes (~$(tokens "$size") tokens), over the $limit_tokens token limit ($limit_bytes bytes)"
+    echo "split it before committing:"
+    advice_for "$path"
+    echo
+    failed=1
+done
+IFS=$old_ifs
+
+# entries for files that are gone or under the limit should be dropped
+if [ "$mode" = --all ]; then
+    printf '%s\n' "$current_baseline" | while read -r ceiling path; do
+        [ -n "$path" ] || continue
+        size=$(git cat-file -s ":$path" 2>/dev/null || echo 0)
+        if [ "$size" -le "$limit_bytes" ]; then
+            echo "error: $path is no longer over the limit, run .githooks/pre-commit --tighten to drop it from $baseline"
+            exit 1
+        fi
+    done || failed=1
+fi
+
+if [ "$failed" -ne 0 ]; then
+    echo "commit blocked by the token size check. use git commit --no-verify only if the file really cannot be split"
+    exit 1
+fi
