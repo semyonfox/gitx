@@ -10,6 +10,7 @@ use crate::{
     report, toolchain,
 };
 
+mod lifecycle;
 mod paths;
 mod resolve;
 mod shim;
@@ -20,9 +21,10 @@ pub(crate) use paths::InstallPaths;
 pub(crate) use store::InstallKind;
 pub(crate) use update::{update, update_all};
 
+use lifecycle::{publish_new, visible_records};
 use resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
 use shim::{is_generated_shim, path_env_contains, shim_body, shim_command, validate_tool_name};
-use store::{InstallRecord, encode_record, ensure_regular_file, read_records, write_atomic_new};
+use store::{InstallRecord, encode_record, ensure_regular_file};
 
 /// A managed tool that can be surfaced by local search without executing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,12 +101,7 @@ pub fn install(input: &str, name_override: Option<&str>, yes: bool) -> Result<St
     );
     prompt::confirm_if_needed(&warnings, yes, ConfirmAction::Install)?;
     report::step("Writing the managed install shim and record");
-    // shim first: a record without its shim reads as installed but cannot run
-    write_atomic_new(&shim_path, shim.as_bytes(), true)?;
-    if let Err(error) = write_atomic_new(&record_path, &record_body, false) {
-        let _ = fs::remove_file(&shim_path);
-        return Err(error);
-    }
+    publish_new(&shim_path, &shim, &record_path, &record_body)?;
 
     let mut output = vec![format!(
         "Installed {} -> {}",
@@ -144,7 +141,7 @@ pub fn search(query: &str) -> Result<Vec<InstalledToolMatch>> {
     paths.validate_managed_dirs()?;
 
     let normalized = query.trim().to_ascii_lowercase();
-    let mut matches: Vec<_> = read_records(&paths)?
+    let mut matches: Vec<_> = visible_records(&paths)?
         .into_iter()
         .filter(|record| {
             let haystack = std::iter::once(record.name.as_str())
@@ -230,7 +227,7 @@ pub fn list() -> Result<String> {
     if paths.home.exists() {
         paths.validate_managed_dirs()?;
     }
-    let mut records = read_records(&paths)?;
+    let mut records = visible_records(&paths)?;
 
     if records.is_empty() {
         return Ok("No tools installed.".to_string());

@@ -9,13 +9,13 @@ use crate::{
     report,
 };
 
+use super::lifecycle::replace_record_and_shim;
 use super::paths::InstallPaths;
 use super::print_preflight;
 use super::resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
 use super::shim::{is_generated_shim, is_legacy_shim, shim_body, shim_command, validate_tool_name};
 use super::store::{
-    InstallKind, InstallRecord, ensure_regular_file, read_record_with_body, read_records,
-    replace_record, replace_record_and_shim,
+    InstallKind, InstallRecord, ensure_regular_file, read_record, read_records, replace_record,
 };
 
 /// Re-resolve the source originally used for an installed tool and replace its
@@ -69,7 +69,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
         )));
     }
     report::step("Reading the installed record and shim");
-    let (previous, previous_record_body) = read_record_with_body(&record_path)?;
+    let previous = read_record(&record_path)?;
     if previous.name != name {
         return Err(GitxError::Message(format!(
             "install record {} belongs to `{}` instead of `{name}`",
@@ -196,7 +196,7 @@ pub(super) fn update_one(name: &str, check: bool, yes: bool) -> Result<UpdateOut
 
     if outcome.pin_changed || outcome.shim_changed {
         report::step("Writing the new pin and shim");
-        replace_record_and_shim(&paths, &next, &previous_record_body)?;
+        replace_record_and_shim(&paths, &next)?;
     } else {
         report::step("Refreshing managed install metadata");
         replace_record(&paths, &next)?;
