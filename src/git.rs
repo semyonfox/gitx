@@ -237,7 +237,7 @@ fn publish_snapshot(
             }
         })
         .and_then(|file| {
-            fs4::FileExt::lock(&file)?;
+            file.lock()?;
             Ok(file)
         })
         .map_err(|source| GitxError::Io {
