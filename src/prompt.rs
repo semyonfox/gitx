@@ -5,7 +5,6 @@ use crate::{
     preflight::Warning,
 };
 
-/// What the user is consenting to when a preflight produced warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmAction {
     Run,

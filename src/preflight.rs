@@ -1,6 +1,5 @@
 use crate::display::terminal_safe;
 
-/// How much a preflight warning should weigh on the decision to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Severity {
     /// Worth knowing before running, such as a mutable ref.
@@ -94,15 +93,11 @@ pub(crate) fn policy(warnings: &[Warning]) -> Policy {
     }
 }
 
-/// Sort by text and drop repeats, so the same finding from two packages or
-/// two sources is listed once.
 pub(crate) fn normalize(warnings: &mut Vec<Warning>) {
     warnings.sort_by(|left, right| left.text.cmp(&right.text));
     warnings.dedup_by(|left, right| left.text == right.text);
 }
 
-/// The risk, policy and warning lines every preflight ends with: run, exec,
-/// inspect, install and update.
 pub(crate) fn render(warnings: &[Warning]) -> Vec<String> {
     let mut lines = vec![
         format!("Risk: {}", risk(warnings).as_str()),

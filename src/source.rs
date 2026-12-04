@@ -99,10 +99,7 @@ impl Source {
             return parse_npm(trimmed);
         }
 
-        // a checkout that happens to be named `x.git` is still a local tool,
-        // only a bare repository is a git remote. `sub/tool` is a path when
-        // that directory exists, but a bare word never is, and `@scope/name`
-        // stays an npm package
+        // ADR-0002
         let path = Path::new(trimmed);
         if path.is_dir()
             && !is_bare_repository(path)
@@ -233,9 +230,7 @@ fn parse_github(input: &str) -> Result<Source> {
     })
 }
 
-/// GitLab supports nested groups, and a generic Git source already carries
-/// the right execution semantics. Keep the convenient forge prefix as syntax
-/// only, so no host-specific runtime branch is needed after parsing.
+/// ADR-0002
 fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
     let body = input.strip_prefix(&format!("{host}:")).ok_or_else(|| {
         GitxError::InvalidHostedGitSource {
@@ -264,9 +259,7 @@ fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
     })
 }
 
-/// Gitea, Forgejo and Codeberg repositories are always `owner/repo`, so the
-/// last two segments name the repository and everything before them is the
-/// instance, including a port or a subpath install.
+/// ADR-0002
 fn parse_gitea(input: &str, body: &str) -> Result<Source> {
     let invalid = || GitxError::InvalidGiteaSource {
         input: input.to_string(),
@@ -353,7 +346,6 @@ fn parse_npm(input: &str) -> Result<Source> {
     let invalid = || GitxError::InvalidNpmSource {
         input: input.to_string(),
     };
-    // tarball URLs are recognised before this, so only registry specs land here
     let npm::PackageSpec::Registry {
         name, requested, ..
     } = npm::parse_package_spec(input).map_err(|_| invalid())?
@@ -368,8 +360,6 @@ fn parse_npm(input: &str) -> Result<Source> {
     })
 }
 
-/// Split a trailing `#commit` or `@ref`. `takes_named_ref` decides whether
-/// the part before an `@` can carry a ref at all.
 fn split_reference(
     input: &str,
     takes_named_ref: impl Fn(&str) -> bool,

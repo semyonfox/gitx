@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Benchmark GitX against the commands it delegates to or wraps.
-#
 # Every mutable cache lives below BENCH_ROOT. A benchmark-created root moves to
 # the desktop trash on exit when gio is available. Existing npm, Bun, pnpm,
 # APT, and GitX caches are never cleared or reused.

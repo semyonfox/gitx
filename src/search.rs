@@ -177,7 +177,6 @@ impl RemoteProvider {
     }
 }
 
-/// The most results one search can show.
 pub(crate) const MAX_LIMIT: usize = 20;
 
 pub fn search(mut request: SearchRequest) -> Result<String> {
@@ -340,8 +339,7 @@ fn collect_candidates(
 ) -> Result<Vec<CatalogCandidate>> {
     let explicit = !default_sources;
 
-    // network lookups are the slowest part, so they start before any local
-    // work and are joined once at the end
+    // ADR-0001
     let remote = start_remote_providers(request, sources, host, explicit, notes)?;
 
     let mut candidates = Vec::new();
@@ -791,8 +789,7 @@ fn project_candidates(
     Ok(candidates)
 }
 
-/// Keep the first source's result when it would produce the same next command.
-/// Local results intentionally precede remote catalog results.
+/// ADR-0001
 fn deduplicate_candidates(candidates: Vec<CatalogCandidate>) -> Vec<CatalogCandidate> {
     let mut seen = HashSet::new();
     candidates
@@ -806,8 +803,7 @@ fn deduplicate_candidates(candidates: Vec<CatalogCandidate>) -> Vec<CatalogCandi
         .collect()
 }
 
-/// Exact name matches first, then prefix and word matches, then everything
-/// else. Stable, so each tier keeps the local-first collection order.
+/// Stable sorting preserves the collection order among equally relevant results.
 fn rank_candidates(candidates: Vec<CatalogCandidate>, query: &str) -> Vec<CatalogCandidate> {
     if query.is_empty() {
         return candidates;
@@ -838,9 +834,7 @@ pub(crate) fn relevance(name: &str, query: &str) -> u8 {
     }
 }
 
-/// Cap how many slots one source may take so a chatty catalog like the pacman
-/// sync cache cannot push every other source out of the result window. Leftover
-/// slots fall back to overflow results in ranked order.
+/// ADR-0001
 fn diversify_candidates(candidates: Vec<CatalogCandidate>, limit: usize) -> Vec<CatalogCandidate> {
     let cap = limit.div_ceil(2).max(1);
     let mut counts: HashMap<String, usize> = HashMap::new();

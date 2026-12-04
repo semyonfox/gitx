@@ -8,8 +8,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const SEARCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// One client per timeout profile for the whole process, so requests share
-/// the connection pool and the TLS setup is paid once.
+/// Sharing a client lets requests reuse its connection pool.
 pub(crate) fn client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     shared(&CLIENT, REQUEST_TIMEOUT)

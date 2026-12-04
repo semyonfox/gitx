@@ -215,8 +215,6 @@ pub(crate) fn tool_warnings(
     warnings
 }
 
-/// The tool, runtime, entrypoint and declared permissions that the run,
-/// install and update preflights all show for a manifest.
 pub(crate) fn manifest_lines(manifest: &Manifest) -> Vec<String> {
     let permissions = &manifest.permissions;
     vec![

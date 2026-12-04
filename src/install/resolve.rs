@@ -17,7 +17,6 @@ use super::store::{InstallKind, InstallRecord};
 pub(super) struct ResolvedInstall {
     pub(super) record: InstallRecord,
     pub(super) warnings: Vec<Warning>,
-    /// The manifest a git install read, for the preflight.
     pub(super) manifest: Option<Manifest>,
 }
 
@@ -146,7 +145,6 @@ pub(super) fn install_git(source: &Source) -> Result<ResolvedInstall> {
 pub(super) fn parse_install_source(input: &str) -> Result<Source> {
     match Source::parse(input) {
         Ok(source) => Ok(source),
-        // bare names like `prettier` install from npm
         Err(GitxError::UnsupportedSource(_)) => Source::parse(&format!("npm:{input}")),
         Err(error) => Err(error),
     }

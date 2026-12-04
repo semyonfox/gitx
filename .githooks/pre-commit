@@ -1,13 +1,4 @@
 #!/bin/sh
-# blocks staged files over 5,000 tokens, counted as bytes / 4
-#
-# usage
-#   .githooks/pre-commit            check staged files (what git runs)
-#   .githooks/pre-commit --all      check every file in the index (what CI runs)
-#   .githooks/pre-commit --tighten  lower baseline ceilings to current sizes
-#
-# files already over the limit live in .githooks/token-baseline with a byte
-# ceiling. they may not grow past it, and the baseline may only shrink.
 set -eu
 
 limit_tokens=5000
@@ -22,7 +13,6 @@ case "$mode" in
     *) echo "usage: .githooks/pre-commit [--all | --tighten]" >&2; exit 2 ;;
 esac
 
-# reads "<bytes> <path>" lines from the baseline in the index, or from a ref
 baseline_from() {
     git show "$1:$baseline" 2>/dev/null | grep -v '^#' | grep -v '^$' || true
 }
@@ -52,7 +42,6 @@ is_ignored() {
     if git check-attr linguist-generated linguist-vendored -- "$path" | grep -Eq ': (set|true)$'; then
         return 0
     fi
-    # generated-file markers near the top of the staged content
     if git cat-file blob ":$path" | head -n 5 | grep -Eq '@generated|DO NOT EDIT|[Cc]ode generated|[Aa]uto-?generated'; then
         return 0
     fi
@@ -103,7 +92,7 @@ tokens() {
     echo $((($1 + 3) / 4))
 }
 
-# lists "<path>" for text files to check. binaries show as "-" in numstat
+# numstat marks binaries with "-"
 list_files() {
     if [ "$mode" = staged ]; then
         git -c core.quotePath=false diff --cached --numstat --no-renames --diff-filter=ACM
@@ -132,9 +121,8 @@ fi
 
 failed=0
 
-# the baseline may only shrink: no new entries and no raised ceilings.
-# staged mode compares with HEAD. --all compares with $BASELINE_REF when CI sets it.
-# a ref without a baseline is the bootstrap commit, so there is nothing to compare
+# staged mode compares with HEAD. CI supplies BASELINE_REF for --all.
+# a ref without a baseline is the bootstrap commit.
 if [ "$mode" = --all ]; then
     ref=${BASELINE_REF:-}
 elif git diff --cached --quiet -- "$baseline"; then
@@ -195,7 +183,6 @@ for path in $files; do
 done
 IFS=$old_ifs
 
-# entries for files that are gone or under the limit should be dropped
 if [ "$mode" = --all ]; then
     printf '%s\n' "$current_baseline" | while read -r ceiling path; do
         [ -n "$path" ] || continue

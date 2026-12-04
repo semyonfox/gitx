@@ -28,13 +28,10 @@ pub(super) enum PublishStep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InstallEvent {
-    /// Report this phase as a runnable install of the record pin.
     ObserveInstalled,
-    /// Write a new record while the shim still names the previous pin.
     PublishRecordAheadOfShim,
 }
 
-/// What the shim and the record mean together.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum InstallPhase {
     Absent,
@@ -56,7 +53,6 @@ pub(super) enum InstallPhase {
         name: String,
         record_pin: String,
     },
-    /// Both files exist and name different pins.
     Diverged {
         name: String,
         record_pin: String,

@@ -26,7 +26,6 @@ use resolve::{ResolvedInstall, parse_install_source, resolve_install_record};
 use shim::{is_generated_shim, path_env_contains, shim_body, shim_command, validate_tool_name};
 use store::{InstallRecord, encode_record, ensure_regular_file};
 
-/// A managed tool that can be surfaced by local search without executing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledToolMatch {
     pub name: String,

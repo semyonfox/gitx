@@ -4,8 +4,7 @@ use serde::Serialize;
 
 use crate::display::{Style, colorize, terminal_safe};
 
-/// The machine GitX is evaluating candidates for. Providers use this to label
-/// results that cannot work on the current platform instead of hiding them.
+/// Keep incompatible candidates visible and label them for this host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostPlatform {
@@ -177,14 +176,10 @@ impl CatalogAction {
     }
 }
 
-/// A normalized result from a package registry, Git host, local project, or
-/// operating-system catalog. The fields intentionally describe what GitX knows
-/// now; unknown compatibility is shown as unknown rather than guessed.
+/// Unknown compatibility stays unknown in search results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogCandidate {
-    /// The adapter category that produced this record, such as `npm registry`
-    /// or `Flatpak installed app`.
     pub source: String,
     /// The concrete registry, cache, local database, or configuration origin.
     /// This is required so a result never looks source-less in text or JSON.

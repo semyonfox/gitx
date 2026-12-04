@@ -21,7 +21,6 @@ pub(super) struct ResolvedPackage {
     pub(super) version: PackageVersion,
     pub(super) requested_was_mutable: bool,
     pub(super) cache_status: ResolutionCacheStatus,
-    // worked out once here, then read by warnings, the preflight and policy
     pub(super) scan: scanner::ScanReport,
     pub(super) compatibility: Compatibility,
     /// verified copy of the package tarball, handed to the backend instead
@@ -311,8 +310,6 @@ fn same_sha512(integrity: Option<&str>, pin: &str) -> bool {
     }
 }
 
-/// Registry metadata for one version: whether the request was a dist-tag,
-/// and how the version cache answered
 fn resolve_registry_metadata(
     paths: &CachePaths,
     name: &str,

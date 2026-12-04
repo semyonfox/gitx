@@ -215,7 +215,6 @@ fn cache_import_uses_an_exact_cached_record_without_network_access() {
         .assert()
         .success()
         .stdout(predicate::str::contains("npm: imported"))
-        // a 5-byte import finishes before the bar's first draw
         .stderr(predicate::str::contains("C---").not())
         .stderr(predicate::str::contains(
             "Importing cached package tarball complete: 5 B / 5 B",
@@ -444,7 +443,6 @@ fn remove_and_update_only_touch_shims_gitx_wrote() {
         command
     };
 
-    // a deleted shim is put back by update
     std::fs::remove_file(&shim).unwrap();
     gitx(&["update", "demo-tool"]).assert().success();
     assert!(shim.is_file());
@@ -2197,8 +2195,7 @@ fn serve_json_once(body: String) -> (String, thread::JoinHandle<()>) {
     (format!("http://{address}"), handle)
 }
 
-/// Create a bare repo holding one commit on `main` and return its file URL.
-/// Panics when git is missing, so git-backed tests never pass vacuously.
+/// Panic if git is missing so Git-backed tests cannot pass vacuously.
 #[cfg(unix)]
 fn git_tool_remote(dir: &std::path::Path, manifest: &str, entry: &str, body: &str) -> String {
     let work = dir.join("work");
@@ -2227,10 +2224,7 @@ fn git(cwd: &std::path::Path, args: &[&str]) {
     );
 }
 
-/// A canned registry: one response per connection, 404 for unknown paths,
-/// until `requests` connections were handled. Returns the requested paths.
-/// Serve each route's body. `{registry}` in a body becomes this server's
-/// address, so metadata can point at tarballs it also serves.
+/// Replace `{registry}` in text responses so metadata can point at local tarballs.
 fn serve_registry(
     routes: Vec<(&'static str, Vec<u8>)>,
     requests: usize,
@@ -2281,7 +2275,6 @@ fn serve_registry(
     (format!("http://{address}"), handle)
 }
 
-/// Claim a directory as a GitX cache the way gitx does on its first write.
 fn mark_cache(cache: &std::path::Path) {
     std::fs::write(cache.join(".gitx-cache-v1"), "gitx-cache-v1\n").unwrap();
 }
@@ -2292,7 +2285,6 @@ fn seed_cached_package(cache: &std::path::Path, package: &str, version: &str) ->
     seed_cached_package_with(cache, package, version, &serde_json::json!({}))
 }
 
-/// `manifest` lands in the tarball's package.json and in the metadata.
 fn seed_cached_package_with(
     cache: &std::path::Path,
     package: &str,
@@ -2415,7 +2407,6 @@ fn sha512_integrity(bytes: &[u8]) -> String {
     )
 }
 
-/// The pin `gitx install demo@1.2.3` records for the seeded package.
 fn demo_pin() -> String {
     format!(
         "npm:demo@1.2.3#{}",

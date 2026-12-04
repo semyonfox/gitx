@@ -41,7 +41,6 @@ pub fn exists_on_path(name: &str) -> bool {
     find_on_path(name).is_some()
 }
 
-/// The first executable called `name` on PATH.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
     let path = find_in_dirs(name, env::split_paths(&paths))?;
