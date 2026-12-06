@@ -35,8 +35,8 @@ usually `~/.cargo/bin`. Rustup normally adds that directory to `PATH`. If
 `gitx --version` is not found, add that directory to `PATH` and retry. Install
 Rust with [rustup](https://rustup.rs/) if `cargo --version` fails.
 
-No release archives are published yet. When binaries are available, they will
-appear on the [release page](https://github.com/semyonfox/gitx/releases).
+Prebuilt binaries for Linux x86_64, macOS (Intel and Apple Silicon) and Windows
+x86_64 are on the [release page](https://github.com/semyonfox/gitx/releases).
 
 ## Quick start
 
