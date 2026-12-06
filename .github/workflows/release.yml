@@ -135,4 +135,4 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
             prerelease+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes "${prerelease[@]}"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease[@]}"
