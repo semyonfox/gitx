@@ -292,11 +292,12 @@ fn matching_file_examples(
     let mut examples: Vec<_> = files
         .iter()
         .filter(|file| predicate(file))
+        .take(4)
         .map(|file| file.path.clone())
-        .take(3)
         .collect();
 
-    if files.iter().filter(|file| predicate(file)).count() > examples.len() {
+    if examples.len() > 3 {
+        examples.truncate(3);
         examples.push("...".to_string());
     }
 
@@ -346,20 +347,23 @@ fn looks_native_package_name(name: &str) -> bool {
     has_platform && has_arch
 }
 
+fn ends_with_ascii_ignore_case(value: &str, suffix: &str) -> bool {
+    value.len() >= suffix.len()
+        && value.as_bytes()[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
 fn looks_native_file(file: &TarballFileSummary) -> bool {
-    let path = file.path.to_ascii_lowercase();
     [
         ".node", ".so", ".dylib", ".dll", ".exe", ".a", ".wasm", ".o",
     ]
     .iter()
-    .any(|extension| path.ends_with(extension))
+    .any(|extension| ends_with_ascii_ignore_case(&file.path, extension))
 }
 
 fn looks_shell_script_file(file: &TarballFileSummary) -> bool {
-    let path = file.path.to_ascii_lowercase();
     if [".sh", ".bash", ".zsh", ".fish"]
         .iter()
-        .any(|extension| path.ends_with(extension))
+        .any(|extension| ends_with_ascii_ignore_case(&file.path, extension))
     {
         return true;
     }

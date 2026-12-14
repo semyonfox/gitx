@@ -39,5 +39,7 @@
   "src/selector.rs": 6,
   "src/source.rs": 12,
   "src/toolchain.rs": 10,
-  "tests/cli.rs": 28
+  "tests/cli.rs": 28,
+  "tools/bench/compare.sh": 3,
+  "tools/bench/run.sh": 3
 }
