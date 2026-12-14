@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Unified dev-only benchmark harness for gitx.
-# Zero production runtime or bundle impact.
-#
-# Usage:
-#   ./tools/bench/run.sh [--output <path>] [--tag <name>] [--iterations <n>] [--warmup <n>] [--skip-build]
-#
-# Outputs standard JSON:
-#   { "commit", "branch", "dirty", "variant", "timestamp", "host": {...}, "scenarios": { "<name>": { "<metric>": <value> } } }
+# dev-only benchmark harness for gitx
+# usage: ./tools/bench/run.sh [--output <path>] [--tag <name>] [--iterations <n>] [--warmup <n>] [--skip-build]
+# writes json with commit, branch, dirty, variant, timestamp, host load and per-scenario metrics
 
 set -euo pipefail
 
@@ -41,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)

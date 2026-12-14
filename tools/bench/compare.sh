@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Compare two gitx benchmark JSON reports produced by tools/bench/run.sh.
-#
-# Usage:
-#   ./tools/bench/compare.sh <baseline.json> <candidate.json> [--threshold <pct>] [--fail-on-regression]
+# compare two reports from tools/bench/run.sh
+# usage: ./tools/bench/compare.sh <baseline.json> <candidate.json> [--threshold <pct>] [--fail-on-regression]
 
 set -euo pipefail
 
@@ -172,7 +170,7 @@ for name in all_scenarios:
             is_reg = pct > threshold
             is_imp = pct < -threshold
 
-        # Under high host load, only gate regressions on min_ms and load-independent metrics.
+        # under host load only min_ms and load-independent metrics can gate a regression
         noisy_under_load = loaded_mode and m in ("p50_ms", "p95_ms", "mean_ms", "max_ms")
 
         status = "same"
