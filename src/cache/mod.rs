@@ -154,8 +154,9 @@ impl CachePaths {
 
     pub fn ensure_base_dirs(&self) -> Result<()> {
         self.ensure_cache_root()?;
+        let canonical_root = self.canonical_root()?;
         for path in self.base_dirs() {
-            self.ensure_managed_dir_inner(&path)?;
+            self.ensure_managed_dir_inner(&path, &canonical_root)?;
         }
         self.remove_retired_dirs();
 
@@ -197,9 +198,10 @@ impl CachePaths {
             return Ok(false);
         }
         validate_cache_marker(&self.root)?;
+        let canonical_root = self.canonical_root()?;
         for path in self.base_dirs() {
             if fs::symlink_metadata(&path).is_ok() {
-                self.validate_existing_managed_dir(&path)?;
+                self.validate_existing_managed_dir(&path, &canonical_root)?;
             }
         }
         Ok(true)
@@ -207,7 +209,15 @@ impl CachePaths {
 
     pub(crate) fn ensure_managed_dir(&self, path: &Path) -> Result<()> {
         self.ensure_cache_root()?;
-        self.ensure_managed_dir_inner(path)
+        let canonical_root = self.canonical_root()?;
+        self.ensure_managed_dir_inner(path, &canonical_root)
+    }
+
+    fn canonical_root(&self) -> Result<PathBuf> {
+        self.root.canonicalize().map_err(|source| GitxError::Io {
+            context: format!("resolving cache root {}", self.root.display()),
+            source,
+        })
     }
 
     /// Confirm that an existing exact-version cache can be searched without
@@ -236,7 +246,7 @@ impl CachePaths {
         ensure_cache_marker(&self.root)
     }
 
-    fn ensure_managed_dir_inner(&self, path: &Path) -> Result<()> {
+    fn ensure_managed_dir_inner(&self, path: &Path, canonical_root: &Path) -> Result<()> {
         if path == self.root || !path.starts_with(&self.root) {
             return Err(GitxError::Message(format!(
                 "cache directory {} is outside the managed cache root",
@@ -273,10 +283,10 @@ impl CachePaths {
                 )));
             }
         }
-        self.validate_existing_managed_dir(path)
+        self.validate_existing_managed_dir(path, canonical_root)
     }
 
-    fn validate_existing_managed_dir(&self, path: &Path) -> Result<()> {
+    fn validate_existing_managed_dir(&self, path: &Path, canonical_root: &Path) -> Result<()> {
         if path == self.root || !path.starts_with(&self.root) {
             return Err(GitxError::Message(format!(
                 "cache directory {} is outside the managed cache root",
@@ -287,17 +297,13 @@ impl CachePaths {
             context: format!("inspecting cache directory {}", path.display()),
             source,
         })?;
-        let canonical_root = self.root.canonicalize().map_err(|source| GitxError::Io {
-            context: format!("resolving cache root {}", self.root.display()),
-            source,
-        })?;
         let resolved = path.canonicalize().map_err(|source| GitxError::Io {
             context: format!("resolving cache directory {}", path.display()),
             source,
         })?;
         if metadata.file_type().is_symlink()
             || !metadata.is_dir()
-            || !resolved.starts_with(&canonical_root)
+            || !resolved.starts_with(canonical_root)
             || resolved == canonical_root
         {
             return Err(GitxError::Message(format!(
