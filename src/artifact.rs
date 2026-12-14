@@ -27,7 +27,8 @@ pub fn ensure_tarball(
     tarball_url: &str,
     integrity: &str,
 ) -> Result<PathBuf> {
-    let path = tarball_path(cache_root, integrity)?;
+    let expected = sha512_integrity_digest(integrity)?;
+    let path = tarball_path_from_digest(cache_root, &expected);
 
     if path.exists() {
         match verify_file(&path, integrity) {
@@ -53,7 +54,8 @@ pub fn ensure_tarball(
             source,
         })?;
     let temporary_path = temporary.path().to_path_buf();
-    download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
+    let actual = download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
+    verify_digest(&temporary_path, &expected, &actual)?;
     temporary
         .as_file()
         .sync_all()
@@ -61,7 +63,6 @@ pub fn ensure_tarball(
             context: format!("syncing temporary tarball {}", temporary_path.display()),
             source,
         })?;
-    verify_file(&temporary_path, integrity)?;
     persist_verified(temporary, &path, integrity)?;
 
     Ok(path)
@@ -85,7 +86,7 @@ pub fn download_unpinned_tarball(
             source,
         })?;
     let temporary_path = temporary.path().to_path_buf();
-    download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
+    let digest = download_to(tarball_url, temporary.as_file_mut(), &temporary_path)?;
     temporary
         .as_file()
         .sync_all()
@@ -93,14 +94,8 @@ pub fn download_unpinned_tarball(
             context: format!("syncing temporary tarball {}", temporary_path.display()),
             source,
         })?;
-    let digest = fs::File::open(&temporary_path)
-        .and_then(|mut file| sha512_reader(&mut file))
-        .map_err(|source| GitxError::Io {
-            context: format!("hashing tarball {}", temporary_path.display()),
-            source,
-        })?;
     let integrity = format!("sha512-{}", STANDARD.encode(digest));
-    let path = tarball_path(cache_root, &integrity)?;
+    let path = tarball_path_from_digest(cache_root, &digest);
     persist_verified(temporary, &path, &integrity)?;
 
     Ok((path, integrity))
@@ -180,11 +175,16 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
 }
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
-    Ok(cache_root
+    let digest = sha512_integrity_digest(integrity)?;
+    Ok(tarball_path_from_digest(cache_root, &digest))
+}
+
+fn tarball_path_from_digest(cache_root: impl AsRef<Path>, digest: &[u8; SHA512_LEN]) -> PathBuf {
+    cache_root
         .as_ref()
         .join("npm")
         .join("tarballs")
-        .join(stable_filename(integrity)?))
+        .join(format!("sha512-{}.tgz", hex_encode(digest)))
 }
 
 pub fn import_verified_tarball(
@@ -192,23 +192,14 @@ pub fn import_verified_tarball(
     source: impl AsRef<Path>,
     integrity: &str,
 ) -> Result<ImportOutcome> {
-    let destination = tarball_path(cache_root, integrity)?;
+    let expected = sha512_integrity_digest(integrity)?;
+    let destination = tarball_path_from_digest(cache_root, &expected);
     let source = source.as_ref();
 
     if destination.exists() {
         verify_file(&destination, integrity)?;
         return Ok(ImportOutcome::AlreadyCached(destination));
     }
-
-    verify_file(source, integrity)?;
-
-    let parent = destination.parent().ok_or_else(|| {
-        GitxError::Message(format!("invalid cache path {}", destination.display()))
-    })?;
-    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
-        context: format!("creating artifact cache directory {}", parent.display()),
-        source,
-    })?;
 
     let mut input = fs::File::open(source).map_err(|io_error| GitxError::Io {
         context: format!("opening verified tarball {} for import", source.display()),
@@ -221,13 +212,22 @@ pub fn import_verified_tarball(
             source: io_error,
         })?
         .len();
+
+    let parent = destination.parent().ok_or_else(|| {
+        GitxError::Message(format!("invalid cache path {}", destination.display()))
+    })?;
+    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
+        context: format!("creating artifact cache directory {}", parent.display()),
+        source,
+    })?;
+
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
             context: format!("creating temporary tarball in {}", parent.display()),
             source,
         })?;
     report::step("Importing a verified package tarball from the local cache");
-    copy_with_progress(
+    let actual = copy_with_progress(
         &mut input,
         &mut temporary,
         Some(source_size),
@@ -241,6 +241,7 @@ pub fn import_verified_tarball(
         ),
         source: io_error,
     })?;
+    verify_digest(source, &expected, &actual)?;
     temporary
         .as_file()
         .sync_all()
@@ -248,7 +249,6 @@ pub fn import_verified_tarball(
             context: format!("syncing imported tarball for {}", destination.display()),
             source,
         })?;
-    verify_file(temporary.path(), integrity)?;
 
     if persist_verified(temporary, &destination, integrity)? {
         Ok(ImportOutcome::Imported(destination))
@@ -280,24 +280,31 @@ pub fn verify_file(path: impl AsRef<Path>, integrity: &str) -> Result<()> {
         source,
     })?;
 
+    verify_digest(path.as_ref(), &expected, &actual)
+}
+
+fn verify_digest(
+    path: &Path,
+    expected: &[u8; SHA512_LEN],
+    actual: &[u8; SHA512_LEN],
+) -> Result<()> {
     if actual != expected {
         return Err(GitxError::Message(format!(
             "tarball integrity mismatch for {}: expected sha512-{}, got sha512-{}",
-            path.as_ref().display(),
-            hex_encode(&expected),
-            hex_encode(&actual)
+            path.display(),
+            hex_encode(expected),
+            hex_encode(actual)
         )));
     }
 
     Ok(())
 }
 
-fn stable_filename(integrity: &str) -> Result<String> {
-    let digest = sha512_integrity_digest(integrity)?;
-    Ok(format!("sha512-{}.tgz", hex_encode(&digest)))
-}
-
-fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Result<()> {
+fn download_to(
+    tarball_url: &str,
+    writer: &mut impl Write,
+    path: &Path,
+) -> Result<[u8; SHA512_LEN]> {
     let mut response = http::client()?
         .get(tarball_url)
         .send()
@@ -322,9 +329,7 @@ fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Resul
             context: format!("writing temporary tarball {}", path.display()),
             source,
         },
-    )?;
-
-    Ok(())
+    )
 }
 
 fn copy_with_progress(
@@ -332,8 +337,9 @@ fn copy_with_progress(
     writer: &mut impl Write,
     total: Option<u64>,
     label: &str,
-) -> io::Result<()> {
+) -> io::Result<[u8; SHA512_LEN]> {
     let progress = report::transfer(label, total);
+    let mut hasher = Sha512::new();
     let mut buffer = [0; 32 * 1024];
 
     loop {
@@ -341,12 +347,13 @@ fn copy_with_progress(
         if read == 0 {
             break;
         }
+        hasher.update(&buffer[..read]);
         writer.write_all(&buffer[..read])?;
         progress.advance(read as u64);
     }
 
     progress.finish();
-    Ok(())
+    Ok(hasher.finalize().into())
 }
 
 fn persist_verified(
