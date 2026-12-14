@@ -119,6 +119,8 @@ jobs:
           mkdir dist
           tag="${GITHUB_REF_NAME}"
           for target in x86_64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
+            # upload-artifact drops unix permissions, so the binary comes back without its exec bit
+            chmod +x "artifacts/gitx-${target}/gitx"
             tar -C "artifacts/gitx-${target}" -czf "dist/gitx-${tag}-${target}.tar.gz" gitx
           done
           cd artifacts/gitx-x86_64-pc-windows-msvc

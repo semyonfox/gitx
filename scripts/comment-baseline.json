@@ -2,7 +2,7 @@
   ".githooks/pre-commit": 4,
   ".githooks/token-baseline": 2,
   ".github/workflows/ci.yml": 8,
-  ".github/workflows/release.yml": 12,
+  ".github/workflows/release.yml": 13,
   "scripts/bench-smoke.sh": 3,
   "src/artifact.rs": 21,
   "src/cache/mod.rs": 15,
