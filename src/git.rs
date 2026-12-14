@@ -40,15 +40,15 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
         .ok_or_else(|| GitxError::Message(format!("`{}` is not a git source", source.raw())))?;
     validate_remote(remote)?;
 
-    if !toolchain::exists_on_path("git") {
-        return Err(GitxError::MissingToolchain("git".to_string()));
-    }
+    let git_bin = toolchain::find_on_path("git")
+        .ok_or_else(|| GitxError::MissingToolchain("git".to_string()))?;
 
     match source.reference() {
-        Some(RefSpec::Commit(commit)) => checkout_commit(paths, remote, commit, None),
+        Some(RefSpec::Commit(commit)) => checkout_commit(&git_bin, paths, remote, commit, None),
         Some(RefSpec::Named(name)) => {
-            let resolved = resolve_ref(remote, name)?;
+            let resolved = resolve_ref(&git_bin, remote, name)?;
             checkout_commit(
+                &git_bin,
                 paths,
                 remote,
                 &resolved.commit,
@@ -56,8 +56,9 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
             )
         }
         None => {
-            let resolved = resolve_ref(remote, "HEAD")?;
+            let resolved = resolve_ref(&git_bin, remote, "HEAD")?;
             checkout_commit(
+                &git_bin,
                 paths,
                 remote,
                 &resolved.commit,
@@ -80,12 +81,17 @@ struct ResolvedRef {
 /// `HEAD` for `HEAD`, the name itself when it starts with `refs/`, otherwise a
 /// tag (peeled when annotated) or a branch. A name that is both a tag and a
 /// branch is refused rather than guessed.
-fn resolve_ref(remote: &str, name: &str) -> Result<ResolvedRef> {
+fn resolve_ref(git_bin: &Path, remote: &str, name: &str) -> Result<ResolvedRef> {
     validate_ref_name(name)?;
     let candidates = exact_ref_candidates(name);
     let mut args = vec!["ls-remote", "--", remote];
     args.extend(candidates.iter().map(String::as_str));
-    let output = run_git(None, &args, &format!("resolving `{name}` on {remote}"))?;
+    let output = run_git(
+        git_bin,
+        None,
+        &args,
+        &format!("resolving `{name}` on {remote}"),
+    )?;
 
     let advertised: Vec<(&str, &str)> = output
         .lines()
@@ -140,6 +146,7 @@ fn exact_ref_candidates(name: &str) -> Vec<String> {
 }
 
 fn checkout_commit(
+    git_bin: &Path,
     paths: &CachePaths,
     remote: &str,
     commit: &str,
@@ -161,6 +168,7 @@ fn checkout_commit(
     } else {
         paths.ensure_managed_dir(&remote_dir)?;
         let work = fetch_snapshot(
+            git_bin,
             &remote_dir,
             remote,
             &commit,
@@ -182,6 +190,7 @@ fn checkout_commit(
 }
 
 fn fetch_snapshot(
+    git_bin: &Path,
     remote_dir: &Path,
     remote: &str,
     commit: &str,
@@ -197,7 +206,7 @@ fn fetch_snapshot(
             context: format!("creating fetch workspace in {}", remote_dir.display()),
             source,
         })?;
-    fetch_into(work.path(), remote, commit, fetch_ref)?;
+    fetch_into(git_bin, work.path(), remote, commit, fetch_ref)?;
     remove_dir(&work.path().join(".git"))?;
     Ok(work)
 }
@@ -366,8 +375,15 @@ fn process_is_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
-fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) -> Result<()> {
+fn fetch_into(
+    git_bin: &Path,
+    work: &Path,
+    remote: &str,
+    commit: &str,
+    fetch_ref: Option<&str>,
+) -> Result<()> {
     run_git(
+        git_bin,
         Some(work),
         &["init", "--quiet"],
         "initializing fetch workspace",
@@ -376,6 +392,7 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
     // fetching from the URL directly saves configuring a named remote, and a
     // throwaway workspace has no use for git's automatic maintenance
     let by_commit = run_git(
+        git_bin,
         Some(work),
         &[
             "fetch",
@@ -398,6 +415,7 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         };
 
         run_git(
+            git_bin,
             Some(work),
             &[
                 "fetch",
@@ -413,6 +431,7 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         )?;
         // an annotated tag fetches the tag object, so peel it to its commit
         let fetched = run_git(
+            git_bin,
             Some(work),
             &["rev-parse", "FETCH_HEAD^{commit}"],
             "reading FETCH_HEAD",
@@ -437,6 +456,7 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
     // checking out the hash itself pins HEAD to it, so there is nothing
     // left to read back
     run_git_isolated(
+        git_bin,
         Some(work),
         &["checkout", "--quiet", "--detach", commit],
         "checking out fetched commit",
@@ -526,26 +546,28 @@ fn validate_ref_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_git(dir: Option<&Path>, args: &[&str], context: &str) -> Result<String> {
-    run_git_command(dir, args, context, None)
+fn run_git(git_bin: &Path, dir: Option<&Path>, args: &[&str], context: &str) -> Result<String> {
+    run_git_command(git_bin, dir, args, context, None)
 }
 
 fn run_git_isolated(
+    git_bin: &Path,
     dir: Option<&Path>,
     args: &[&str],
     context: &str,
     empty_global_config: &Path,
 ) -> Result<String> {
-    run_git_command(dir, args, context, Some(empty_global_config))
+    run_git_command(git_bin, dir, args, context, Some(empty_global_config))
 }
 
 fn run_git_command(
+    git_bin: &Path,
     dir: Option<&Path>,
     args: &[&str],
     context: &str,
     empty_global_config: Option<&Path>,
 ) -> Result<String> {
-    let mut command = toolchain::command("git")?;
+    let mut command = toolchain::command_for_path(git_bin);
     if let Some(dir) = dir {
         command.current_dir(dir);
     }

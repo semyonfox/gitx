@@ -16,23 +16,57 @@ pub struct ToolchainStatus {
 }
 
 pub fn detect_all() -> Vec<ToolchainStatus> {
-    [
+    const NAMES: [&str; 9] = [
         "git", "node", "bun", "deno", "python3", "python", "npm", "pnpm", "yarn",
-    ]
-    .into_iter()
-    .map(detect)
-    .collect()
+    ];
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|paths| env::split_paths(&paths).collect())
+        .unwrap_or_default();
+    let resolved: Vec<(&'static str, Option<PathBuf>)> = NAMES
+        .into_iter()
+        .map(|name| (name, resolve_in_dirs(name, &path_dirs)))
+        .collect();
+
+    std::thread::scope(|scope| {
+        let probes: Vec<_> = resolved
+            .into_iter()
+            .map(|(name, path)| {
+                (
+                    name,
+                    path.map(|resolved_path| scope.spawn(move || detect_path(&resolved_path))),
+                )
+            })
+            .collect();
+        probes
+            .into_iter()
+            .map(|(name, probe)| ToolchainStatus {
+                name,
+                version: probe.and_then(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                }),
+            })
+            .collect()
+    })
 }
 
-pub fn detect(name: &'static str) -> ToolchainStatus {
-    let version = command(name)
+fn detect_path(path: &Path) -> Option<String> {
+    command_for_path(path)
+        .arg("--version")
+        .output()
         .ok()
-        .and_then(|mut command| command.arg("--version").output().ok())
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .filter(|version| !version.is_empty());
+        .filter(|version| !version.is_empty())
+}
 
-    ToolchainStatus { name, version }
+fn resolve_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let path = find_in_dirs(name, dirs.iter())?;
+    if cfg!(windows) {
+        return std::path::absolute(path).ok();
+    }
+    Some(path)
 }
 
 /// Cheap PATH lookup for binaries whose `--version` behavior varies,
@@ -105,17 +139,19 @@ pub(crate) fn find_in_dirs(
         .find(|path| is_executable(path))
 }
 
-pub(crate) fn command_on_path(name: &str) -> Option<Command> {
-    let path = find_on_path(name)?;
-    Some(if cfg!(windows) {
-        let mut command = Command::new(path);
+pub(crate) fn command_for_path(path: &Path) -> Command {
+    let mut command = Command::new(path);
+    if cfg!(windows) {
         // stop cmd.exe inside .cmd shims (npm.cmd falls back to a bare `node`)
         // from running a planted file in the current directory
         command.env("NoDefaultCurrentDirectoryInExePath", "1");
-        command
-    } else {
-        Command::new(name)
-    })
+    }
+    command
+}
+
+pub(crate) fn command_on_path(name: &str) -> Option<Command> {
+    let path = find_on_path(name)?;
+    Some(command_for_path(&path))
 }
 
 pub(crate) fn command(name: &str) -> Result<Command> {
