@@ -14,6 +14,7 @@ use crate::{
 };
 
 const SHA512_LEN: usize = 64;
+type Sha512Sum = [u8; SHA512_LEN];
 const MAX_PACKAGE_JSON_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub fn ensure_tarball(
     integrity: &str,
 ) -> Result<PathBuf> {
     let expected = sha512_integrity_digest(integrity)?;
-    let path = tarball_path_from_digest(cache_root, &expected);
+    let path = tarball_path(cache_root, integrity)?;
 
     if path.exists() {
         match verify_file(&path, integrity) {
@@ -95,7 +96,7 @@ pub fn download_unpinned_tarball(
             source,
         })?;
     let integrity = format!("sha512-{}", STANDARD.encode(digest));
-    let path = tarball_path_from_digest(cache_root, &digest);
+    let path = tarball_path(cache_root, &integrity)?;
     persist_verified(temporary, &path, &integrity)?;
 
     Ok((path, integrity))
@@ -176,15 +177,11 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
 
 pub fn tarball_path(cache_root: impl AsRef<Path>, integrity: &str) -> Result<PathBuf> {
     let digest = sha512_integrity_digest(integrity)?;
-    Ok(tarball_path_from_digest(cache_root, &digest))
-}
-
-fn tarball_path_from_digest(cache_root: impl AsRef<Path>, digest: &[u8; SHA512_LEN]) -> PathBuf {
-    cache_root
+    Ok(cache_root
         .as_ref()
         .join("npm")
         .join("tarballs")
-        .join(format!("sha512-{}.tgz", hex_encode(digest)))
+        .join(format!("sha512-{}.tgz", hex_encode(&digest))))
 }
 
 pub fn import_verified_tarball(
@@ -193,7 +190,7 @@ pub fn import_verified_tarball(
     integrity: &str,
 ) -> Result<ImportOutcome> {
     let expected = sha512_integrity_digest(integrity)?;
-    let destination = tarball_path_from_digest(cache_root, &expected);
+    let destination = tarball_path(cache_root, integrity)?;
     let source = source.as_ref();
 
     if destination.exists() {
@@ -283,11 +280,7 @@ pub fn verify_file(path: impl AsRef<Path>, integrity: &str) -> Result<()> {
     verify_digest(path.as_ref(), &expected, &actual)
 }
 
-fn verify_digest(
-    path: &Path,
-    expected: &[u8; SHA512_LEN],
-    actual: &[u8; SHA512_LEN],
-) -> Result<()> {
+fn verify_digest(path: &Path, expected: &Sha512Sum, actual: &Sha512Sum) -> Result<()> {
     if actual != expected {
         return Err(GitxError::Message(format!(
             "tarball integrity mismatch for {}: expected sha512-{}, got sha512-{}",
@@ -300,11 +293,7 @@ fn verify_digest(
     Ok(())
 }
 
-fn download_to(
-    tarball_url: &str,
-    writer: &mut impl Write,
-    path: &Path,
-) -> Result<[u8; SHA512_LEN]> {
+fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Result<Sha512Sum> {
     let mut response = http::client()?
         .get(tarball_url)
         .send()
@@ -337,7 +326,7 @@ fn copy_with_progress(
     writer: &mut impl Write,
     total: Option<u64>,
     label: &str,
-) -> io::Result<[u8; SHA512_LEN]> {
+) -> io::Result<Sha512Sum> {
     let progress = report::transfer(label, total);
     let mut hasher = Sha512::new();
     let mut buffer = [0; 32 * 1024];
@@ -379,7 +368,7 @@ fn persist_verified(
     }
 }
 
-fn sha512_integrity_digest(integrity: &str) -> Result<[u8; SHA512_LEN]> {
+fn sha512_integrity_digest(integrity: &str) -> Result<Sha512Sum> {
     let token = integrity
         .split_whitespace()
         .find(|token| token.starts_with("sha512-"))
@@ -412,7 +401,7 @@ fn sha512_integrity_digest(integrity: &str) -> Result<[u8; SHA512_LEN]> {
     Ok(digest)
 }
 
-fn sha512_reader(reader: &mut impl Read) -> io::Result<[u8; SHA512_LEN]> {
+fn sha512_reader(reader: &mut impl Read) -> io::Result<Sha512Sum> {
     let mut hasher = Sha512::new();
     let mut buffer = [0; 32 * 1024];
 
