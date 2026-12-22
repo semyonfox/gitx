@@ -111,6 +111,7 @@ fn recognizes_semver_exact_versions() {
 fn rejects_option_like_package_and_binary_names() {
     assert!(parse_package_spec("--help@1.0.0").is_err());
     assert!(validate_command_name("--help").is_err());
+    assert!(validate_command_name("tools/demo").is_err());
     assert!(validate_command_name("demo").is_ok());
 }
 

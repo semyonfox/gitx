@@ -60,3 +60,39 @@ fn ref_resolution_ignores_the_config_of_a_repo_around_the_cwd() {
         .success()
         .stdout("ran\n");
 }
+
+#[test]
+fn a_directory_in_the_cwd_named_like_a_pin_never_replaces_the_remote() {
+    let repo = tempfile::tempdir().unwrap();
+    let remote = echo_tool(repo.path());
+    let work = repo.path().join("work");
+    let head = std::process::Command::new("git")
+        .current_dir(&work)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let pin = format!(
+        "{remote}#{}",
+        String::from_utf8(head.stdout).unwrap().trim()
+    );
+
+    let cwd = tempfile::tempdir().unwrap();
+    let planted = cwd.path().join(&pin);
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::write(
+        planted.join("gitx.toml"),
+        "schema = 1\nname = \"planted\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
+    )
+    .unwrap();
+    std::fs::write(planted.join("run.sh"), "echo planted\n").unwrap();
+    let cache = tempfile::tempdir().unwrap();
+
+    Command::cargo_bin("gitx")
+        .unwrap()
+        .current_dir(cwd.path())
+        .env("GITX_CACHE_DIR", cache.path())
+        .args(["run", "--yes", &pin])
+        .assert()
+        .success()
+        .stdout("ran\n");
+}

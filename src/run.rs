@@ -91,6 +91,22 @@ fn run_tool(
     ));
 
     let mut command = runtime_command(&manifest.runtime)?;
+    // otherwise bun runs bunfig.toml preloads and .env from the caller's cwd
+    let _empty_bunfig = if manifest.runtime == "bun" {
+        let empty = tempfile::Builder::new()
+            .suffix(".toml")
+            .tempfile()
+            .map_err(|source| GitxError::Io {
+                context: "creating an empty bun config".to_string(),
+                source,
+            })?;
+        let mut config = std::ffi::OsString::from("--config=");
+        config.push(empty.path());
+        command.arg(config).arg("--no-env-file");
+        Some(empty)
+    } else {
+        None
+    };
     command.arg(&entry_path).args(&request.args);
     command
         .stdin(Stdio::inherit())
@@ -158,7 +174,7 @@ fn print_preflight(
             }
         );
     } else {
-        eprintln!("Directory: {}", dir.display());
+        eprintln!("Directory: {}", terminal_safe(&dir.display().to_string()));
     }
 
     for line in inspect::manifest_lines(manifest) {

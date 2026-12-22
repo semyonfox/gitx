@@ -236,11 +236,7 @@ pub(super) fn remove_snapshots_by_prefix(
             continue;
         }
 
-        fs::remove_dir_all(&entry).map_err(|source| GitxError::Io {
-            context: format!("removing cache directory {}", entry.display()),
-            source,
-        })?;
-
+        // marker first, so a half-removed tree is never a cache hit
         let marker = git::snapshot_marker_path(remote_dir, &name);
         if marker.exists() {
             fs::remove_file(&marker).map_err(|source| GitxError::Io {
@@ -248,6 +244,11 @@ pub(super) fn remove_snapshots_by_prefix(
                 source,
             })?;
         }
+
+        fs::remove_dir_all(&entry).map_err(|source| GitxError::Io {
+            context: format!("removing cache directory {}", entry.display()),
+            source,
+        })?;
 
         removed.push(format!("git snapshot {remote_label} @ {name}"));
     }
