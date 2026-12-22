@@ -360,9 +360,15 @@ fn command_name_for_request(
 }
 
 fn validate_command_name(name: &str) -> Result<()> {
-    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
+    // npm links `tools/demo` as `demo`, so the raw key would run from the cwd
+    if name.is_empty()
+        || name.starts_with('-')
+        || name
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '/' | '\\' | ':'))
+    {
         return Err(GitxError::NpmResolution(
-            "package binary names cannot be empty, start with `-`, or contain control characters"
+            "package binary names cannot be empty, start with `-`, or contain `/`, `\\`, `:` or control characters"
                 .to_string(),
         ));
     }

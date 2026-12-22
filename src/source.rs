@@ -99,6 +99,15 @@ impl Source {
             return parse_npm(trimmed);
         }
 
+        // never a relative dir, or a checked-in `file:/r.git#<sha>/` replaces a pin
+        if !looks_like_path(trimmed) && (trimmed.contains("://") || trimmed.starts_with("git@")) {
+            return if looks_like_git_url(trimmed) {
+                parse_git_url(trimmed)
+            } else {
+                Err(GitxError::UnsupportedSource(trimmed.to_string()))
+            };
+        }
+
         // ADR-0002
         let path = Path::new(trimmed);
         if path.is_dir()
