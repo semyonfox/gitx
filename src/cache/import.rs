@@ -15,25 +15,20 @@ pub fn import_package_artifact(request: PackageArtifactImportRequest) -> Result<
     let paths = CachePaths::discover()?;
     paths.ensure_base_dirs()?;
 
-    let sources = if request.sources.is_empty() {
-        ExternalCacheKind::all()
-    } else {
-        request.sources
-    };
     let target = artifact::tarball_path(paths.root(), &request.integrity)?;
     let mut output = vec![
         format!("Import target: {}@{}", request.package, request.version),
         format!("GitX cache: {}", display_path(paths.root())),
     ];
 
-    if target.exists() {
-        artifact::verify_file(&target, &request.integrity)?;
+    // a corrupt target falls through, and the import replaces it
+    if target.exists() && artifact::verify_file(&target, &request.integrity).is_ok() {
         output.push(format!("Already cached: {}", display_path(&target)));
         return Ok(output.join("\n"));
     }
 
     let mut imported = false;
-    for source in sources {
+    for source in request.sources {
         match source {
             ExternalCacheKind::Npm => {
                 let result = import_from_npm_cache(&paths, &request.integrity)?;
@@ -44,32 +39,18 @@ pub fn import_package_artifact(request: PackageArtifactImportRequest) -> Result<
                 }
             }
             ExternalCacheKind::Pnpm => {
-                if request.stop_after_first_import {
-                    output.push(
-                        "pnpm: skipped in auto import; no original tarball import support yet"
-                            .to_string(),
-                    );
-                } else {
-                    output.extend(report_unpacked_store(
-                        ExternalCacheKind::Pnpm,
-                        pnpm_store_dirs(),
-                        "pnpm stores unpacked file content, not the original npm tarball",
-                    ));
-                }
+                output.extend(report_unpacked_store(
+                    ExternalCacheKind::Pnpm,
+                    pnpm_store_dirs(),
+                    "pnpm stores unpacked file content, not the original npm tarball",
+                ));
             }
             ExternalCacheKind::Bun => {
-                if request.stop_after_first_import {
-                    output.push(
-                        "bun: skipped in auto import; no original tarball import support yet"
-                            .to_string(),
-                    );
-                } else {
-                    output.extend(report_unpacked_store(
-                        ExternalCacheKind::Bun,
-                        bun_cache_dirs(),
-                        "bun stores unpacked package directories, not the original npm tarball",
-                    ));
-                }
+                output.extend(report_unpacked_store(
+                    ExternalCacheKind::Bun,
+                    bun_cache_dirs(),
+                    "bun stores unpacked package directories, not the original npm tarball",
+                ));
             }
         }
     }
@@ -107,13 +88,20 @@ pub(super) fn import_from_npm_cache(paths: &CachePaths, integrity: &str) -> Resu
             continue;
         }
 
-        match artifact::import_verified_tarball(paths.root(), &candidate, integrity)? {
-            ImportOutcome::AlreadyCached(path) => {
+        match artifact::import_verified_tarball(paths.root(), &candidate, integrity) {
+            Err(error) => {
+                attempt.lines.push(format!(
+                    "npm: skipped {}: {error}",
+                    display_path(&candidate)
+                ));
+                continue;
+            }
+            Ok(ImportOutcome::AlreadyCached(path)) => {
                 attempt
                     .lines
                     .push(format!("npm: already cached at {}", display_path(&path)));
             }
-            ImportOutcome::Imported(path) => {
+            Ok(ImportOutcome::Imported(path)) => {
                 attempt.lines.push(format!(
                     "npm: imported {} -> {}",
                     display_path(&candidate),

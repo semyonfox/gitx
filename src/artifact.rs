@@ -120,7 +120,8 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
         )))
     };
     let file = fs::File::open(tarball).map_err(io_error)?;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    // npm reads every gzip member, so a second one must not hide a manifest
+    let mut archive = tar::Archive::new(flate2::read::MultiGzDecoder::new(file));
     let mut manifest = None;
 
     for entry in archive.entries().map_err(io_error)? {
@@ -138,12 +139,16 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
         }
         // npm drops the first component whatever it is, `.` included, so
         // `./package.json` and `package/package.json` both become the root
-        // manifest, while `./x/package.json` does not
+        // manifest, while `./x/package.json` does not. case-insensitive
+        // filesystems, and Windows trimming trailing dots and spaces, turn
+        // `PACKAGE.JSON.` into the same file
         let mut components = entry_path.components();
         let is_manifest = matches!(
             components.next(),
             Some(Component::Normal(_) | Component::CurDir)
-        ) && matches!(components.next(), Some(Component::Normal(name)) if name == "package.json")
+        ) && matches!(components.next(), Some(Component::Normal(name)) if name
+            .to_str()
+            .is_some_and(|name| name.trim_end_matches(['.', ' ']).eq_ignore_ascii_case("package.json")))
             && components.next().is_none();
         if !is_manifest {
             continue;
@@ -194,8 +199,13 @@ pub fn import_verified_tarball(
     let source = source.as_ref();
 
     if destination.exists() {
-        verify_file(&destination, integrity)?;
-        return Ok(ImportOutcome::AlreadyCached(destination));
+        if verify_file(&destination, integrity).is_ok() {
+            return Ok(ImportOutcome::AlreadyCached(destination));
+        }
+        fs::remove_file(&destination).map_err(|source| GitxError::Io {
+            context: format!("removing corrupt cached tarball {}", destination.display()),
+            source,
+        })?;
     }
 
     let mut input = fs::File::open(source).map_err(|io_error| GitxError::Io {
@@ -417,164 +427,4 @@ fn sha512_reader(reader: &mut impl Read) -> io::Result<Sha512Sum> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        fs,
-        sync::{Arc, Barrier},
-        thread,
-    };
-
-    use super::{
-        ImportOutcome, import_verified_tarball, read_package_json, sha512_reader, tarball_path,
-        verify_file,
-    };
-
-    const HELLO_INTEGRITY: &str = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
-    const HELLO_SHA512_HEX: &str = "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043";
-
-    #[test]
-    fn derives_stable_tarball_path_from_integrity_digest() {
-        let tempdir = tempfile::tempdir().unwrap();
-
-        let path = tarball_path(tempdir.path(), HELLO_INTEGRITY).unwrap();
-
-        assert_eq!(
-            path,
-            tempdir
-                .path()
-                .join("npm")
-                .join("tarballs")
-                .join(format!("sha512-{HELLO_SHA512_HEX}.tgz"))
-        );
-    }
-
-    #[test]
-    fn verifies_sha512_integrity_for_file() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let path = tempdir.path().join("artifact.tgz");
-        fs::write(&path, b"hello").unwrap();
-
-        verify_file(&path, HELLO_INTEGRITY).unwrap();
-    }
-
-    #[test]
-    fn rejects_integrity_mismatch() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let path = tempdir.path().join("artifact.tgz");
-        fs::write(&path, b"not hello").unwrap();
-
-        let error = verify_file(&path, HELLO_INTEGRITY).unwrap_err();
-
-        assert!(error.to_string().contains("tarball integrity mismatch"));
-    }
-
-    #[test]
-    fn hashes_sha512_known_vector() {
-        let mut input: &[u8] = b"hello";
-
-        let digest = sha512_reader(&mut input).unwrap();
-
-        assert_eq!(hex_for_test(&digest), HELLO_SHA512_HEX);
-    }
-
-    #[test]
-    fn imports_verified_tarball_by_copy() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let source = tempdir.path().join("source.tgz");
-        fs::write(&source, b"hello").unwrap();
-
-        let imported = import_verified_tarball(tempdir.path(), &source, HELLO_INTEGRITY).unwrap();
-        let cached = tarball_path(tempdir.path(), HELLO_INTEGRITY).unwrap();
-
-        assert_eq!(imported, ImportOutcome::Imported(cached.clone()));
-        assert_eq!(fs::read(&source).unwrap(), b"hello");
-        assert_eq!(fs::read(&cached).unwrap(), b"hello");
-
-        let second = import_verified_tarball(tempdir.path(), &source, HELLO_INTEGRITY).unwrap();
-
-        assert_eq!(second, ImportOutcome::AlreadyCached(cached));
-    }
-
-    #[test]
-    fn concurrent_tarball_imports_share_one_verified_destination() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let source = tempdir.path().join("source.tgz");
-        fs::write(&source, b"hello").unwrap();
-        let cache = tempdir.path().join("cache");
-        let barrier = Arc::new(Barrier::new(2));
-
-        let handles: Vec<_> = (0..2)
-            .map(|_| {
-                let barrier = Arc::clone(&barrier);
-                let cache = cache.clone();
-                let source = source.clone();
-                thread::spawn(move || {
-                    barrier.wait();
-                    import_verified_tarball(cache, source, HELLO_INTEGRITY)
-                })
-            })
-            .collect();
-
-        for handle in handles {
-            handle.join().unwrap().unwrap();
-        }
-
-        verify_file(
-            tarball_path(&cache, HELLO_INTEGRITY).unwrap(),
-            HELLO_INTEGRITY,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn package_json_must_be_the_only_manifest_npm_would_extract() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let pack = |name: &str, entries: &[&str]| {
-            let path = tempdir.path().join(name);
-            let encoder = flate2::write::GzEncoder::new(
-                fs::File::create(&path).unwrap(),
-                flate2::Compression::fast(),
-            );
-            let mut builder = tar::Builder::new(encoder);
-            for (index, entry) in entries.iter().enumerate() {
-                let body = format!("{{\"name\":\"demo{index}\",\"version\":\"1.0.0\"}}");
-                // raw name bytes, since `append_data` would normalise `./`
-                // away and a hostile archive is free not to
-                let mut header = tar::Header::new_old();
-                header.as_old_mut().name[..entry.len()].copy_from_slice(entry.as_bytes());
-                header.set_size(body.len() as u64);
-                header.set_mode(0o644);
-                header.set_entry_type(tar::EntryType::Regular);
-                header.set_cksum();
-                builder.append(&header, body.as_bytes()).unwrap();
-            }
-            builder.into_inner().unwrap().finish().unwrap();
-            path
-        };
-
-        let single = pack(
-            "single.tgz",
-            &["package/package.json", "package/lib/package.json"],
-        );
-        assert!(
-            String::from_utf8(read_package_json(single).unwrap())
-                .unwrap()
-                .contains("demo0")
-        );
-
-        // npm strips the first component, so both of these become package.json
-        let shadowed = pack(
-            "shadowed.tgz",
-            &["package/package.json", "other/package.json"],
-        );
-        assert!(read_package_json(shadowed).is_err());
-        let dotted = pack("dotted.tgz", &["package/package.json", "./package.json"]);
-        assert!(read_package_json(dotted).is_err());
-        let absolute = pack("absolute.tgz", &["package/package.json", "/package.json"]);
-        assert!(read_package_json(absolute).is_err());
-    }
-
-    fn hex_for_test(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-}
+mod tests;

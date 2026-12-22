@@ -3,7 +3,6 @@
 30908 src/catalog_local.rs
 25776 src/catalog_providers.rs
 21081 src/cli.rs
-30442 src/git.rs
 21760 src/npm/resolve.rs
 33871 src/search.rs
 72990 tests/cli.rs
