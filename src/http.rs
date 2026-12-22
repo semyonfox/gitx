@@ -1,4 +1,7 @@
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Mutex, OnceLock, PoisonError},
+    time::Duration,
+};
 
 use reqwest::blocking::Client;
 
@@ -22,10 +25,15 @@ pub(crate) fn search_client() -> Result<&'static Client> {
 }
 
 fn shared(cell: &'static OnceLock<Client>, request_timeout: Duration) -> Result<&'static Client> {
+    static BUILDING: Mutex<()> = Mutex::new(());
     if let Some(client) = cell.get() {
         return Ok(client);
     }
-    // two threads may both build one, and the loser's copy is dropped
+    // search workers start together, and each build loads the system roots
+    let _building = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(client) = cell.get() {
+        return Ok(client);
+    }
     let client = build_client(request_timeout)?;
     Ok(cell.get_or_init(|| client))
 }

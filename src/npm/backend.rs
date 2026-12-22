@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
 };
 
 use sha2::{Digest, Sha256};
@@ -71,15 +72,28 @@ pub(super) fn run_with_npm(
     })?;
     refuse_shadowed_runtimes(&cwd)?;
 
-    // allow-git arrived in npm 11.9.0, and an older npm ignores the unknown
-    // flag even when a user config makes `npm config get` echo it
-    if !request.allow_scripts && !npm_version_at_least(&cwd, (11, 9))? {
+    // both probes start node, so they overlap. allow-git arrived in npm 11.9.0
+    // and an older npm ignores it even when `npm config get` echoes it
+    let (has_allow_git, prefix) = thread::scope(|scope| {
+        let version =
+            (!request.allow_scripts).then(|| scope.spawn(|| npm_version_at_least(&cwd, (11, 9))));
+        let prefix = npm_global_prefix(paths);
+        let has_allow_git = version.map(|probe| {
+            probe
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (has_allow_git, prefix)
+    });
+    if let Some(has_allow_git) = has_allow_git
+        && !has_allow_git?
+    {
         return Err(GitxError::NpmResolution(
             "npm before 11.9.0 has no --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
                 .to_string(),
         ));
     }
-    let prefix = npm_global_prefix(paths)?;
+    let prefix = prefix?;
     // npm loads `.npmrc` and `node_modules` from the project it starts in, so
     // a checked-in project could redirect the registry, approve install
     // scripts, inject `node-options` or `script-shell`, or plant a different
