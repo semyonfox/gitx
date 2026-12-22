@@ -6,8 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
-
 use crate::{
     catalog::{CatalogAction, CatalogCandidate, Compatibility, HostPlatform},
     display::shell_quote,
@@ -42,7 +40,7 @@ impl DeviceProvider {
             Self::Flatpak => toolchain::exists_on_path("flatpak"),
             Self::Snap => host.os == "linux" && toolchain::exists_on_path("snap"),
             Self::Cargo => toolchain::exists_on_path("cargo"),
-            Self::Python => python_program().is_some(),
+            Self::Python => runtimes::python_program().is_some(),
             Self::NpmGlobal => toolchain::exists_on_path("npm"),
         }
     }
@@ -60,8 +58,8 @@ impl DeviceProvider {
             Self::Flatpak => flatpak_candidates(host, query, local_only),
             Self::Snap => installed_candidates(&SNAP, query),
             Self::Cargo => cargo_candidates(query),
-            Self::Python => python_candidates(query),
-            Self::NpmGlobal => npm_global_candidates(query),
+            Self::Python => runtimes::python_candidates(query),
+            Self::NpmGlobal => runtimes::npm_global_candidates(query),
         }
     }
 }
@@ -355,41 +353,6 @@ fn cargo_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     }
     let output = run_command("cargo", ["install", "--list"], "reading Cargo installs")?;
     Ok(parse_cargo_installs(&output, query))
-}
-
-fn python_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    let python = python_program()
-        .ok_or_else(|| GitxError::MissingToolchain("python3 or python".to_string()))?;
-    let output = run_command(
-        python,
-        [
-            "-m",
-            "pip",
-            "--disable-pip-version-check",
-            "list",
-            "--format=json",
-        ],
-        "reading installed Python packages",
-    )?;
-    parse_python_packages(&output, python, query)
-}
-
-fn npm_global_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    if !toolchain::exists_on_path("npm") {
-        return Err(GitxError::MissingToolchain("npm".to_string()));
-    }
-    let output = run_command(
-        "npm",
-        ["ls", "--global", "--depth=0", "--json", "--silent"],
-        "reading globally installed npm packages",
-    )?;
-    parse_npm_global_packages(&output, query)
-}
-
-fn python_program() -> Option<&'static str> {
-    ["python3", "python"]
-        .into_iter()
-        .find(|program| toolchain::exists_on_path(program))
 }
 
 pub fn run_command<I, S>(program: &str, args: I, context: &str) -> Result<String>
@@ -941,86 +904,7 @@ fn parse_cargo_installs(output: &str, query: &str) -> Vec<CatalogCandidate> {
         .collect()
 }
 
-#[derive(Debug, Deserialize)]
-struct PythonPackage {
-    name: String,
-    version: String,
-}
-
-fn parse_python_packages(output: &str, python: &str, query: &str) -> Result<Vec<CatalogCandidate>> {
-    let packages: Vec<PythonPackage> =
-        serde_json::from_str(output).map_err(|source| GitxError::Json {
-            context: "decoding installed Python package list".to_string(),
-            source,
-        })?;
-    Ok(packages
-        .into_iter()
-        .filter(|package| matches_query(query, [package.name.clone()]))
-        .map(|package| {
-            let mut information = BTreeMap::new();
-            information.insert("Interpreter".to_string(), python.to_string());
-            information.insert("State".to_string(), "installed".to_string());
-            CatalogCandidate {
-                source: "Python installed package".to_string(),
-                origin: format!("{python} environment on this device"),
-                name: package.name.clone(),
-                version: Some(package.version),
-                description: None,
-                homepage: None,
-                updated_at: None,
-                compatibility: installed_compatibility("pip"),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!("{python} -m pip show {}", shell_quote(&package.name)),
-                ),
-            }
-        })
-        .collect())
-}
-
-#[derive(Debug, Deserialize)]
-struct NpmGlobalList {
-    #[serde(default)]
-    dependencies: BTreeMap<String, NpmGlobalPackage>,
-}
-
-#[derive(Debug, Deserialize)]
-struct NpmGlobalPackage {
-    version: Option<String>,
-}
-
-fn parse_npm_global_packages(output: &str, query: &str) -> Result<Vec<CatalogCandidate>> {
-    let list: NpmGlobalList = serde_json::from_str(output).map_err(|source| GitxError::Json {
-        context: "decoding globally installed npm package list".to_string(),
-        source,
-    })?;
-    Ok(list
-        .dependencies
-        .into_iter()
-        .filter(|(name, _)| matches_query(query, [name.clone()]))
-        .map(|(name, package)| {
-            let mut information = BTreeMap::new();
-            information.insert("Manager".to_string(), "npm".to_string());
-            information.insert("State".to_string(), "globally installed".to_string());
-            CatalogCandidate {
-                source: "npm global package".to_string(),
-                origin: "npm global package tree on this device".to_string(),
-                name: name.clone(),
-                version: package.version,
-                description: None,
-                homepage: None,
-                updated_at: None,
-                compatibility: installed_compatibility("npm"),
-                information,
-                action: CatalogAction::new(
-                    "Inspect",
-                    format!("npm ls --global --depth=0 {}", shell_quote(&name)),
-                ),
-            }
-        })
-        .collect())
-}
+mod runtimes;
 
 #[cfg(test)]
 mod tests;

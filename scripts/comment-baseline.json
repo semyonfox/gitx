@@ -10,6 +10,7 @@
   "src/catalog.rs": 6,
   "src/catalog_config.rs": 8,
   "src/catalog_local.rs": 14,
+  "src/catalog_local/runtimes.rs": 3,
   "src/catalog_providers.rs": 19,
   "src/cli.rs": 58,
   "src/display.rs": 15,

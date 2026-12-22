@@ -1,7 +1,8 @@
 use super::{
     SNAP, SYSTEM_DATABASES, best_apt_matches, literal_regex_pattern, parse_apt_details,
     parse_apt_search, parse_cargo_installs, parse_flatpak_rows, parse_installed_packages,
-    parse_npm_global_packages, parse_pacman_sync_packages, parse_python_packages,
+    parse_pacman_sync_packages,
+    runtimes::{parse_npm_global_packages, parse_python_packages},
 };
 
 #[test]
