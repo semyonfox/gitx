@@ -80,7 +80,7 @@ pub fn everything(message: Option<&(&str, bool, String)>) -> Result<Markup> {
     let said = |section: &str| {
         let message = message.filter(|(about, _, _)| *about == section);
         html! { @if let Some((_, good, text)) = message {
-            p.notice.bad[!good] role="status" { (text) }
+            p.notice.bad[!good] role="status" tabindex="-1" { (text) }
         } }
     };
     Ok(html! {

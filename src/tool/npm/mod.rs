@@ -24,6 +24,7 @@ pub use packument::{Packument, Registry};
 
 use super::{
     adapter::{Options, choose_command},
+    engine,
     files::FileCache,
     model::{Contents, FilePin, Notice, Resolved, Runtime, Weight, platform},
     recall::Standing,
@@ -58,6 +59,8 @@ pub fn resolve(
         .as_deref()
         .and_then(|version| lock::Lock::alone(name, &choice.spec, packument.version(version)?));
     let lock = match alone {
+        // a yes is no use when nothing here can unpack it
+        Some(_) if !engine::any() => return Err(missing("npm")),
         Some(lock) => lock,
         None => lock::Lock::make(registry, cache, &package(&choice.spec), choice.before)?,
     };

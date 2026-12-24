@@ -41,6 +41,12 @@ impl Engine {
     }
 }
 
+pub fn any() -> bool {
+    Engine::ALL
+        .into_iter()
+        .any(|engine| toolchain::exists_on_path(engine.as_str()))
+}
+
 /// Engines that fit, best first. The others are there for when one fails.
 pub fn candidates(asked: Option<&str>) -> Result<Vec<Engine>> {
     if let Some(asked) = asked {

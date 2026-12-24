@@ -10,3 +10,5 @@ for (const form of document.querySelectorAll("form")) {
     setTimeout(() => (button.disabled = true));
   });
 }
+// a screen reader starts at the answer, not at the top
+document.querySelector("[role=status]")?.focus();

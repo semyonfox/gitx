@@ -261,7 +261,7 @@ async fn home(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
                     "Every release here is signed, shows what changed since the last one, and belongs to a named owner. "
                     "It works with GitX, npm, pnpm, Yarn and Bun."
                 }
-                form.big action="/-/search" role="search" {
+                form.big action="/-/search" role="search" aria-label="What do you need?" {
                     label.hidden for="search" { "What do you need?" }
                     input #search type="search" name="q" placeholder="What do you need?" autofocus;
                     button { "Search" }
@@ -304,7 +304,7 @@ async fn search(
             "Search",
             &html! {
                 h1 { "Search" }
-                form.big action="/-/search" role="search" {
+                form.big action="/-/search" role="search" aria-label="What do you need?" {
                     label.hidden for="search" { "What do you need?" }
                     input #search type="search" name="q" value=(asked.q);
                     button { "Search" }
