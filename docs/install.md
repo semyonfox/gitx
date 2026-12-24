@@ -11,8 +11,8 @@ GitX is one program with no installer. It needs no administrator rights.
 | Windows, Intel or AMD | `x86_64-pc-windows-msvc.zip` |
 | Windows, ARM | `aarch64-pc-windows-msvc.zip` |
 
-Linux needs glibc 2.35 or newer, which Ubuntu 22.04, Debian 12 and Fedora 36
-have. Alpine is not supported. Build it there with Cargo.
+Linux needs glibc 2.34 or newer, which Ubuntu 22.04, Debian 12 and Red Hat
+Enterprise Linux 9 have. These files do not start on Alpine.
 
 ## Linux and macOS
 
@@ -88,13 +88,13 @@ Then put 0.4 back and install them again.
 Linux and macOS:
 
 ```bash
-chmod -R u+w ~/.gitx && rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx
+chmod -R u+w ~/.gitx 2>/dev/null; rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx
 ```
 
 Windows:
 
 ```powershell
-Remove-Item -Recurse -Force ~/.gitx, ~/.cache/gitx, ~/.config/gitx, ~/.local/bin/gitx.exe
+Remove-Item -Recurse -Force ~/.gitx, ~/.cache/gitx, ~/.config/gitx, ~/.local/bin/gitx.exe -ErrorAction SilentlyContinue
 ```
 
 This also removes every tool GitX installed. What Homebrew, winget or your

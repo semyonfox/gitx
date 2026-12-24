@@ -125,8 +125,14 @@ def keeping(diary, person):
 def other_sources(diary, person):
     diary.expect("install from PyPI", lambda: person.says(["y"], "install", "pypi:ruff@0.6.0"), 0)
     diary.expect("ruff works", lambda: person.command("ruff", "--version"), 0, "0.6.0")
-    diary.expect("run a GitHub release", lambda: person.says(["y"], "run", "release:BurntSushi/ripgrep", "--", "--version"), 0, "ripgrep ")
-    diary.expect("run it again without asking", lambda: person.alone("run", "release:BurntSushi/ripgrep", "--", "--version"), 0, "ripgrep ")
+    release = ["run", "release:BurntSushi/ripgrep", "--", "--version"]
+    code, output = person.alone(*release)
+    if code == 15 and "asking for a pause" in output:
+        # sixty questions an hour, shared with everybody else on this runner's address
+        diary.step("run a GitHub release", "skipped", output)
+    else:
+        diary.expect("run a GitHub release", lambda: person.says(["y"], *release), 0, "ripgrep ")
+        diary.expect("run it again without asking", lambda: person.alone(*release), 0, "ripgrep ")
     source = person.home / "greet.git"
     source.mkdir()
     (source / "gitx.toml").write_text('schema = 1\nname = "greet"\nruntime = "node"\nentry = "greet.js"\n')
@@ -189,13 +195,14 @@ def uninstall(diary, person):
         script = "Remove-Item -Recurse -Force ~/.gitx, ~/.cache/gitx, ~/.config/gitx, ~/.local/bin/gitx.exe -ErrorAction SilentlyContinue"
         code, output = plain(["powershell", "-NoProfile", "-Command", script], person.env, person.work)
     else:
-        script = 'chmod -R u+w ~/.gitx && rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx'
+        script = 'chmod -R u+w ~/.gitx 2>/dev/null; rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx'
         code, output = plain(["sh", "-c", script], person.env, person.work)
     left = [str(path.relative_to(person.home)) for path in person.home.rglob("*") if "gitx" in path.name and path.name != "gitx.toml"]
     diary.step("uninstall leaves nothing of GitX", not left, f"exit {code}\n{output}\nleft: {left}")
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     target, dist, packaging = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
     diary = Diary(target)
     archive = next(path for path in dist.iterdir() if target in path.name)
@@ -205,6 +212,9 @@ def main():
     person = Person("new person", target)
     person.unpack(archive)
     diary.expect("it starts", lambda: person.alone("--version"), 0, version)
+    if WINDOWS:
+        # this machine has it, but a new Windows does not
+        diary.step("it brings its own C library", b"vcruntime" not in person.gitx.read_bytes().lower())
     diary.expect("doctor", lambda: person.alone("doctor"), 0)
     parts = [
         lambda: approvals(diary, person),

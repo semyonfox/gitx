@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compare them
         run: |
-          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          grep -Fqx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           test -s "docs/releases/${GITHUB_REF_NAME#v}.md"
 
   build:

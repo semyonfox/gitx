@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 
 from terminal import plain, typed
@@ -46,6 +47,7 @@ def warnings(diary, person):
         marked = person.home / "from-a-browser"
         shutil.copy(person.gitx, marked)
         note("how it is signed", ["codesign", "-dv", "--verbose=2", str(person.gitx)])
+        note("is Gatekeeper on here", ["spctl", "--status"])
         note("what Gatekeeper says", ["spctl", "--assess", "--type", "execute", "--verbose=4", str(person.gitx)])
         note("marked as downloaded by a browser", ["xattr", "-w", "com.apple.quarantine", "0081;00000000;Safari;", str(marked)])
         note("starting that one", [str(marked), "--version"], 20)
@@ -70,7 +72,8 @@ def entries(diary, person, dist, packaging, version):
 
 
 def homebrew(diary, person, dist, packaging):
-    env = {**person.env, "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_INSTALL_CLEANUP": "1"}
+    env = {**person.env, "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_INSTALL_CLEANUP": "1",
+           "HOMEBREW_CACHE": tempfile.mkdtemp()}
 
     def brew(*args):
         return lambda: plain(["brew", *args], env, person.work, 400)
@@ -93,15 +96,20 @@ def homebrew(diary, person, dist, packaging):
     diary.expect("brew uninstall", brew("uninstall", "gitx"), 0)
     (folder / "Formula" / "gitx.rb").write_text(text)
     diary.expect("brew style", brew("style", f"{TAP}/gitx"), 0)
+    diary.expect("brew trust", brew("trust", "--formula", f"{TAP}/gitx"), 0)
     diary.expect("brew audit", brew("audit", "--strict", f"{TAP}/gitx"), 0)
     plain(["brew", "untap", TAP], env, person.work)
+
+
+class Files(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """winget asks once for the size and hangs up"""
 
 
 def winget(diary, person, dist, packaging, version):
     folder = packaging / "winget"
     diary.expect("winget validate", lambda: plain(["winget", "validate", "--manifest", str(folder)], person.env, person.work), 0)
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(dist))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = Files(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(dist)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     local = person.home / "manifest"
     local.mkdir()
@@ -115,5 +123,5 @@ def winget(diary, person, dist, packaging, version):
         person.env, person.work, 200), 0)
     find = "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + $env:LOCALAPPDATA + '\\Microsoft\\WinGet\\Links'; gitx --version"
     diary.expect("the command winget made works", lambda: plain(["powershell", "-NoProfile", "-Command", find], person.env, person.work), 0, version)
-    diary.expect("winget uninstall", lambda: plain(["winget", "uninstall", "--manifest", str(local), "--disable-interactivity"], person.env, person.work, 200), 0)
+    diary.expect("winget uninstall", lambda: plain(["winget", "uninstall", "--manifest", str(local), "--accept-source-agreements", "--disable-interactivity"], person.env, person.work, 200), 0)
     server.shutdown()

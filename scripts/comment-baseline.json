@@ -1,4 +1,5 @@
 {
+  ".cargo/config.toml": 1,
   ".githooks/pre-commit": 4,
   ".githooks/token-baseline": 2,
   ".github/workflows/build.yml": 15,
@@ -12,7 +13,7 @@
   "scripts/release/entries/SemyonFox.GitX.yaml": 1,
   "scripts/release/managers.py": 2,
   "scripts/release/pack.py": 1,
-  "scripts/release/rehearse.py": 1,
+  "scripts/release/rehearse.py": 3,
   "src/agent.rs": 18,
   "src/artifact.rs": 21,
   "src/artifact/tests.rs": 5,
