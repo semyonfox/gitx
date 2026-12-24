@@ -4,4 +4,4 @@
 25776 src/catalog_providers.rs
 21749 src/npm/resolve.rs
 28415 src/search.rs
-50570 tests/cli.rs
+50569 tests/cli.rs

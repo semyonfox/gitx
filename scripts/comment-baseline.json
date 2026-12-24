@@ -1,7 +1,7 @@
 {
   ".githooks/pre-commit": 4,
   ".githooks/token-baseline": 2,
-  ".github/workflows/ci.yml": 9,
+  ".github/workflows/ci.yml": 15,
   ".github/workflows/release.yml": 14,
   "deploy/registry/compose.yaml": 5,
   "scripts/bench-smoke.sh": 3,
@@ -149,7 +149,7 @@
   "src/toolchain.rs": 14,
   "tests/cli.rs": 12,
   "tests/common/mod.rs": 10,
-  "tests/common/registry.rs": 12,
+  "tests/common/registry.rs": 13,
   "tests/git.rs": 2,
   "tests/registry.rs": 11,
   "tests/tools.rs": 11,

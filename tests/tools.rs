@@ -1,11 +1,10 @@
-#![cfg(unix)]
-
 mod common;
 
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
-use common::{git_tool_remote, registry::Computer, seed_installed_npm_tool};
-use predicates::prelude::*;
+use common::registry::Computer;
+#[cfg(unix)]
+use common::{git_tool_remote, seed_installed_npm_tool};
 use serde_json::json;
 
 fn next(body: &serde_json::Value) -> String {
@@ -56,11 +55,16 @@ fn a_changed_byte_after_approval_stops_the_run() {
     pc.gitx(&["run", "npm:holler", "--yes"]).assert().success();
 
     let entry = pc.find("home/tools", "cli.js").pop().unwrap();
-    fs::set_permissions(&entry, fs::Permissions::from_mode(0o644)).unwrap();
     // same length, so only the contents give it away
     let edited = fs::read_to_string(&entry)
         .unwrap()
         .replace("1.0.0", "6.6.6");
+    let mut permissions = fs::metadata(&entry).unwrap().permissions();
+    #[cfg(unix)]
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o644);
+    #[cfg(windows)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&entry, permissions).unwrap();
     fs::write(&entry, edited).unwrap();
     let (code, error) = pc.json(&["run", "npm:holler"]);
     assert_eq!(code, 14);
@@ -170,7 +174,7 @@ fn install_update_and_undo_keep_a_working_command() {
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.1.0 []");
 
     pc.gitx(&["remove", "holler"]).assert().success();
-    assert!(!pc.path("home/bin/holler").exists());
+    assert!(!pc.command("holler").exists());
 }
 
 #[test]
@@ -183,9 +187,9 @@ fn a_yes_reaches_no_further_than_what_was_asked() {
         .success();
     // routine updates go forward, or a hole that was closed could come back
     assert_eq!(pc.json(&["run", "npm:holler@1.0.0"]).0, 10);
-    // `sh` already means something to whoever types it
-    let (code, plan) = pc.json(&["plan", "install", "npm:holler@1.1.0", "--as", "sh"]);
-    assert_eq!((code, &plan["installed_as"]), (10, &json!("sh")), "{plan}");
+    // `git` already means something to whoever types it
+    let (code, plan) = pc.json(&["plan", "install", "npm:holler@1.1.0", "--as", "git"]);
+    assert_eq!((code, &plan["installed_as"]), (10, &json!("git")), "{plan}");
     assert!(plan["hides"].is_string(), "{plan}");
     // switching a source off also stops what came from it before
     pc.gitx(&["rules", "set", "off", "npm"]).assert().success();
@@ -219,8 +223,9 @@ fn malware_found_after_a_yes_stops_the_tool() {
 fn install_scripts_are_refused_until_they_are_part_of_the_plan() {
     let pc = Computer::new();
     let marker = pc.path("script-ran");
+    let shown = marker.display().to_string().replace('\\', "/");
     let script = json!({"scripts": {
-        "postinstall": format!("node -e \"require('fs').writeFileSync('{}','')\"", marker.display())
+        "postinstall": format!("node -e \"require('fs').writeFileSync('{shown}','')\"")
     }});
     pc.registry.publish("setup", "1.0.0", script);
     // the registry can leave the script out, only the file cannot
@@ -308,12 +313,13 @@ fn install_never_hides_or_replaces_a_command_it_did_not_make() {
     pc.gitx(&["install", "npm:git", "--as", "other-git", "--yes"])
         .assert()
         .success();
-    let shim = pc.path("home/bin/other-git");
-    fs::write(&shim, "#!/bin/sh\necho mine\n").unwrap();
+    let shim = pc.command("other-git");
+    fs::write(&shim, "echo mine\n").unwrap();
     assert_eq!(pc.json(&["remove", "other-git"]).0, 11);
-    assert_eq!(fs::read_to_string(&shim).unwrap(), "#!/bin/sh\necho mine\n");
+    assert_eq!(fs::read_to_string(&shim).unwrap(), "echo mine\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_tool_from_an_older_gitx_is_listed_and_moved_over_by_update() {
     let pc = Computer::new();
@@ -323,12 +329,13 @@ fn a_tool_from_an_older_gitx_is_listed_and_moved_over_by_update() {
     pc.gitx(&["list"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("demo"))
-        .stderr(predicate::str::contains("skipping damaged install record"));
+        .stdout(predicates::str::contains("demo"))
+        .stderr(predicates::str::contains("skipping damaged install record"));
     pc.gitx(&["update", "demo", "--yes"]).assert().success();
     assert_eq!(pc.installed("demo", &["x"]).1, "demo 1.0.0 [\"x\"]");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_git_tool_goes_through_the_same_steps() {
     let pc = Computer::new();

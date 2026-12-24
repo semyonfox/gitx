@@ -260,9 +260,19 @@ impl Computer {
         (output.status.code().unwrap(), body)
     }
 
+    /// The file that starts an installed tool.
+    pub fn command(&self, name: &str) -> std::path::PathBuf {
+        let bin = self.path("home/bin");
+        if cfg!(windows) {
+            bin.join(format!("{name}.cmd"))
+        } else {
+            bin.join(name)
+        }
+    }
+
     /// What the installed command prints, started as a shell would.
     pub fn installed(&self, name: &str, args: &[&str]) -> (i32, String) {
-        let output = std::process::Command::new(self.path("home/bin").join(name))
+        let output = std::process::Command::new(self.command(name))
             .env("GITX_RULES", self.path("rules.toml"))
             .args(args)
             .output()

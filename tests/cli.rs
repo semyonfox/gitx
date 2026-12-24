@@ -1017,7 +1017,7 @@ fn windows_package_manager_shims_work_for_exec_and_global_search() {
             .current_dir(project.path())
             .env("GITX_CACHE_DIR", &cache_dir)
             .env("GITX_TEST_PREFIX", project.path())
-            .env("PATH", "bin");
+            .env("PATH", &bin);
         command
     };
 

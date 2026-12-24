@@ -173,7 +173,6 @@ pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// How to get a program: with mise when it is here, else where to look.
 /// This program again, which outlives the one that started it.
 pub fn in_background(args: &[&str]) -> std::io::Result<()> {
     use std::process::Stdio;
@@ -191,6 +190,7 @@ pub fn in_background(args: &[&str]) -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
+/// How to get a program: with mise when it is here, else where to look.
 pub fn how_to_get(name: &str) -> String {
     if name == "bwrap" {
         let managers = [
