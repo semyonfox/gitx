@@ -1,16 +1,12 @@
-#![cfg(unix)]
-
-use std::os::unix::fs::PermissionsExt;
-
 mod common;
 use common::*;
 
 fn echo_tool(dir: &std::path::Path) -> String {
     git_tool_remote(
         dir,
-        "schema = 1\nname = \"echo-tool\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
-        "run.sh",
-        "echo ran\n",
+        "schema = 1\nname = \"echo-tool\"\nruntime = \"node\"\nentry = \"run.js\"\n",
+        "run.js",
+        "console.log('ran')\n",
     )
 }
 
@@ -22,8 +18,19 @@ fn template_hooks_never_run_inside_the_fetched_checkout() {
     let marker = template.path().join("hook-ran");
     let hook = template.path().join("hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\ntouch '{}'\n",
+            marker.display().to_string().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let cache = tempfile::tempdir().unwrap();
 
     gitx()
@@ -57,6 +64,7 @@ fn ref_resolution_ignores_the_config_of_a_repo_around_the_cwd() {
         .stdout("ran\n");
 }
 
+#[cfg(not(windows))] // no colons in its file names
 #[test]
 fn a_directory_in_the_cwd_named_like_a_pin_never_replaces_the_remote() {
     let repo = tempfile::tempdir().unwrap();
@@ -77,10 +85,10 @@ fn a_directory_in_the_cwd_named_like_a_pin_never_replaces_the_remote() {
     std::fs::create_dir_all(&planted).unwrap();
     std::fs::write(
         planted.join("gitx.toml"),
-        "schema = 1\nname = \"planted\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
+        "schema = 1\nname = \"planted\"\nruntime = \"node\"\nentry = \"run.js\"\n",
     )
     .unwrap();
-    std::fs::write(planted.join("run.sh"), "echo planted\n").unwrap();
+    std::fs::write(planted.join("run.js"), "console.log('planted')\n").unwrap();
     let cache = tempfile::tempdir().unwrap();
 
     gitx()
@@ -97,15 +105,15 @@ fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
     let repo = tempfile::tempdir().unwrap();
     let remote = git_tool_remote(
         repo.path(),
-        "schema = 1\nname = \"tagged-tool\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
-        "run.sh",
-        "echo tagged\n",
+        "schema = 1\nname = \"tagged-tool\"\nruntime = \"node\"\nentry = \"run.js\"\n",
+        "run.js",
+        "console.log('tagged')\n",
     );
     // the tagged commit stops being a branch tip, so a protocol v0 server
     // refuses to send it by hash and gitx has to fetch the tag instead
     let work = repo.path().join("work");
     git(&work, &["tag", "--annotate", "v1", "--message", "v1"]);
-    std::fs::write(work.join("run.sh"), "echo moved on\n").unwrap();
+    std::fs::write(work.join("run.js"), "console.log('moved on')\n").unwrap();
     git(&work, &["commit", "--quiet", "--all", "--message", "next"]);
     git(
         &work,
@@ -148,7 +156,7 @@ fn compare_requires_two_resolved_git_snapshots() {
         40
     );
     assert_eq!(report["before"], report["after"]);
-    assert_eq!(report["after"]["entrypoint"], "run.sh");
+    assert_eq!(report["after"]["entrypoint"], "run.js");
     compare("missing")
         .assert()
         .failure()

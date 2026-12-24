@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "gitx"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "assert_cmd",
  "aws-lc-rs",

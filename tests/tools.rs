@@ -2,7 +2,6 @@ mod common;
 
 use std::fs;
 
-#[cfg(unix)]
 use common::git_tool_remote;
 use common::registry::Computer;
 use common::seed_installed_npm_tool;
@@ -358,13 +357,13 @@ fn a_tool_from_an_older_gitx_is_listed_and_moved_over_by_update() {
     assert_eq!(pc.installed("demo", &["x"]).1, "demo 1.0.0 [\"x\"]");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_git_tool_goes_through_the_same_steps() {
     let pc = Computer::new();
     let repo = tempfile::tempdir().unwrap();
-    let manifest = "schema = 1\nname = \"text-tool\"\nruntime = \"shell\"\nentry = \"run.sh\"\n";
-    let remote = git_tool_remote(repo.path(), manifest, "run.sh", "echo \"ran $1\"\n");
+    let manifest = "schema = 1\nname = \"text-tool\"\nruntime = \"node\"\nentry = \"run.js\"\n";
+    let body = "console.log(`ran ${process.argv[2]}`)\n";
+    let remote = git_tool_remote(repo.path(), manifest, "run.js", body);
     let tool = format!("{remote}@main");
     assert_eq!(pc.json(&["install", &tool]).0, 10);
     pc.gitx(&["install", &tool, "--yes"]).assert().success();

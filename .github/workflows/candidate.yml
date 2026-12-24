@@ -1,0 +1,18 @@
+name: Release candidate
+
+# a full rehearsal: push a commit to a branch called candidate/something.
+# there is no publishing step and no permission to publish
+on:
+  push:
+    branches: ["candidate/**"]
+
+concurrency:
+  group: candidate
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml

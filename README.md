@@ -28,7 +28,10 @@ owner, script or package asks again.
 
 ## Install
 
-GitX is not published yet. Build it with Rust 1.89 or newer:
+Files for Linux, macOS and Windows, on Intel and ARM, are on the
+[release page](https://github.com/semyonfox/gitx/releases).
+[How to install, update and remove GitX](docs/install.md) has the commands. Or
+build it with Rust 1.89 or newer:
 
 ```bash
 git clone https://github.com/semyonfox/gitx.git
@@ -107,6 +110,7 @@ read for people and agents. Older files that are still too big are listed in
 
 | Document | About |
 | --- | --- |
+| [Install, update, remove](docs/install.md) | On each kind of computer, and how to go back |
 | [CLI guide](docs/cli-guide.md) | Every command and setting |
 | [Using GitX from an agent](docs/agents.md) | JSON, exit codes, MCP and a skill |
 | [Architecture](docs/architecture.md) | How a name becomes files that run, and where things are |

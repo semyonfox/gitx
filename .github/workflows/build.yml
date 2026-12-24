@@ -1,0 +1,130 @@
+name: Build and try
+
+# used by candidate.yml and release.yml, so what was tried is what gets released.
+# it can only read, and whatever it makes stays in this run for a few days
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  binary:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest runners, because a binary needs at least the glibc it was built with
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Note what built it
+        shell: bash
+        run: |
+          {
+            echo "commit $GITHUB_SHA"
+            echo "run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner ${{ matrix.os }} ${ImageVersion:-}"
+            rustc -vV
+          } > target/${{ matrix.target }}/release/BUILD.txt
+      - name: Keep the program for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitx-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/gitx
+            target/${{ matrix.target }}/release/gitx.exe
+            target/${{ matrix.target }}/release/BUILD.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  pack:
+    name: Pack
+    needs: binary
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+      - name: Fetch the programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gitx-*
+          path: programs
+      - name: Pack them with licences, a parts list and checksums
+        run: |
+          cargo fetch --locked
+          python3 scripts/release/pack.py programs dist packaging
+      - name: Keep the archives for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          retention-days: 3
+      - name: Keep the Homebrew and winget entries for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaging
+          path: packaging
+          retention-days: 3
+
+  try:
+    name: Try ${{ matrix.target }}
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: aarch64-apple-darwin, os: macos-26 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Fetch the Homebrew and winget entries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packaging
+          path: packaging
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install uv
+        run: python3 -m pip install --break-system-packages uv==0.14.0 || python -m pip install uv==0.14.0
+        shell: bash
+      - name: Install a terminal that a script can type in
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --only-binary :all: pywinpty==3.1.2
+      - name: Use it as somebody new would
+        shell: bash
+        run: $(command -v python3 || command -v python) scripts/release/rehearse.py ${{ matrix.target }} dist packaging

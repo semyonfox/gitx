@@ -65,42 +65,20 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  build:
-    needs: [quality, test, msrv, audit]
-    name: Build ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # the oldest runner, because a binary needs at least the glibc it was built with
-          - name: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-            binary: gitx
-          - name: x86_64-apple-darwin
-            os: macos-15-intel
-            binary: gitx
-          - name: aarch64-apple-darwin
-            os: macos-15
-            binary: gitx
-          - name: x86_64-pc-windows-msvc
-            os: windows-latest
-            binary: gitx.exe
-    runs-on: ${{ matrix.os }}
+  tagged:
+    name: The tag, version and notes agree
+    runs-on: ubuntu-latest
     steps:
-      - name: Check out tagged source
+      - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
-        with:
-          toolchain: stable
-      - name: Build release binary
-        run: cargo build --release --locked
-      - name: Upload release binary
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
-        with:
-          name: gitx-${{ matrix.name }}
-          path: target/release/${{ matrix.binary }}
-          if-no-files-found: error
+      - name: Compare them
+        run: |
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          test -s "docs/releases/${GITHUB_REF_NAME#v}.md"
+
+  build:
+    needs: [quality, test, msrv, audit, tagged]
+    uses: ./.github/workflows/build.yml
 
   publish:
     name: Publish GitHub release
@@ -108,28 +86,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Download release binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the archives that were tried
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
-      - name: Package release archives
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir dist
-          tag="${GITHUB_REF_NAME}"
-          for target in x86_64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
-            # upload-artifact drops unix permissions, so the binary comes back without its exec bit
-            chmod +x "artifacts/gitx-${target}/gitx"
-            tar -C "artifacts/gitx-${target}" -czf "dist/gitx-${tag}-${target}.tar.gz" gitx
-          done
-          cd artifacts/gitx-x86_64-pc-windows-msvc
-          zip "../../dist/gitx-${tag}-x86_64-pc-windows-msvc.zip" gitx.exe
-          cd ../..
-          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          name: dist
+          path: dist
+      - name: Check them once more
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+      # writes to a public log that nobody can delete from, so only a real release does this
+      - name: Sign where they were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
       - name: Create GitHub release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -138,4 +112,5 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
             prerelease+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease[@]}"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "GitX ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" "${prerelease[@]}"

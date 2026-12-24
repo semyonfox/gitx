@@ -83,7 +83,6 @@ pub fn serve_json_once(body: String) -> (String, thread::JoinHandle<()>) {
 }
 
 /// Panic if git is missing so Git-backed tests cannot pass vacuously.
-#[cfg(unix)]
 pub fn git_tool_remote(dir: &std::path::Path, manifest: &str, entry: &str, body: &str) -> String {
     let work = dir.join("work");
     let remote = dir.join("remote.git");
@@ -94,7 +93,14 @@ pub fn git_tool_remote(dir: &std::path::Path, manifest: &str, entry: &str, body:
     git(&work, &["add", "."]);
     git(&work, &["commit", "--quiet", "-m", "init"]);
     git(dir, &["clone", "--quiet", "--bare", "work", "remote.git"]);
-    format!("file://{}", remote.display())
+    if cfg!(windows) {
+        format!(
+            "file:///{}",
+            remote.display().to_string().replace('\\', "/")
+        )
+    } else {
+        format!("file://{}", remote.display())
+    }
 }
 
 pub fn git(cwd: &std::path::Path, args: &[&str]) {
