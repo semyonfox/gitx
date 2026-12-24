@@ -44,6 +44,9 @@ pub(super) enum ShareCommand {
         /// Make a release you took back available again.
         #[arg(long)]
         undo: bool,
+        /// Skip the question, where your own rules set `yes-flag` to on.
+        #[arg(long)]
+        yes: bool,
     },
 
     /// Run a registry of your own.
@@ -190,7 +193,8 @@ impl ShareCommand {
                 release,
                 reason,
                 undo,
-            } => share::unpublish(&release, &reason, undo),
+                yes,
+            } => share::unpublish(&release, &reason, undo, yes),
             Self::Registry(command) => return command.execute(),
         }
         .map(Some)

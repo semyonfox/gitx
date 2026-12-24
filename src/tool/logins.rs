@@ -58,9 +58,11 @@ impl Logins {
 /// A rule for a `gitx:` name means the registry it was written for.
 pub fn may_move(home: &Home, url: &str) -> Result<()> {
     match Logins::load(home)?.default {
-        Some(now) if now != url => {
-            super::manage::needs_person("moving every `gitx:` name to another registry")
-        }
+        Some(now) if now != url => super::manage::needs_person(&format!(
+            "moving every `gitx:` name from {} to {}",
+            terminal_safe(&now),
+            terminal_safe(url)
+        )),
         _ => Ok(()),
     }
 }

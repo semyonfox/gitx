@@ -65,15 +65,19 @@ pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
     let tool =
         npm_name(package).unwrap_or_else(|_| spec::ToolRef::new(spec::Origin::Npm, package, None));
     let rules = Rules::load()?;
-    if let Some((pattern, source)) = rules.bound_source(&tool)? {
+    if let Some((_, source)) = rules.bound_source(&tool)? {
         return Err(crate::contract::Stop::new(
             crate::contract::StopCode::Refused,
             format!(
-                "{pattern} only comes from {}, and `gitx exec` cannot ask there",
+                "{} only comes from {}, and `gitx exec` cannot ask there. `gitx run` can",
+                tool.id(),
                 source.url
             ),
         )
-        .next(format!("gitx run {}", tool.id()))
+        .next(format!(
+            "gitx run {}",
+            crate::display::shell_quote(&tool.to_string())
+        ))
         .into());
     }
     rules.forbid(&tool)

@@ -72,6 +72,13 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         );
     }
     fs::create_dir_all(to).map_err(home::io(to, "creating"))?;
+    let real = |path: &Path| path.canonicalize().map_err(home::io(path, "reading"));
+    if real(to)? == real(&app.data)? {
+        return stop(
+            StopCode::Refused,
+            format!("{} is the registry itself, not a copy", to.display()),
+        );
+    }
     let database = to.join("registry.sqlite");
     let fresh = to.join("registry.sqlite.new");
     let _ = fs::remove_file(&fresh);
@@ -103,6 +110,8 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         if from.exists() {
             let body = fs::read(&from).map_err(home::io(&from, "reading"))?;
             home::write_atomic(&to.join(name), &body, false)?;
+        } else if to.join(name).exists() {
+            fs::remove_file(to.join(name)).map_err(home::io(to, "removing from"))?;
         }
     }
     let mut config = app.config.clone();

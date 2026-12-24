@@ -253,6 +253,7 @@ impl App {
         let Some(before) = before else {
             return Ok(pack::changes(None, new, publisher));
         };
+        let _one = self.comparing.lock().await;
         let body = self.files.read(&before.digest).await?.ok_or_else(|| {
             crate::error::GitxError::Message(format!(
                 "the file of {} is missing from storage",

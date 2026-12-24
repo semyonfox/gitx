@@ -297,7 +297,7 @@ pub fn logout(url: Option<&str>) -> Result<String> {
     )
 }
 
-pub fn unpublish(release: &str, reason: &str, bring_back: bool) -> Result<String> {
+pub fn unpublish(release: &str, reason: &str, bring_back: bool, yes: bool) -> Result<String> {
     let home = Home::open()?;
     let url = logins::default_url(&home)?;
     let registry = logins::registry(&home, &url)?;
@@ -318,7 +318,7 @@ pub fn unpublish(release: &str, reason: &str, bring_back: bool) -> Result<String
     } else {
         ("take-back", "taking a release back")
     };
-    if !crate::tool::yes_counts()? {
+    if !(yes && crate::tool::yes_counts()?) {
         crate::prompt::confirm(
             &format!("This is {doing}, {package}@{version}, for everyone. Go ahead?"),
             Stop::new(

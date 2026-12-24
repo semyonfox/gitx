@@ -1,4 +1,4 @@
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 
 use crate::{
     contract::{Stop, StopCode},
@@ -7,7 +7,7 @@ use crate::{
 
 /// Ask whoever is at the terminal, or stop with `otherwise`.
 pub fn confirm(question: &str, otherwise: Stop) -> Result<()> {
-    if crate::contract::json_mode() || !io::stdin().is_terminal() {
+    if !crate::tool::at_terminal() {
         return Err(otherwise.into());
     }
 

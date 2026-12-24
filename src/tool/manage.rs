@@ -39,15 +39,15 @@ pub fn add_rule(tools: Vec<String>, verdict: Answer, reason: Option<String>) -> 
         .iter()
         .map(|tool| spec::pattern(tool))
         .collect::<Result<_>>()?;
+    let list = tools.join(", ");
     if verdict == Answer::Allow {
-        needs_person("an allow rule")?;
+        needs_person(&format!("an allow rule for {list}"))?;
     }
     let path = rules::user_path()?;
     let mut file = rules::read_file(&path)?.unwrap_or_default();
     if verdict == Answer::Ask && file.default == Some(Answer::Deny) {
-        needs_person("a rule that loosens your default of refusing")?;
+        needs_person(&format!("a rule that stops refusing {list}"))?;
     }
-    let list = tools.join(", ");
     file.rules.push(Rule {
         tools,
         answer: verdict,

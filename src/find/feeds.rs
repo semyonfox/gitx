@@ -21,16 +21,22 @@ const MOST_BYTES: u64 = 400 * 1024 * 1024;
 
 /// The tools that ship with GitX, for the first search with no network.
 pub fn seed(store: &mut Store) -> Result<()> {
-    let version = env!("CARGO_PKG_VERSION");
+    const LIST: &[u8] = include_bytes!("../../data/seed.jsonl.gz");
+    // gzip ends in a checksum and a length, so a new list replaces the old
+    // one in the same version too
+    let version: String = LIST[LIST.len() - 8..]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     if store
         .feed("seed")?
-        .is_some_and(|(_, tag)| tag.as_deref() == Some(version))
+        .is_some_and(|(_, tag)| tag.as_deref() == Some(&version))
     {
         return Ok(());
     }
-    let lines = GzDecoder::new(&include_bytes!("../../data/seed.jsonl.gz")[..]);
+    let lines = GzDecoder::new(LIST);
     store
-        .replace("seed", Some(version), lines_of(lines))
+        .replace("seed", Some(&version), lines_of(lines))
         .map(drop)
 }
 

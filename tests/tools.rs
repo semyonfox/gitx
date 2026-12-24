@@ -2,9 +2,10 @@ mod common;
 
 use std::fs;
 
-use common::registry::Computer;
 #[cfg(unix)]
-use common::{git_tool_remote, seed_installed_npm_tool};
+use common::git_tool_remote;
+use common::registry::Computer;
+use common::seed_installed_npm_tool;
 use serde_json::json;
 
 fn next(body: &serde_json::Value) -> String {

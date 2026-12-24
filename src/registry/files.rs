@@ -1,6 +1,7 @@
 //! Package files, stored once under their hash and never overwritten.
 
 use std::{
+    io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -39,8 +40,12 @@ const QUIET: Duration = Duration::from_secs(20);
 /// A bucket says nothing while it receives a file, so sending gets time for
 /// its size. Slower than this many bytes a second is as good as stuck.
 const SLOWEST: u64 = 100_000;
-/// All uploads together may take less than this.
+/// No package here may be larger, so a bigger file is not one of ours.
 const LARGEST: u64 = 1024 * 1024 * 1024;
+
+fn oversized() -> GitxError {
+    GitxError::Message("a stored file is larger than any package may be".to_string())
+}
 
 fn auto() -> String {
     "auto".to_string()
@@ -128,11 +133,29 @@ impl Files {
         format!("sha512/{}/{hex}", hex.get(..2).unwrap_or("00"))
     }
 
+    /// Whether a folder takes a new file, or a bucket answers.
+    pub async fn works(&self) -> bool {
+        match self {
+            Self::Folder(root) => tokio::task::block_in_place(|| {
+                std::fs::create_dir_all(root)?;
+                tempfile::NamedTempFile::new_in(root)?.write_all(&[0; 4096])
+            })
+            .is_ok(),
+            Self::Bucket { .. } => self
+                .has(&format!("sha512:{}", "0".repeat(128)))
+                .await
+                .is_ok(),
+        }
+    }
+
     pub async fn has(&self, digest: &str) -> Result<bool> {
         match self {
-            Self::Folder(root) => Ok(tokio::fs::try_exists(root.join(Self::place(digest)))
-                .await
-                .unwrap_or(false)),
+            Self::Folder(root) => {
+                let path = root.join(Self::place(digest));
+                tokio::fs::try_exists(&path)
+                    .await
+                    .map_err(home::io(&path, "looking for"))
+            }
             Self::Bucket { http, .. } => {
                 let request = self.signed(http, "HEAD", &Self::place(digest), b"");
                 let answer = answer(request, FIRST_WORD).await?;
@@ -217,13 +240,17 @@ impl Files {
         match self {
             Self::Folder(root) => {
                 let path = root.join(Self::place(digest));
-                let Ok(mut file) = tokio::fs::File::open(&path).await else {
+                let Ok(file) = tokio::fs::File::open(&path).await else {
                     return Ok(None);
                 };
                 let mut body = Vec::new();
-                file.read_to_end(&mut body)
+                file.take(LARGEST + 1)
+                    .read_to_end(&mut body)
                     .await
                     .map_err(home::io(&path, "reading"))?;
+                if body.len() as u64 > LARGEST {
+                    return Err(oversized());
+                }
                 Ok(Some(body))
             }
             Self::Bucket { http, .. } => {
@@ -236,12 +263,11 @@ impl Files {
                 let mut body = Vec::new();
                 let mut pieces = std::pin::pin!(steady(answer));
                 while let Some(piece) = pieces.next().await {
-                    body.extend_from_slice(&piece?);
-                    if body.len() as u64 > LARGEST {
-                        return Err(GitxError::Message(
-                            "the bucket sent more than any package may hold".to_string(),
-                        ));
+                    let piece = piece?;
+                    if (body.len() + piece.len()) as u64 > LARGEST {
+                        return Err(oversized());
                     }
+                    body.extend_from_slice(&piece);
                 }
                 Ok(Some(body))
             }

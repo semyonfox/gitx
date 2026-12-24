@@ -165,8 +165,9 @@ needs that backup.
 
 This works while the registry runs. The copy is a complete registry folder, so
 restoring is pointing at it: stop the registry, move `data` aside, copy the
-backup to `data`, start it. Files in object storage are not copied. Use the
-provider's own versioning for those. npm's lists are not copied either. They are
+backup to `data`, start it. Files in object storage are copied into the backup
+folder too, so it needs room for all of them, and the restored registry uses
+that folder until `bucket` is set again. npm's lists are not copied either. They are
 fetched again when somebody asks, so npm has to answer the first time.
 
 Without `signing.key` clients refuse the registry as a different one. Keep it

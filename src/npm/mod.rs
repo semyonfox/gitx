@@ -154,11 +154,29 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     let same_file = request.agreed_file.is_some()
         && matches!(resolved.as_slice(), [only] if only.version.dist.integrity == request.agreed_file);
     if !request.agreed && !same_file {
-        let mut again = vec!["gitx".to_string(), "exec".to_string()];
-        for package in &request.packages {
-            again.extend(["--package".to_string(), shell_quote(package)]);
+        let mut again = if request.packages.is_empty() {
+            vec![format!(
+                "gitx run {}",
+                shell_quote(&format!("npm:{}", request.target))
+            )]
+        } else {
+            let mut exec = vec!["gitx exec".to_string()];
+            exec.extend(match request.backend {
+                PackageBackend::Auto => None,
+                PackageBackend::Bun => Some("--backend bun".to_string()),
+                PackageBackend::Npm => Some("--backend npm".to_string()),
+                PackageBackend::Pnpm => Some("--backend pnpm".to_string()),
+            });
+            for package in &request.packages {
+                exec.push(format!("--package {}", shell_quote(package)));
+            }
+            exec.push(shell_quote(&request.target));
+            exec
+        };
+        if !request.args.is_empty() {
+            again.push("--".to_string());
+            again.extend(request.args.iter().map(|arg| shell_quote(arg)));
         }
-        again.push(shell_quote(&request.target));
         prompt::confirm(
             "Run?",
             Stop::new(
@@ -168,11 +186,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
                     request.target
                 ),
             )
-            .next(if request.packages.is_empty() {
-                format!("gitx run npm:{}", request.target)
-            } else {
-                again.join(" ")
-            }),
+            .next(again.join(" ")),
         )?;
     }
     report::step(format!(

@@ -245,12 +245,20 @@ fn add_line(manager: &str, dev: bool) -> Vec<&'static str> {
 }
 
 /// How to keep a manager from running install scripts, where it would.
-fn without_scripts(manager: &str, project: &Path) -> Option<&'static str> {
+fn without_scripts(manager: &str, project: &Path) -> &'static [&'static str] {
+    // a workspace keeps its settings in a folder above
+    let modern_yarn = || {
+        project
+            .ancestors()
+            .any(|folder| folder.join(".yarnrc.yml").exists())
+    };
     match manager {
-        "npm" | "pnpm" | "bun" => Some("--ignore-scripts"),
-        "yarn" if project.join(".yarnrc.yml").exists() => Some("--mode=skip-build"),
-        "yarn" => Some("--ignore-scripts"),
-        _ => None,
+        // npm runs `prepare` for a git dependency whatever --ignore-scripts says
+        "npm" => &["--ignore-scripts", "--allow-git=none"],
+        "pnpm" | "bun" => &["--ignore-scripts"],
+        "yarn" if modern_yarn() => &["--mode=skip-build"],
+        "yarn" => &["--ignore-scripts"],
+        _ => &[],
     }
 }
 
@@ -274,9 +282,10 @@ pub fn add(request: &Add) -> Result<Option<String>> {
         }
         let name = tool.npm_name().into_owned();
         let agreed = request.yes && rules.yes_flag();
-        if !agreed && let Some((pattern, source)) = rules.bound_source(&tool)? {
+        if !agreed && let Some((_, source)) = rules.bound_source(&tool)? {
             let what = format!(
-                "{pattern} only comes from {}, and this project's own manager may look elsewhere",
+                "{} only comes from {}, and this project's own manager may look elsewhere",
+                tool.id(),
                 source.url
             );
             prompt::confirm(
@@ -316,7 +325,8 @@ pub fn add(request: &Add) -> Result<Option<String>> {
     // nobody is here to agree to code that runs while installing
     let quiet = !super::at_terminal() && !(request.yes && rules.yes_flag());
     if quiet {
-        line.extend(without_scripts(manager, &project).map(str::to_string));
+        let without = without_scripts(manager, &project);
+        line.extend(without.iter().map(|flag| (*flag).to_string()));
     }
     line.extend(names);
     if request.preview {

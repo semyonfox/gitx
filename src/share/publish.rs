@@ -36,6 +36,7 @@ pub enum Where {
     Both,
 }
 
+#[derive(Clone)]
 pub struct Request {
     /// a folder, a script or a finished .tgz
     pub path: Option<PathBuf>,
@@ -92,6 +93,16 @@ pub fn publish(request: &Request) -> Result<String> {
             },
         },
     };
+    if before.version.is_some() && request.private.is_some_and(|asked| asked != before.private) {
+        let is = if before.private { "private" } else { "public" };
+        return stop(
+            StopCode::Refused,
+            format!(
+                "{} is {is}, and a release cannot change that. Nothing was sent. Change who can see it on its page first",
+                built.name
+            ),
+        );
+    }
     let private = if before.version.is_some() {
         Some(before.private)
     } else {
@@ -463,7 +474,14 @@ fn to_npm(request: &Request, built: &Built, private: bool) -> Result<()> {
         ),
     );
     if request.to == Where::Both {
-        stop = stop.next("gitx publish --to npm  # tries only npm again");
+        let only = Request {
+            to: Where::Npm,
+            ..request.clone()
+        };
+        stop = stop.next(format!(
+            "{}  # tries only npm again",
+            again(&only, Some(private))
+        ));
     }
     Err(stop.into())
 }

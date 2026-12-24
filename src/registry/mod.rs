@@ -116,6 +116,9 @@ pub struct App {
     pub gate: people::Gate,
     /// megabytes that uploads may still take
     pub uploads: tokio::sync::Semaphore,
+    /// a last release is read whole, whatever the size of the new one, so
+    /// only one at a time
+    pub comparing: tokio::sync::Mutex<()>,
     /// widely used names, for noticing lookalikes
     pub known_names: Vec<(String, String, u32)>,
 }
@@ -230,6 +233,7 @@ fn open(dir: &Path, database: fn(&Path) -> Result<Db>) -> Result<App> {
         http,
         gate: people::Gate::default(),
         uploads: tokio::sync::Semaphore::new(receive::MOST_MB as usize),
+        comparing: tokio::sync::Mutex::default(),
         known_names: crate::find::names_in(&dir.join(INDEX)),
         data: dir.to_path_buf(),
         config,

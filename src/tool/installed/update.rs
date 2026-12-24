@@ -269,7 +269,7 @@ fn is_older(new: &str, old: &str) -> bool {
 /// Approving a plan and asking for the update again finishes it.
 fn update_help(error: crate::error::GitxError, name: &str) -> crate::error::GitxError {
     match error {
-        crate::error::GitxError::Stop(stop) => (*stop)
+        crate::error::GitxError::Stop(stop) if stop.code == StopCode::NeedsApproval => (*stop)
             .next(format!(
                 "gitx update {}  # after it is approved",
                 shell_quote(name)

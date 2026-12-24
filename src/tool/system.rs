@@ -391,7 +391,10 @@ fn waits(tool: &ToolRef, found: &Found, exact: &str, line: &str, root: bool) -> 
         eprintln!("{}\n", card(tool, found, line, root));
     }
     // the manager's own command would skip the question
-    let next = format!("gitx install {}", tool.id());
+    let next = format!(
+        "gitx install {}",
+        crate::display::shell_quote(&tool.to_string())
+    );
     let message = format!("{exact} was not installed: {why}");
     Stop::new(StopCode::NeedsApproval, message).next(next).with(
         "package",

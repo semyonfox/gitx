@@ -361,12 +361,7 @@ impl App {
     }
 
     pub async fn status(&self) -> Result<Value> {
-        // a file that cannot exist still proves the storage answers
-        let storage = self
-            .files
-            .has(&format!("sha512:{}", "0".repeat(128)))
-            .await
-            .is_ok();
+        let storage = self.files.works().await;
         let (packages, versions, npm_lists, npm_files, bytes, waiting): (i64, i64, i64, i64, i64, i64) = self.db.read(|db| {
             db.query_row(
                 "SELECT (SELECT count(*) FROM package WHERE private = 0), (SELECT count(*) FROM version JOIN package ON name = package WHERE private = 0 AND state <> 'held'),

@@ -181,6 +181,11 @@ fn a_release_can_be_published_run_taken_back_and_never_replaced() {
     publish("1.0.0").success();
     publish("1.0.0").code(11);
     publish("1.1.0").success();
+    // asking for private on a public package is not quietly ignored
+    let next = package(root.path(), "shipit", "1.2.0");
+    mira.gitx(&["publish", next.to_str().unwrap(), "--private", "--yes"])
+        .assert()
+        .code(11);
     let run = |tool: &str| {
         let output = mira.gitx(&["run", tool, "--yes"]).output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -192,9 +197,15 @@ fn a_release_can_be_published_run_taken_back_and_never_replaced() {
         said
     };
     assert_eq!(run("gitx:mira/shipit@latest"), "shipped 1.1.0");
-    mira.gitx(&["unpublish", "gitx:mira/shipit@1.1.0", "--reason", "broken"])
-        .assert()
-        .success();
+    mira.gitx(&[
+        "unpublish",
+        "gitx:mira/shipit@1.1.0",
+        "--reason",
+        "broken",
+        "--yes",
+    ])
+    .assert()
+    .success();
     assert_eq!(run("gitx:mira/shipit@latest"), "shipped 1.0.0");
     // a project that already names the exact file still builds
     assert_eq!(served.status("/@mira/shipit/-/shipit-1.1.0.tgz"), 200);
@@ -270,6 +281,15 @@ fn the_cache_keeps_npm_files_and_refuses_swapped_ones() {
     npm.go_down();
     assert_eq!(served.status("/holler"), 200);
     assert_eq!(served.status("/holler/-/holler-1.0.0.tgz"), 200);
+
+    // a copy onto itself would put an older database under a running registry
+    let onto_itself = gitx()
+        .args(["registry", "backup"])
+        .arg(&served.dir)
+        .arg(served.dir.join("files/.."))
+        .output()
+        .unwrap();
+    assert_eq!(onto_itself.status.code(), Some(11));
 
     // and a copy of everything serves the same
     let copy = root.path().join("copy");

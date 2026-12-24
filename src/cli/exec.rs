@@ -81,8 +81,10 @@ impl ExecCommand {
         for package in first.chain(&self.packages) {
             tool::forbid_npm(package)?;
         }
+        let agreed = self.yes && tool::yes_counts()?;
         // a command installed by an older GitX starts itself with exactly this
         let as_installed = self.yes
+            && !agreed
             && self.packages.is_empty()
             && matches!(self.backend, Backend::Auto)
             && !self.allow_scripts
@@ -92,7 +94,6 @@ impl ExecCommand {
         } else {
             None
         };
-        let agreed = self.yes && tool::yes_counts()?;
         report::step(format!("Preparing package command {target}"));
         npm::run_package(PackageRunRequest {
             target,
