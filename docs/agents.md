@@ -7,7 +7,8 @@ Two things run without that question, because they are your project's own
 business. `gitx task` and a folder of your own run what is in the project.
 `gitx add` changes the project's dependencies with its own manager. When nobody
 is at a terminal it skips npm install scripts. Python packages without a wheel
-can still run code while they are built.
+can still run code while they are built, and so can a dependency fetched from
+Git with npm before 11.9.
 
 ## Over MCP
 

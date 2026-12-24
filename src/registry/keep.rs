@@ -1,6 +1,10 @@
 //! Backups, and proof that nothing is lost or damaged.
 
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::Path,
+};
 
 use serde_json::json;
 
@@ -10,6 +14,8 @@ use crate::{
     error::Result,
     tool::{Hasher, count, home, one_line},
 };
+
+const KEY: &str = "signing.key";
 
 fn every_file(app: &App) -> Result<Vec<(String, String)>> {
     app.db.read(|db| {
@@ -72,8 +78,10 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         );
     }
     fs::create_dir_all(to).map_err(home::io(to, "creating"))?;
-    let real = |path: &Path| path.canonicalize().map_err(home::io(path, "reading"));
-    if real(to)? == real(&app.data)? {
+    // a new file seen from both sides also finds a second mount of one folder
+    let probe = tempfile::NamedTempFile::new_in(to).map_err(home::io(to, "writing in"))?;
+    let seen = probe.path().file_name().map(|name| app.data.join(name));
+    if seen.is_some_and(|path| path.exists()) {
         return stop(
             StopCode::Refused,
             format!("{} is the registry itself, not a copy", to.display()),
@@ -105,14 +113,22 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         store.put(digest, temporary).await?;
         added += 1;
     }
-    for name in ["signing.key", INDEX] {
-        let from = app.data.join(name);
-        if from.exists() {
-            let body = fs::read(&from).map_err(home::io(&from, "reading"))?;
-            home::write_atomic(&to.join(name), &body, false)?;
-        } else if to.join(name).exists() {
-            fs::remove_file(to.join(name)).map_err(home::io(to, "removing from"))?;
+    let copy = |name: &str| -> std::io::Result<Result<()>> {
+        let body = fs::read(app.data.join(name))?;
+        Ok(home::write_atomic(&to.join(name), &body, false))
+    };
+    copy(KEY).map_err(home::io(&app.data.join(KEY), "reading"))??;
+    match copy(INDEX) {
+        // there may be no list, and then the copy has none either
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            match fs::remove_file(to.join(INDEX)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    return Err(home::io(to, "removing from")(error));
+                }
+                _ => {}
+            }
         }
+        done => done.map_err(home::io(&app.data.join(INDEX), "reading"))??,
     }
     let mut config = app.config.clone();
     // the copy holds the files itself

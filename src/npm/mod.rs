@@ -157,7 +157,13 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
         let mut again = if request.packages.is_empty() {
             vec![format!(
                 "gitx run {}",
-                shell_quote(&format!("npm:{}", request.target))
+                shell_quote(&format!(
+                    "npm:{}",
+                    request
+                        .target
+                        .strip_prefix("npm:")
+                        .unwrap_or(&request.target)
+                ))
             )]
         } else {
             let mut exec = vec!["gitx exec".to_string()];

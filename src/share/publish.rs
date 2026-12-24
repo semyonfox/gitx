@@ -53,7 +53,8 @@ pub struct Request {
 
 struct Before {
     version: Option<String>,
-    private: bool,
+    /// who sees it now, if the registry has it
+    private: Option<bool>,
     changes: Changes,
 }
 
@@ -86,15 +87,17 @@ pub fn publish(request: &Request) -> Result<String> {
         Some(registry) => look_back(registry, &built, me.as_deref())?,
         None => Before {
             version: None,
-            private: false,
+            private: None,
             changes: Changes {
                 size: built.pack.unpacked,
                 ..Changes::default()
             },
         },
     };
-    if before.version.is_some() && request.private.is_some_and(|asked| asked != before.private) {
-        let is = if before.private { "private" } else { "public" };
+    if let (Some(now), Some(asked)) = (before.private, request.private)
+        && now != asked
+    {
+        let is = if now { "private" } else { "public" };
         return stop(
             StopCode::Refused,
             format!(
@@ -103,11 +106,7 @@ pub fn publish(request: &Request) -> Result<String> {
             ),
         );
     }
-    let private = if before.version.is_some() {
-        Some(before.private)
-    } else {
-        request.private
-    };
+    let private = before.private.or(request.private);
     let shown = preview(request, &built, &before, private, url.as_deref());
     let document = document(request, &built, &before, private, url.as_deref());
     if request.dry_run {
@@ -276,7 +275,7 @@ fn look_back(registry: &Registry, built: &Built, me: Option<&str>) -> Result<Bef
     let Some(about) = about(registry, &built.name)? else {
         return Ok(Before {
             version: None,
-            private: false,
+            private: None,
             changes: first(),
         });
     };
@@ -301,7 +300,7 @@ fn look_back(registry: &Registry, built: &Built, me: Option<&str>) -> Result<Bef
         .next("npm version patch  # or raise the version in package.json")
         .into());
     }
-    let private = about["private"].as_bool() == Some(true);
+    let private = Some(about["private"].as_bool() == Some(true));
     let Some(newest) = versions
         .iter()
         .find(|release| !matches!(release["state"].as_str(), Some("held" | "quarantined")))
@@ -476,6 +475,9 @@ fn to_npm(request: &Request, built: &Built, private: bool) -> Result<()> {
     if request.to == Where::Both {
         let only = Request {
             to: Where::Npm,
+            // what was filled in for the first registry has to stay the same
+            name: Some(built.name.clone()),
+            version: Some(built.version.clone()),
             ..request.clone()
         };
         stop = stop.next(format!(

@@ -46,6 +46,7 @@ impl Finder {
             },
             note,
             found: picks,
+            near: Vec::new(),
         })
     }
 }

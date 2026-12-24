@@ -79,8 +79,9 @@ Restart after a change.
 
 A package may unpack to 512 MB and is read in pieces, so that costs no memory.
 The upload itself does. All uploads together take at most 576 MB, which fits
-two of 100 MB, and the next one waits. Raise `mem_limit` in `compose.yaml` by
-about six times what you add to `file_limit_mb`.
+two of 100 MB, and the next one waits. Comparing with the release before takes
+one more package file on top, one comparison at a time. Raise `mem_limit` in `compose.yaml` by
+about seven times what you add to `file_limit_mb`.
 
 Object storage takes the names of two environment variables, never the values:
 

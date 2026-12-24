@@ -246,11 +246,21 @@ fn add_line(manager: &str, dev: bool) -> Vec<&'static str> {
 
 /// How to keep a manager from running install scripts, where it would.
 fn without_scripts(manager: &str, project: &Path) -> &'static [&'static str] {
-    // a workspace keeps its settings in a folder above
+    // a workspace says it in a folder above, a repository ends the search
     let modern_yarn = || {
-        project
-            .ancestors()
-            .any(|folder| folder.join(".yarnrc.yml").exists())
+        for folder in project.ancestors() {
+            let said = &json_file(&folder.join("package.json"))["packageManager"];
+            if let Some(version) = said.as_str().and_then(|said| said.strip_prefix("yarn@")) {
+                return !version.starts_with("1.");
+            }
+            if folder.join(".yarnrc.yml").exists() {
+                return true;
+            }
+            if folder.join(".git").exists() {
+                break;
+            }
+        }
+        false
     };
     match manager {
         // npm runs `prepare` for a git dependency whatever --ignore-scripts says

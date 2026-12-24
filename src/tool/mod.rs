@@ -69,7 +69,7 @@ pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
         return Err(crate::contract::Stop::new(
             crate::contract::StopCode::Refused,
             format!(
-                "{} only comes from {}, and `gitx exec` cannot ask there. `gitx run` can",
+                "{} only comes from {}, and `gitx exec` cannot ask there. `gitx run` can, with the same arguments",
                 tool.id(),
                 source.url
             ),

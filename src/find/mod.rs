@@ -94,6 +94,8 @@ struct Outcome {
     status: Status,
     note: Option<String>,
     found: Vec<Pick>,
+    /// too far off to be an answer, kept apart so nobody takes the first one
+    near: Vec<Found>,
 }
 
 /// A result and what is worth saying about it.
@@ -273,9 +275,11 @@ impl Finder {
             }
         }
         let mut found = self.need(question, GOOD_ENOUGH, true)?;
-        if !found.iter().any(fits) {
-            found.clear();
-        }
+        let near = if found.iter().any(fits) {
+            Vec::new()
+        } else {
+            std::mem::take(&mut found)
+        };
         for found in found {
             if !picks.iter().any(|pick| same(&pick.found, &found)) {
                 let why = format!("matches {}", quoted(&found.matched));
@@ -294,12 +298,14 @@ impl Finder {
                     .to_string(),
                 ),
                 found: picks,
+                near,
             });
         }
         Ok(Outcome {
             status: Status::Ok,
             note: None,
             found: picks,
+            near: Vec::new(),
         })
     }
 
@@ -446,6 +452,7 @@ impl Finder {
                 status: Status::Retired,
                 note: Some(format!("{name} is retired: {reason}")),
                 found: picks,
+                near: Vec::new(),
             });
         }
         let enough = if exists { 0.75 } else { 0.5 };
@@ -482,6 +489,7 @@ impl Finder {
             status,
             note,
             found: picks,
+            near: Vec::new(),
         })
     }
 
