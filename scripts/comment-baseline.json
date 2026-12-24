@@ -14,6 +14,7 @@
   "scripts/release/managers.py": 2,
   "scripts/release/pack.py": 1,
   "scripts/release/rehearse.py": 3,
+  "scripts/rename.py": 1,
   "src/agent.rs": 18,
   "src/artifact.rs": 21,
   "src/artifact/tests.rs": 5,
