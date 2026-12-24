@@ -24,6 +24,11 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+      # only main writes it, so a pull request cannot change what others read
+      - name: Reuse compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check file token sizes
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -53,6 +58,11 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
         with:
           toolchain: stable
+      # only main writes it, so a pull request cannot change what others read
+      - name: Reuse compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run tests
         run: cargo test --all-targets --locked
 
@@ -65,18 +75,28 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
         with:
           toolchain: 1.89.0
+      # only main writes it, so a pull request cannot change what others read
+      - name: Reuse compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test minimum supported Rust
         run: cargo test --all-targets --locked
 
   audit:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: write
+    env:
+      VERSION: 0.23.0
+      SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # building it from source took longer than every other step in this job
+      - name: Get cargo-audit
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl -fsSL --retry 3 -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$name.tgz"
+          echo "$SHA256  audit.tgz" | sha256sum -c
+          tar -xzf audit.tgz -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-audit"
       - name: Audit Rust dependencies
-        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: '"$RUNNER_TEMP/cargo-audit" audit'
