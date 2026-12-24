@@ -47,13 +47,21 @@ fn failed(what: &str) -> GitxError {
     GitxError::Message(format!("{what} the registry's signing key"))
 }
 
+fn save(pair: &EcdsaKeyPair, path: &Path) -> Result<()> {
+    let body = pair.to_pkcs8v1().map_err(|_| failed("writing"))?;
+    // temporary files start private and stay that way when renamed
+    crate::tool::home::write_atomic(path, body.as_ref(), false)
+}
+
 impl SigningKey {
     pub fn create(path: &Path) -> Result<()> {
         let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING)
             .map_err(|_| failed("making"))?;
-        let body = pair.to_pkcs8v1().map_err(|_| failed("writing"))?;
-        // temporary files start private and stay that way when renamed
-        crate::tool::home::write_atomic(path, body.as_ref(), false)
+        save(&pair, path)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        save(&self.pair, path)
     }
 
     pub fn open(path: &Path) -> Result<Self> {

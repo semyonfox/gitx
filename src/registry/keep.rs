@@ -15,8 +15,6 @@ use crate::{
     tool::{Hasher, count, home, one_line},
 };
 
-const KEY: &str = "signing.key";
-
 fn every_file(app: &App) -> Result<Vec<(String, String)>> {
     app.db.read(|db| {
         db.prepare(
@@ -80,11 +78,19 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
     fs::create_dir_all(to).map_err(home::io(to, "creating"))?;
     // a new file seen from both sides also finds a second mount of one folder
     let probe = tempfile::NamedTempFile::new_in(to).map_err(home::io(to, "writing in"))?;
-    let seen = probe.path().file_name().map(|name| app.data.join(name));
-    if seen.is_some_and(|path| path.exists()) {
+    let seen = app.data.join(probe.path().file_name().unwrap_or_default());
+    if seen.try_exists().map_err(home::io(&seen, "looking for"))? {
         return stop(
             StopCode::Refused,
             format!("{} is the registry itself, not a copy", to.display()),
+        );
+    }
+    let lock = to.join("backup.lock");
+    let writing = fs::File::create(&lock).map_err(home::io(&lock, "creating"))?;
+    if writing.try_lock().is_err() {
+        return stop(
+            StopCode::Busy,
+            format!("another backup is writing to {}", to.display()),
         );
     }
     let database = to.join("registry.sqlite");
@@ -113,22 +119,18 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         store.put(digest, temporary).await?;
         added += 1;
     }
-    let copy = |name: &str| -> std::io::Result<Result<()>> {
-        let body = fs::read(app.data.join(name))?;
-        Ok(home::write_atomic(&to.join(name), &body, false))
+    // the key in use, because the file could have changed since it was opened
+    app.key.save(&to.join("signing.key"))?;
+    let gone = |path: &Path| match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(home::io(path, "removing")(error)),
+        _ => Ok(()),
     };
-    copy(KEY).map_err(home::io(&app.data.join(KEY), "reading"))??;
-    match copy(INDEX) {
+    let index = app.data.join(INDEX);
+    match fs::read(&index) {
+        Ok(body) => home::write_atomic(&to.join(INDEX), &body, false)?,
         // there may be no list, and then the copy has none either
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            match fs::remove_file(to.join(INDEX)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => {
-                    return Err(home::io(to, "removing from")(error));
-                }
-                _ => {}
-            }
-        }
-        done => done.map_err(home::io(&app.data.join(INDEX), "reading"))??,
+        Err(error) if error.kind() == ErrorKind::NotFound => gone(&to.join(INDEX))?,
+        Err(error) => return Err(home::io(&index, "reading")(error)),
     }
     let mut config = app.config.clone();
     // the copy holds the files itself
@@ -137,10 +139,11 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         .map_err(|error| crate::error::GitxError::Message(format!("writing {CONFIG}: {error}")))?;
     // an old write-ahead log must not be replayed over the new database
     for suffix in ["-wal", "-shm"] {
-        let _ = fs::remove_file(to.join(format!("registry.sqlite{suffix}")));
+        gone(&to.join(format!("registry.sqlite{suffix}")))?;
     }
-    fs::rename(&fresh, &database).map_err(home::io(&database, "saving"))?;
     home::write_atomic(&to.join(CONFIG), body.as_bytes(), false)?;
+    // last, because everything else also fits the database that was there
+    fs::rename(&fresh, &database).map_err(home::io(&database, "saving"))?;
     answer(
         &json!({ "schema": "gitx.registry-backup/1", "to": to, "files": files.len(), "added": added }),
         || {

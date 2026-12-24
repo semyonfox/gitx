@@ -145,7 +145,7 @@ pub fn publish(request: &Request) -> Result<String> {
                 built.name, built.version
             ));
             lines.push(format!(
-                "Nobody can install it until then. Its state is on {url}/-/account"
+                "Nobody can install it from there until then. Its state is on {url}/-/account"
             ));
         } else {
             lines.push(format!(
@@ -204,6 +204,17 @@ fn again(request: &Request, private: Option<bool>) -> String {
 fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value) -> Result<bool> {
     let terminal =
         !json_mode() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    // what GitX shows says nothing about the package on npm, and npm would
+    // change that one to match
+    if private.is_some() && request.private.is_none() && request.to == Where::Both && !terminal {
+        return Err(Stop::new(
+            StopCode::NeedsApproval,
+            "say who can see it on npm too, with --public or --private",
+        )
+        .with("plan", document)
+        .next(again(request, private))
+        .into());
+    }
     if private.is_none() && !terminal {
         return Err(Stop::new(
             StopCode::NeedsApproval,
@@ -300,7 +311,7 @@ fn look_back(registry: &Registry, built: &Built, me: Option<&str>) -> Result<Bef
         .next("npm version patch  # or raise the version in package.json")
         .into());
     }
-    let private = Some(about["private"].as_bool() == Some(true));
+    let private = about["private"].as_bool();
     let Some(newest) = versions
         .iter()
         .find(|release| !matches!(release["state"].as_str(), Some("held" | "quarantined")))

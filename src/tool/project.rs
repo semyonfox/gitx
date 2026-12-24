@@ -251,7 +251,7 @@ fn without_scripts(manager: &str, project: &Path) -> &'static [&'static str] {
         for folder in project.ancestors() {
             let said = &json_file(&folder.join("package.json"))["packageManager"];
             if let Some(version) = said.as_str().and_then(|said| said.strip_prefix("yarn@")) {
-                return !version.starts_with("1.");
+                return version.split('.').next() != Some("1");
             }
             if folder.join(".yarnrc.yml").exists() {
                 return true;

@@ -50,10 +50,14 @@ fn near_text(near: &[Near]) -> String {
                 terminal_width().clamp(40, 120) - 5
             )
         ));
-        lines.push(format!(
-            "     says nothing about {}",
-            terminal_safe(&miss.missing.join(", "))
-        ));
+        lines.push(if miss.missing.is_empty() {
+            "     only comes close, in other words".to_string()
+        } else {
+            format!(
+                "     says nothing about {}",
+                terminal_safe(&miss.missing.join(", "))
+            )
+        });
     }
     lines.join("\n")
 }
