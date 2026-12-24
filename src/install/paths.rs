@@ -7,7 +7,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct InstallPaths {
-    pub(super) home: PathBuf,
+    pub(crate) home: PathBuf,
 }
 
 impl InstallPaths {
@@ -39,7 +39,7 @@ impl InstallPaths {
         self.records_dir().join(format!("{name}.json"))
     }
 
-    pub(super) fn ensure_dirs(&self) -> Result<()> {
+    pub(crate) fn ensure_dirs(&self) -> Result<()> {
         self.validate_root()?;
         for path in [self.bin_dir(), self.records_dir()] {
             fs::create_dir_all(&path).map_err(|source| GitxError::Io {
@@ -55,7 +55,7 @@ impl InstallPaths {
         Ok(())
     }
 
-    pub(super) fn validate_managed_dirs(&self) -> Result<()> {
+    fn validate_managed_dirs(&self) -> Result<()> {
         let canonical_root = self.home.canonicalize().map_err(|source| GitxError::Io {
             context: format!("resolving install root {}", self.home.display()),
             source,
@@ -88,7 +88,7 @@ impl InstallPaths {
         Ok(())
     }
 
-    pub(super) fn validate_root(&self) -> Result<()> {
+    fn validate_root(&self) -> Result<()> {
         validate_managed_root(&self.home, "GITX_HOME")
     }
 }

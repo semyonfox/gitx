@@ -2,8 +2,6 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use assert_cmd::Command;
-
 mod common;
 use common::*;
 
@@ -28,8 +26,7 @@ fn template_hooks_never_run_inside_the_fetched_checkout() {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cache = tempfile::tempdir().unwrap();
 
-    Command::cargo_bin("gitx")
-        .unwrap()
+    gitx()
         .env("GITX_CACHE_DIR", cache.path())
         .env("GIT_TEMPLATE_DIR", template.path())
         .args(["run", "--yes", &format!("{remote}@main")])
@@ -51,8 +48,7 @@ fn ref_resolution_ignores_the_config_of_a_repo_around_the_cwd() {
     );
     let cache = tempfile::tempdir().unwrap();
 
-    Command::cargo_bin("gitx")
-        .unwrap()
+    gitx()
         .current_dir(cwd.path())
         .env("GITX_CACHE_DIR", cache.path())
         .args(["run", "--yes", &format!("{remote}@main")])
@@ -87,12 +83,75 @@ fn a_directory_in_the_cwd_named_like_a_pin_never_replaces_the_remote() {
     std::fs::write(planted.join("run.sh"), "echo planted\n").unwrap();
     let cache = tempfile::tempdir().unwrap();
 
-    Command::cargo_bin("gitx")
-        .unwrap()
+    gitx()
         .current_dir(cwd.path())
         .env("GITX_CACHE_DIR", cache.path())
         .args(["run", "--yes", &pin])
         .assert()
         .success()
         .stdout("ran\n");
+}
+
+#[test]
+fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
+    let repo = tempfile::tempdir().unwrap();
+    let remote = git_tool_remote(
+        repo.path(),
+        "schema = 1\nname = \"tagged-tool\"\nruntime = \"shell\"\nentry = \"run.sh\"\n",
+        "run.sh",
+        "echo tagged\n",
+    );
+    // the tagged commit stops being a branch tip, so a protocol v0 server
+    // refuses to send it by hash and gitx has to fetch the tag instead
+    let work = repo.path().join("work");
+    git(&work, &["tag", "--annotate", "v1", "--message", "v1"]);
+    std::fs::write(work.join("run.sh"), "echo moved on\n").unwrap();
+    git(&work, &["commit", "--quiet", "--all", "--message", "next"]);
+    git(
+        &work,
+        &["push", "--quiet", "--tags", "../remote.git", "main"],
+    );
+    let cache = tempfile::tempdir().unwrap();
+
+    gitx()
+        .env("GITX_CACHE_DIR", cache.path())
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "protocol.version")
+        .env("GIT_CONFIG_VALUE_0", "0")
+        .args(["run", "--yes", &format!("{remote}@v1")])
+        .assert()
+        .success()
+        .stdout("tagged\n");
+}
+
+#[test]
+fn compare_requires_two_resolved_git_snapshots() {
+    let repo = tempfile::tempdir().unwrap();
+    let remote = echo_tool(repo.path());
+    let cache = tempfile::tempdir().unwrap();
+    let compare = |reference: &str| {
+        let mut command = gitx();
+        command.env("GITX_CACHE_DIR", cache.path()).args([
+            "compare",
+            &format!("{remote}@main"),
+            &format!("{remote}@{reference}"),
+            "--format",
+            "json",
+        ]);
+        command
+    };
+    let result = compare("main").assert().success();
+    let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(report["before"]["origin"], remote);
+    assert_eq!(
+        report["before"]["resolvedCommit"].as_str().unwrap().len(),
+        40
+    );
+    assert_eq!(report["before"], report["after"]);
+    assert_eq!(report["after"]["entrypoint"], "run.sh");
+    compare("missing")
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(predicates::str::contains("no tag or branch called"));
 }

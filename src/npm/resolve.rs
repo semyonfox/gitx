@@ -25,7 +25,7 @@ pub(super) struct ResolvedPackage {
     pub(super) compatibility: Compatibility,
     /// verified copy of the package tarball, handed to the backend instead
     /// of a registry spec or URL. Registry packages only get one in
-    /// `verify_tarball`, so inspect and install stay metadata-only
+    /// `verify_tarball`, so inspect stays metadata-only
     pub(super) local_tarball: Option<PathBuf>,
 }
 

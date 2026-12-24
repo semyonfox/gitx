@@ -1,4 +1,10 @@
-# Catalog search and compatibility
+# Catalogs
+
+`gitx search "what you need"` uses GitX's own index, described in the
+[CLI guide](cli-guide.md#find-a-tool). This page is about the older catalog
+search, which reads this computer, Git hosts and lists of your own. You get it
+with `--device`, `--catalog`, or a `--source` it knows, such as `installed`,
+`gitlab` or `aur`.
 
 `gitx search` is a discovery command. It finds candidates and prints the next
 action. It never installs, builds, opens a browser, or runs a selected result.
@@ -202,7 +208,7 @@ Every result has a source, origin, name, optional version, description,
 compatibility state, provider facts, and a next action. `Source` names the
 adapter. `Origin` identifies the registry, remote, database, cache, or user
 snapshot that supplied that record. `--details <number>` shows the whole record.
-`--format json` returns the same fields with `schemaVersion: 2`. Version 2
+`--format json` returns the same fields with `schema: "gitx.device-search/2"`. Version 2
 adds required `origin` data to every candidate.
 
 Compatibility has three states:
@@ -223,44 +229,3 @@ Git-host results remain `unknown` until GitX resolves the repository and reads
 its `gitx.toml`. Repository descriptions, stars, forks, language, archive
 status, homepage, default branch, and update timestamp are discovery facts,
 not trust signals.
-
-## Update checks
-
-`gitx update <tool>` handles one installed tool at a time. It replaces the
-record and shim as separate files. An ordinary shim-write error triggers a
-record rollback, but process interruption between the writes can leave them
-out of sync until the next successful update repairs the shim.
-
-The sequence is:
-
-1. Read and validate the existing record and shim.
-2. Re-resolve the original Git or npm source.
-3. Compare pin, runtime, integrity, description, homepage, license, entry
-   point, binary names, platform constraints, runtime requirements, and manifest
-   metadata.
-4. Print the exact diff.
-5. With `--check`, stop before writes. Without it, replace the record and
-   shim if the pin changed or the shim differs from the resolved record.
-   Metadata-only changes replace only the record when the shim already matches.
-
-```bash
-gitx update prettier --check
-gitx update repo-tool
-```
-
-## Next providers
-
-The provider type is built for more adapters, but GitX does not claim that it
-already searches every ecosystem. The next additions should be grouped by
-action and host support, then tested with fixed provider responses:
-
-1. Finish native local catalog coverage: dnf/zypper/apk on Linux, winget and
-   Scoop on Windows, and richer Homebrew formula and cask metadata.
-2. Add language registries: crates.io, PyPI, RubyGems, Go modules, and npm
-   package-manager global stores where their local formats are stable.
-3. Add direct private-forge and registry adapters with an authentication
-   handoff that never copies credentials into GitX records or JSON output.
-
-Each adapter needs a clear next action, a version and description contract,
-bounded requests, offline behavior, and a real compatibility rule. A catalog
-entry that merely looks installable is not useful here.

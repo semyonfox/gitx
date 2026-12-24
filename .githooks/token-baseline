@@ -1,8 +1,7 @@
 # <bytes> <path> for files that were already over 5000 tokens
 # ceilings may only go down. run .githooks/pre-commit --tighten after shrinking a file
-30883 src/catalog_local.rs
+25465 src/catalog_local.rs
 25776 src/catalog_providers.rs
-21081 src/cli.rs
-21760 src/npm/resolve.rs
-33871 src/search.rs
-72934 tests/cli.rs
+21749 src/npm/resolve.rs
+28415 src/search.rs
+50570 tests/cli.rs

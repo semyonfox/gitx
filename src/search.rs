@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     thread,
 };
@@ -13,10 +12,10 @@ use crate::{
     catalog_config,
     catalog_local::DeviceProvider,
     catalog_providers::{self, Forge, RegistryProfile},
-    display::{Style, colorize, shell_quote, terminal_safe},
+    contract::{Stop, StopCode},
+    display::{shell_quote, terminal_safe},
     error::{GitxError, Result},
-    install, npm, report,
-    selector::{self, SelectionCandidate, SelectionRenderOptions},
+    npm, report, selector, tool,
 };
 
 /// A discovery source. `All` is only a command-line convenience: it expands to
@@ -127,6 +126,7 @@ pub struct SearchRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResponse {
+    pub schema: &'static str,
     pub schema_version: u32,
     pub query: String,
     pub host: HostPlatform,
@@ -223,12 +223,16 @@ pub fn search(mut request: SearchRequest) -> Result<String> {
         device_source_selected,
         &mut notes,
     )?;
+    if candidates.is_empty() && !default_sources && notes.len() >= sources.len() {
+        return Err(Stop::new(StopCode::CannotRunHere, notes.join(". ")).into());
+    }
     candidates = deduplicate_candidates(candidates);
     let query = request.query.trim().to_ascii_lowercase();
     candidates = rank_candidates(candidates, &query);
     candidates = diversify_candidates(candidates, request.limit);
 
     let response = SearchResponse {
+        schema: "gitx.device-search/2",
         schema_version: SEARCH_SCHEMA_VERSION,
         query,
         host,
@@ -239,7 +243,7 @@ pub fn search(mut request: SearchRequest) -> Result<String> {
     };
 
     match request.format {
-        SearchFormat::Text => render_text_response(&request, &response),
+        SearchFormat::Text => show::render_text_response(&request, &response),
         SearchFormat::Json => Ok(serde_json::to_string_pretty(&response)
             .expect("search response should always serialize")),
     }
@@ -337,7 +341,8 @@ fn collect_candidates(
     device_source_selected: bool,
     notes: &mut Vec<String>,
 ) -> Result<Vec<CatalogCandidate>> {
-    let explicit = !default_sources;
+    // one that was asked for by itself has to work, beside others it is a note
+    let explicit = !default_sources && sources.len() + request.catalogs.len() == 1;
 
     // ADR-0001
     let remote = start_remote_providers(request, sources, host, explicit, notes)?;
@@ -602,45 +607,19 @@ fn remote_providers(
 }
 
 fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
-    let runtime_compatibility = if cfg!(unix) {
-        Compatibility::compatible("managed GitX shims are supported on this host", Vec::new())
-    } else {
-        Compatibility::incompatible(
-            "managed GitX shims are currently supported only on Unix-like hosts",
-            vec!["Unix-like host".to_string()],
-            Vec::new(),
-        )
-    };
-
-    install::search(query).map(|matches| {
+    tool::find_installed(query).map(|matches| {
         matches
             .into_iter()
             .map(|tool| {
-                let action = if let Some(package) = tool.pinned.strip_prefix("npm:") {
-                    CatalogAction::new(
-                        "Run",
-                        format!("gitx exec {} -- <args>", shell_quote(package)),
-                    )
-                } else {
-                    CatalogAction::new(
-                        "Run",
-                        format!("gitx run {} -- <args>", shell_quote(&tool.pinned)),
-                    )
-                };
                 let mut information = BTreeMap::new();
                 information.insert("Pinned".to_string(), tool.pinned.clone());
-                information.insert("Kind".to_string(), tool.kind.to_string());
-                if let Some(runtime) = &tool.runtime {
-                    information.insert("Runtime".to_string(), runtime.clone());
+                for (label, value) in [("Runtime", &tool.runtime), ("License", &tool.licence)] {
+                    if let Some(value) = value {
+                        information.insert(label.to_string(), value.clone());
+                    }
                 }
-                if let Some(entrypoint) = &tool.entrypoint {
-                    information.insert("Entrypoint".to_string(), entrypoint.clone());
-                }
-                if let Some(license) = &tool.license {
-                    information.insert("License".to_string(), license.clone());
-                }
-                if !tool.binaries.is_empty() {
-                    information.insert("Binaries".to_string(), tool.binaries.join(", "));
+                if !tool.commands.is_empty() {
+                    information.insert("Binaries".to_string(), tool.commands.join(", "));
                 }
                 for (key, value) in &tool.metadata {
                     information.insert(format!("Metadata.{key}"), value.clone());
@@ -648,21 +627,19 @@ fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                 CatalogCandidate {
                     source: "GitX install".to_string(),
                     origin: "GitX managed install record on this device".to_string(),
-                    name: tool.name,
+                    action: CatalogAction::new(
+                        "Run",
+                        format!("gitx run {} -- <args>", shell_quote(&tool.name)),
+                    ),
                     version: None,
                     description: tool
                         .description
-                        .or_else(|| Some(format!("{} tool pinned by GitX", tool.kind))),
+                        .or_else(|| Some(format!("{}, installed by GitX", tool.tool))),
+                    name: tool.name,
                     homepage: tool.homepage,
                     updated_at: None,
-                    compatibility: Compatibility {
-                        status: runtime_compatibility.status,
-                        summary: runtime_compatibility.summary.clone(),
-                        platforms: tool.platforms,
-                        requirements: tool.requirements,
-                    },
+                    compatibility: Compatibility::compatible("installed here", Vec::new()),
                     information,
-                    action,
                 }
             })
             .collect()
@@ -866,117 +843,6 @@ fn recommended_index(candidates: &[CatalogCandidate], query: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn render_text_response(request: &SearchRequest, response: &SearchResponse) -> Result<String> {
-    if response.results.is_empty() {
-        let mut output = vec![format!(
-            "{} No matches for {}.",
-            colorize(Style::Accent, "::"),
-            colorize(
-                Style::Package,
-                format!("`{}`", terminal_safe(&response.query))
-            )
-        )];
-        output.extend(response.notes.iter().map(|note| {
-            format!(
-                "{} {}",
-                colorize(Style::Unknown, "note"),
-                terminal_safe(note)
-            )
-        }));
-        return Ok(output.join("\n"));
-    }
-
-    let recommendation = request
-        .recommend
-        .then(|| recommended_index(&response.results, &response.query));
-    let display_candidates: Vec<_> = response.results.iter().map(selection_candidate).collect();
-    let rendered = selector::render_candidates(
-        &display_candidates,
-        SelectionRenderOptions {
-            recommended_index: recommendation,
-        },
-    )
-    .expect("a non-empty search candidate list is always renderable");
-
-    let result_word = if response.results.len() == 1 {
-        "result"
-    } else {
-        "results"
-    };
-    let mut output = vec![
-        format!(
-            "{} {} {} for {} {}",
-            colorize(Style::Accent, "::"),
-            colorize(Style::Heading, response.results.len().to_string()),
-            result_word,
-            colorize(
-                Style::Package,
-                format!("`{}`", terminal_safe(&response.query))
-            ),
-            colorize(
-                Style::Muted,
-                format!("on {}", terminal_safe(&response.host.label()))
-            )
-        ),
-        colorize(Style::Muted, "   package  version  [source]  compatibility"),
-        String::new(),
-        rendered,
-    ];
-    output.extend(response.notes.iter().map(|note| {
-        format!(
-            "{} {}",
-            colorize(Style::Unknown, "note"),
-            terminal_safe(note)
-        )
-    }));
-
-    if let Some(details) = &request.details {
-        let index = one_detail_index(details, response.results.len())?;
-        output.push(String::new());
-        output.push(response.results[index].render_detail(index + 1, &response.host));
-        return Ok(output.join("\n"));
-    }
-
-    let selection = selection_for_request(request, response.results.len())?;
-    if selection.is_empty() {
-        output.push(String::new());
-        output.push(format!(
-            "{} `--details 1` shows the full card. `--select 1` prints a command. `--interactive` opens the picker.",
-            colorize(Style::Hint, "hint")
-        ));
-    } else {
-        output.push(String::new());
-        output.push(format!(
-            "{} selected actions",
-            colorize(Style::Accent, "::")
-        ));
-        for index in selection {
-            let action = &response.results[index].action;
-            output.push(format!(
-                "  {}  {}",
-                colorize(Style::Label, terminal_safe(&action.verb)),
-                terminal_safe(&action.command)
-            ));
-        }
-    }
-
-    Ok(output.join("\n"))
-}
-
-fn selection_candidate(candidate: &CatalogCandidate) -> SelectionCandidate {
-    let mut display = SelectionCandidate::new(&candidate.name)
-        .with_source(&candidate.source)
-        .with_origin(&candidate.origin)
-        .with_compatibility(candidate.compatibility.status);
-    if let Some(version) = &candidate.version {
-        display = display.with_version(version);
-    }
-    if let Some(description) = &candidate.description {
-        display = display.with_description(description);
-    }
-    display
-}
-
 fn one_detail_index(selection: &str, candidate_count: usize) -> Result<usize> {
     let indices = selector::parse_selection(selection, candidate_count)
         .map_err(|error| GitxError::Message(error.to_string()))?;
@@ -989,38 +855,16 @@ fn one_detail_index(selection: &str, candidate_count: usize) -> Result<usize> {
 }
 
 fn selection_for_request(request: &SearchRequest, candidate_count: usize) -> Result<Vec<usize>> {
-    if let Some(selection) = &request.select {
-        return selector::parse_selection(selection, candidate_count)
-            .map_err(|error| GitxError::Message(error.to_string()));
-    }
-    if !request.interactive {
+    if request.select.is_none() && !request.interactive {
         return Ok(Vec::new());
     }
-    if !io::stdin().is_terminal() {
-        return Err(GitxError::Message(
-            "--interactive requires a terminal; use --select <selection> in scripts".to_string(),
-        ));
-    }
-
-    eprint!("Select result(s), or press Enter to cancel: ");
-    io::stderr().flush().map_err(|source| GitxError::Io {
-        context: "flushing search selection prompt".to_string(),
-        source,
-    })?;
-    let mut selection = String::new();
-    io::stdin()
-        .read_line(&mut selection)
-        .map_err(|source| GitxError::Io {
-            context: "reading search selection prompt".to_string(),
-            source,
-        })?;
-    if selection.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    selector::parse_selection(&selection, candidate_count)
-        .map_err(|error| GitxError::Message(error.to_string()))
+    selector::choose(
+        request.select.as_deref(),
+        request.interactive.then_some(""),
+        candidate_count,
+    )
 }
 
+mod show;
 #[cfg(test)]
 mod tests;

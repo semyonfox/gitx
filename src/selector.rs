@@ -1,8 +1,14 @@
-use std::{collections::HashSet, error::Error, fmt};
+use std::{
+    collections::HashSet,
+    error::Error,
+    fmt,
+    io::{self, IsTerminal, Write},
+};
 
 use crate::{
     catalog::CompatibilityStatus,
     display::{Style, colorize, terminal_safe, terminal_width, truncate, visible_width},
+    error::{GitxError, Result},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -430,6 +436,39 @@ fn push_selection(
 
     selected.push(one_based_selection - 1);
     Ok(())
+}
+
+/// Take the numbers given, or show a list and ask for them.
+pub fn choose(given: Option<&str>, ask_below: Option<&str>, count: usize) -> Result<Vec<usize>> {
+    let parse = |numbers: &str| {
+        parse_selection(numbers, count).map_err(|error| GitxError::Message(error.to_string()))
+    };
+    if let Some(given) = given {
+        return parse(given);
+    }
+    let Some(list) = ask_below else {
+        return Ok(Vec::new());
+    };
+    if crate::contract::json_mode() || !io::stdin().is_terminal() {
+        return Err(GitxError::Message(
+            "--interactive requires a terminal; use --select <selection> in scripts".to_string(),
+        ));
+    }
+    let prompt = |source| GitxError::Io {
+        context: "asking which result".to_string(),
+        source,
+    };
+    if !list.is_empty() {
+        eprintln!("{list}");
+    }
+    eprint!("Select result(s), or press Enter to cancel: ");
+    io::stderr().flush().map_err(prompt)?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).map_err(prompt)?;
+    if line.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    parse(&line)
 }
 
 #[cfg(test)]

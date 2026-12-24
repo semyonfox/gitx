@@ -1,8 +1,12 @@
 #![allow(dead_code)]
 
+pub mod registry;
+
 use std::{
     io::{Read, Write},
     net::TcpListener,
+    path::{Path, PathBuf},
+    sync::OnceLock,
     thread,
 };
 
@@ -12,6 +16,30 @@ use predicates::prelude::*;
 pub const HELLO_INTEGRITY: &str = "sha512-m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==";
 pub const HELLO_SHA512_HEX: &str = "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043";
 
+/// The program, kept away from the home of whoever runs the tests.
+pub fn gitx() -> Command {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    let home = HOME.get_or_init(|| {
+        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME"));
+        // tool folders are read-only, and a leftover approval would hide a bug
+        if home.exists() {
+            let _ = std::process::Command::new("chmod")
+                .args(["-R", "u+w"])
+                .arg(&home)
+                .status();
+            std::fs::remove_dir_all(&home).unwrap();
+        }
+        home
+    });
+    let mut command = Command::cargo_bin("gitx").unwrap();
+    command
+        .env("GITX_HOME", home.join("gitx"))
+        .env("GITX_CACHE_DIR", home.join("cache"))
+        .env("GITX_RULES", home.join("rules.toml"))
+        .env("CI", "1");
+    command
+}
+
 pub fn assert_remote_catalog_search(
     source: &str,
     endpoint_variable: &str,
@@ -20,7 +48,7 @@ pub fn assert_remote_catalog_search(
     expected_action: &str,
 ) {
     let (endpoint, server) = serve_json_once(body.to_string());
-    let mut command = Command::cargo_bin("gitx").unwrap();
+    let mut command = gitx();
 
     command
         .env(endpoint_variable, endpoint)
@@ -140,6 +168,12 @@ pub fn mark_cache(cache: &std::path::Path) {
 /// and the verified tarball, so nothing touches the network.
 pub fn seed_cached_package(cache: &std::path::Path, package: &str, version: &str) -> String {
     seed_cached_package_with(cache, package, version, &serde_json::json!({}))
+}
+
+/// `demo` before and after an update, both cached as a used install has them.
+pub fn seed_demo_versions(cache: &std::path::Path) {
+    seed_cached_package(cache, "demo", "1.2.2");
+    seed_cached_package(cache, "demo", "1.2.3");
 }
 
 pub fn seed_cached_package_with(

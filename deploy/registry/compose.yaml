@@ -1,0 +1,54 @@
+# the registry behind a cache. Only the cache is reachable, and only from this
+# machine until you put something with TLS in front of it. See README.md
+services:
+  registry:
+    image: gcr.io/distroless/cc-debian12
+    command: ["gitx", "registry", "serve", "/data"]
+    user: "${GITX_USER:-1000:1000}"
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      # keeps memory near what is in use after reading long lists
+      MALLOC_ARENA_MAX: "2"
+      GITX_HOME: /tmp/gitx
+      BUCKET_KEY: "${BUCKET_KEY:-}"
+      BUCKET_SECRET: "${BUCKET_SECRET:-}"
+    volumes:
+      - ./gitx:/usr/local/bin/gitx:ro
+      - ./data:/data
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [inside, outside]
+
+  cache:
+    image: nginx:1.29-alpine
+    depends_on: [registry]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - cache:/var/cache/nginx
+    ports: ["127.0.0.1:${PORT:-4880}:80"]
+    mem_limit: 256m
+    restart: unless-stopped
+    networks: [inside]
+
+  # only with `--profile bucket`, to try object storage without an account
+  bucket:
+    image: chrislusf/seaweedfs:latest
+    profiles: [bucket]
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/s3.json"]
+    volumes:
+      - ./s3.json:/s3.json:ro
+      - bucket:/data
+    mem_limit: 512m
+    networks: [inside]
+
+volumes:
+  cache:
+  bucket:
+
+networks:
+  inside:
+  # the registry needs npm
+  outside:

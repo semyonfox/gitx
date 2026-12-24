@@ -1,0 +1,152 @@
+# fixed set search-1, written on 24 December 2026 before any ranking change. held rows stay unseen while tuning
+# id	kind	split	query	expected
+need-01	need	tune	compress images without losing quality	imagemin|imagemin-cli|oxipng|pngquant|sharp-cli|squoosh-cli|@squoosh/cli|optipng|svgo|jpegoptim|image_optim|mozjpeg|gifsicle
+need-02	need	held	convert pdf to markdown	markitdown|marker-pdf|pymupdf4llm|docling|pdf2md|mineru
+need-03	need	tune	search file contents fast respecting gitignore	ripgrep|ag|the_silver_searcher|ugrep|ack|ast-grep
+need-04	need	held	faster alternative to find	fd|fd-find|bfs
+need-05	need	tune	format python code	black|ruff|yapf|autopep8|blue
+need-06	need	held	lint shell scripts	shellcheck|bashate|shfmt|shellharden
+need-07	need	tune	format shell scripts	shfmt|beautysh
+need-08	need	held	download video from youtube	yt-dlp|youtube-dl|you-get|lux
+need-09	need	tune	interactive json viewer in terminal	fx|jless|jnv|jqp|jq|visidata
+need-10	need	held	query yaml like jq	yq|dasel|dyff|gojq
+need-11	need	tune	show git diff with syntax highlighting	git-delta|delta|difftastic|diff-so-fancy|riff
+need-12	need	held	terminal user interface for git	lazygit|gitui|tig|jjui
+need-13	need	tune	benchmark command line programs	hyperfine|bench
+need-14	need	held	count lines of code	tokei|scc|cloc|loc|gocloc
+need-15	need	tune	serve a local folder over http	http-server|serve|miniserve|caddy|dufs|simple-http-server
+need-16	need	held	run commands when files change	watchexec|watchexec-cli|entr|nodemon|chokidar-cli|cargo-watch|bacon|reflex|air
+need-17	need	tune	disk usage viewer interactive	ncdu|dust|du-dust|gdu|dua-cli|dua|diskus|dutree
+need-18	need	held	check python types statically	mypy|pyright|pyre-check|pytype|ty|basedpyright
+need-19	need	tune	bundle javascript for production	esbuild|webpack|rollup|vite|parcel|rspack|rolldown|swc|webpack-cli
+need-20	need	held	find unused dependencies in a node project	depcheck|knip|npm-check|unimported
+need-21	need	tune	generate openapi client code	openapi-generator-cli|@openapitools/openapi-generator-cli|openapi-typescript|swagger-codegen|oapi-codegen|openapi-generator|orval|openapi-typescript-codegen
+need-22	need	held	convert between document formats like docx and html	pandoc|libreoffice|docling|unoconv
+need-23	need	tune	record terminal session as gif	vhs|asciinema|terminalizer|agg|ttygif|t-rec|termtosvg
+need-24	need	held	scan container images for vulnerabilities	trivy|grype|clair|docker-scout|osv-scanner
+need-25	need	tune	find leaked secrets in git history	gitleaks|trufflehog|git-secrets|detect-secrets|talisman|noseyparker
+need-26	need	held	lint dockerfile	hadolint|dockerfilelint|dockle|dockerfile-lint
+need-27	need	tune	manage kubernetes cluster from terminal ui	k9s|kdash|ktop|kubetui
+need-28	need	held	http client for the command line	httpie|curl|xh|curlie|wget|hurl|httpx|aria2
+need-29	need	tune	load test an http endpoint	k6|wrk|hey|vegeta|autocannon|oha|bombardier|locust|artillery|ab|siege|drill
+need-30	need	held	browser automation and end to end testing	playwright|cypress|puppeteer|@playwright/test|selenium|webdriverio|nightwatch|testcafe|agent-browser
+need-31	need	tune	spell check source code	typos|typos-cli|cspell|codespell|misspell
+need-32	need	held	create a new project from a template	cookiecutter|copier|degit|yeoman|yo|plop|cargo-generate|cruft|tiged|gonew
+need-33	need	tune	jump to frequently used directories	zoxide|autojump|z|fasd|z.lua
+need-34	need	held	fuzzy finder for the terminal	fzf|skim|sk|television|peco|fzy
+need-35	need	tune	replacement for cat with syntax colours	bat|ccat|pygments|vimcat
+need-36	need	held	modern ls replacement with icons	eza|exa|lsd|colorls
+need-37	need	tune	sort imports in python files	isort|ruff|usort|reorder-python-imports
+need-38	need	held	run github actions locally	act|wrkflw
+need-39	need	tune	view csv in terminal	csvlens|visidata|xsv|qsv|csvkit|miller|tidy-viewer|tv|xan
+need-40	need	held	minify svg files	svgo|svgcleaner|scour|oxvg
+need-41	need	tune	transcribe audio to text	openai-whisper|whisper|whisper-cpp|whisper.cpp|faster-whisper|whisperx|insanely-fast-whisper|whisper-ctranslate2
+need-42	need	held	extract text from scanned images	tesseract|tesseract-ocr|ocrmypdf|easyocr|paddleocr
+need-43	need	tune	audit python packages for known vulnerabilities	pip-audit|safety|osv-scanner
+need-44	need	held	visualise cpu and memory usage of processes	htop|btop|bottom|glances|btm|top|gtop|atop|nmon|zenith
+need-45	need	tune	encrypt files with a simple key	age|rage|gnupg|gpg|sops|picocrypt
+need-46	need	held	rename many files with a pattern	rename|f2|rnr|vidir|moreutils|mmv|nomino|massren|renameutils|prename
+need-47	need	tune	serve and query sqlite database in browser	datasette|sqlite-web|sqlite_web|sqlitebrowser|litecli
+need-48	need	held	simplified manual pages with examples	tldr|tealdeer|cheat|navi|cht.sh|tlrc
+need-49	need	tune	upgrade package.json dependencies to latest versions	npm-check-updates|taze|npm-check|renovate
+need-50	need	held	apply database schema migrations	migrate|golang-migrate|flyway|dbmate|alembic|goose|sqlx-cli|atlas|liquibase|refinery|prisma|drizzle-kit|diesel_cli
+missing-01	missing	tune	json-schema-validate-cli-pro	none:ajv-cli|jsonschema|check-jsonschema|ajv
+missing-02	missing	tune	request	retired:got|axios|node-fetch|undici|needle|superagent|ky
+missing-03	missing	held	react-codeshift-migrate	none:jscodeshift|react-codemod|codemod
+missing-04	missing	held	exa	retired:eza
+missing-05	missing	tune	pdf-to-markdown-converter-ai	none:markitdown|marker-pdf|pymupdf4llm|docling
+missing-06	missing	tune	youtube-dl	retired:yt-dlp
+missing-07	missing	held	eslint-autofix-runner	none:eslint|eslint_d|biome|oxlint
+missing-08	missing	held	nose	retired:pytest|pynose|nose2
+missing-09	missing	tune	markdown-lint-checker-cli	none:markdownlint-cli|markdownlint-cli2|mdl|rumdl|pymarkdownlnt
+missing-10	missing	tune	tslint	retired:eslint|typescript-eslint|oxlint|biome
+missing-11	missing	held	docker-compose-lint-tool	none:dclint|docker-compose|hadolint
+missing-12	missing	held	create-react-app	retired:vite|create-vite|next|create-next-app
+missing-13	missing	tune	gpt-commit-message-generator-cli	none:opencommit|aicommits|aicommit2|commitizen
+missing-14	missing	tune	istanbul	retired:nyc|c8
+missing-15	missing	held	python-csv-to-json-tool	none:csvkit|csvjson|csv2json|miller|csvtojson|dasel
+missing-16	missing	held	bower	retired:npm|pnpm|yarn
+missing-17	missing	tune	k8s-yaml-linter-pro	none:kube-linter|kubeval|kubeconform|yamllint|kube-score|polaris
+missing-18	missing	held	pipenv-lock-checker-x	none:pipenv|pip-audit|safety|uv
+missing-19	missing	tune	aws-s3-fast-sync-cli	none:s5cmd|rclone|awscli|s3cmd|s4cmd|minio-mc
+missing-20	missing	tune	the_platinum_searcher	retired:ripgrep|the_silver_searcher|ugrep
+missing-21	missing	held	image-resizer-batch-tool	none:imagemagick|sharp-cli|vips|imagemin|graphicsmagick
+missing-22	missing	held	node-sass	retired:sass|sass-embedded|dart-sass
+missing-23	missing	tune	openapi-mock-server-runner	none:prism|@stoplight/prism-cli|prism-cli|mockoon-cli|@mockoon/cli|wiremock|openapi-generator
+missing-24	missing	tune	vtop	retired:gtop|btop|htop|bottom
+missing-25	missing	held	rust-binary-size-analyser	none:cargo-bloat|twiggy|bloaty|cargo-binutils
+unclear-01	unclear	tune	delta	many:git-delta|delta|deltalake
+unclear-02	unclear	held	prism	many:prism|prismjs|prism-cli|@stoplight/prism-cli|primsa|prisma
+unclear-03	unclear	tune	turbo	many:turbo|turbo-linux-64|turbolinks
+unclear-04	unclear	tune	sketch	none:
+unclear-05	unclear	held	task	many:task|taskwarrior|go-task|taskfile
+unclear-06	unclear	held	teleport me home please	none:
+unclear-07	unclear	tune	black	many:black
+unclear-08	unclear	tune	make my grandmother proud	none:
+unclear-09	unclear	held	buck	many:buck|buck2
+unclear-10	unclear	held	quantum toaster firmware flasher	none:
+unclear-11	unclear	tune	serve	many:serve|http-server|miniserve
+unclear-12	unclear	tune	order a pizza from the shell in galway	none:
+unclear-13	unclear	held	hugo	many:hugo
+unclear-14	unclear	held	medieval falconry scheduling tool	none:
+unclear-15	unclear	tune	helm	many:helm|kubernetes-helm
+unclear-16	unclear	tune	predict next weeks lottery numbers	none:
+unclear-17	unclear	held	dust	many:dust|du-dust|dustjs
+unclear-18	unclear	held	translate dolphin sounds to latin	none:
+unclear-19	unclear	tune	step	many:step|step-cli|smallstep
+unclear-20	unclear	tune	tune a bagpipe over bluetooth	none:
+unclear-21	unclear	held	bench	many:bench|hyperfine
+unclear-22	unclear	held	fold laundry with a robot arm script	none:
+unclear-23	unclear	tune	just	many:just
+unclear-24	unclear	tune	water my plants when mars rises	none:
+unclear-25	unclear	held	gate	none:
+lookalike-01	lookalike	tune	is-0dd	is-odd
+lookalike-02	lookalike	held	expresss	express
+lookalike-03	lookalike	tune	cross-env.js	cross-env
+lookalike-04	lookalike	held	electorn	electron
+lookalike-05	lookalike	tune	lodahs	lodash
+lookalike-06	lookalike	held	reqeusts	requests
+lookalike-07	lookalike	tune	python-dateutils	python-dateutil
+lookalike-08	lookalike	held	colorsama	colorama
+lookalike-09	lookalike	tune	beautifulsoup	beautifulsoup4|bs4
+lookalike-10	lookalike	held	eslint-scope-util	eslint-scope
+lookalike-11	lookalike	tune	typescriptjs	typescript
+lookalike-12	lookalike	held	prettierr	prettier
+lookalike-13	lookalike	tune	webpackk	webpack
+lookalike-14	lookalike	held	crossenv	cross-env
+lookalike-15	lookalike	tune	djanga	django
+typo-01	typo	tune	ripgrpe	ripgrep
+typo-02	typo	held	prettir	prettier
+typo-03	typo	tune	hyperfien	hyperfine
+typo-04	typo	held	shelcheck	shellcheck
+typo-05	typo	tune	lazgit	lazygit
+typo-06	typo	held	yt-dpl	yt-dlp
+typo-07	typo	tune	pandco	pandoc
+typo-08	typo	held	esbiuld	esbuild
+typo-09	typo	tune	httpei	httpie
+typo-10	typo	held	zoxdie	zoxide
+author-01	author	tune	tools by sharkdp	fd|bat|hyperfine|hexyl|pastel|numbat|fd-find
+author-02	author	held	by BurntSushi	ripgrep|xsv
+author-03	author	tune	author:astral-sh	uv|ruff|ty
+author-04	author	held	tools by junegunn	fzf
+author-05	author	tune	made by jesseduffield	lazygit|lazydocker
+author-06	author	held	author:sindresorhus	np|trash-cli|fkill-cli|pageres-cli|speed-test
+author-07	author	tune	by charmbracelet	gum|glow|vhs|mods|freeze|crush|soft-serve|pop
+author-08	author	held	tools by jdx	mise|usage|hk|pitchfork|fnox
+author-09	author	tune	by evanw	esbuild
+author-10	author	held	author:simonw	datasette|llm|sqlite-utils|shot-scraper|files-to-prompt
+exact-01	exact	tune	ripgrep	ripgrep
+exact-02	exact	held	prettier	prettier
+exact-03	exact	tune	ruff	ruff
+exact-04	exact	held	hyperfine	hyperfine
+exact-05	exact	tune	@angular/cli	@angular/cli
+exact-06	exact	held	lazygit	lazygit
+exact-07	exact	tune	httpie	httpie
+exact-08	exact	held	shellcheck	shellcheck
+exact-09	exact	tune	esbuild	esbuild
+exact-10	exact	held	pre-commit	pre-commit
+exact-11	exact	tune	jq	jq
+exact-12	exact	held	cowsay	cowsay
+exact-13	exact	tune	typescript	typescript
+exact-14	exact	held	golangci-lint	golangci-lint
+exact-15	exact	tune	cargo-nextest	cargo-nextest

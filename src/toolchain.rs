@@ -77,11 +77,11 @@ pub fn exists_on_path(name: &str) -> bool {
 
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
-    let path = find_in_dirs(name, env::split_paths(&paths))?;
-    if cfg!(windows) {
-        return std::path::absolute(path).ok();
-    }
-    Some(path)
+    // `node_modules/.bin` on it would let the folder you stand in pick programs
+    find_in_dirs(
+        name,
+        env::split_paths(&paths).filter(|dir| dir.is_absolute()),
+    )
 }
 
 // CreateProcess only launches these, so other PATHEXT entries such as .JS
@@ -171,6 +171,61 @@ pub(crate) fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_file()
+}
+
+/// How to get a program: with mise when it is here, else where to look.
+/// This program again, which outlives the one that started it.
+pub fn in_background(args: &[&str]) -> std::io::Result<()> {
+    use std::process::Stdio;
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Ctrl+C in the foreground must not stop it halfway
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0200);
+    command.spawn().map(drop)
+}
+
+pub fn how_to_get(name: &str) -> String {
+    if name == "bwrap" {
+        let managers = [
+            ("apt-get", "install"),
+            ("dnf", "install"),
+            ("pacman", "-S"),
+            ("zypper", "install"),
+            ("apk", "add"),
+        ];
+        return managers
+            .iter()
+            .find(|(manager, _)| exists_on_path(manager))
+            .map_or_else(
+                || "# install bubblewrap with your system's package manager".to_string(),
+                |(manager, verb)| format!("sudo {manager} {verb} bubblewrap"),
+            );
+    }
+    let (package, page) = match name {
+        "cargo" => ("rust", "https://rustup.rs"),
+        "go" => ("go", "https://go.dev/dl"),
+        "uv" => (
+            "uv",
+            "https://docs.astral.sh/uv/getting-started/installation",
+        ),
+        "python3" | "python" => ("python", "https://www.python.org/downloads"),
+        "bun" => ("bun", "https://bun.sh"),
+        "deno" => ("deno", "https://deno.com"),
+        "node" | "npm" => ("node@lts", "https://nodejs.org/en/download"),
+        _ => return format!("gitx doctor  # looks for {name}"),
+    };
+    if exists_on_path("mise") {
+        format!("mise use -g {package}")
+    } else {
+        format!("# {name} is not here. Get it from {page}")
+    }
 }
 
 pub fn render_doctor() -> String {

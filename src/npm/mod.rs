@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
 use crate::{
     artifact,
     cache::CachePaths,
@@ -14,7 +18,7 @@ mod registry;
 mod resolve;
 mod version_cache;
 
-pub(crate) use registry::search_registry_at;
+pub(crate) use registry::{encode_package_name, resolution_registry, search_registry_at};
 pub(crate) use resolve::looks_like_exact_version;
 pub(crate) use version_cache::search_cached;
 
@@ -142,7 +146,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
             terminal_safe(&lifecycle_packages.join(", "))
         )));
     }
-    prompt::confirm_if_needed(&warnings, request.yes, prompt::ConfirmAction::Run)?;
+    prompt::confirm_if_needed(&warnings, request.yes)?;
     report::step(format!(
         "Handing off download and execution to {}",
         backend.label()
@@ -162,46 +166,111 @@ pub struct PackageInspection {
     pub package: String,
     pub version: String,
     pub bin: Option<String>,
-    pub bins: Vec<String>,
-    pub description: Option<String>,
-    pub homepage: Option<String>,
-    pub license: Option<String>,
-    pub platforms: Vec<String>,
-    pub requirements: Vec<String>,
     pub compatibility: Compatibility,
     pub integrity: Option<String>,
-    /// spec that reproduces exactly this resolution, without the `npm:` prefix
-    pub pinned: String,
-    pub has_deny_findings: bool,
     pub warnings: Vec<Warning>,
 }
 
 pub fn inspect_package_spec(input: &str) -> Result<PackageInspection> {
     let paths = CachePaths::discover()?;
     paths.ensure_base_dirs()?;
-
     let spec = parse_package_spec(input)?;
-    let resolved = resolve_package(&paths, &spec)?;
-    let bin = infer_bin_name(&resolved.version, None).ok();
-    let bins = bin_names(&resolved.version);
-    let resolved_packages = std::slice::from_ref(&resolved);
-    let warnings = metadata_warnings(resolved_packages, false);
-    let has_deny_findings = has_deny_scan_findings(resolved_packages);
+    Ok(describe_package(&resolve_package(&paths, &spec)?))
+}
 
-    Ok(PackageInspection {
+fn describe_package(resolved: &ResolvedPackage) -> PackageInspection {
+    let resolved_packages = std::slice::from_ref(resolved);
+    PackageInspection {
         package: resolved.version.name.clone(),
         version: resolved.version.version.clone(),
-        bin,
-        bins,
-        description: resolved.version.description.clone(),
-        homepage: metadata_text(resolved.version.homepage.as_ref()),
-        license: metadata_text(resolved.version.license.as_ref()),
-        platforms: platform_constraints(&resolved.version),
-        requirements: engine_requirements(&resolved.version),
+        bin: infer_bin_name(&resolved.version, None).ok(),
         compatibility: resolved.compatibility.clone(),
         integrity: resolved.version.dist.integrity.clone(),
-        pinned: resolved.pinned_spec(),
-        has_deny_findings,
+        warnings: metadata_warnings(resolved_packages, false),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PackageReview {
+    pub origin: String,
+    pub package: String,
+    pub package_version: String,
+    pub integrity: String,
+    pub integrity_source: &'static str,
+    pub registry_publisher: Option<String>,
+    pub bin: Option<String>,
+    pub binaries: BTreeMap<String, String>,
+    pub lifecycle_scripts: BTreeMap<String, String>,
+    pub dependencies: BTreeMap<String, String>,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn review_package(paths: &CachePaths, input: &str) -> Result<PackageReview> {
+    let spec = parse_package_spec(input)?;
+    let resolved = resolve_package(paths, &spec)?.verify_tarball(paths)?;
+    let warnings = metadata_warnings(std::slice::from_ref(&resolved), false)
+        .into_iter()
+        .map(|warning| warning.text)
+        .collect();
+    let version = resolved.version;
+    // a package.json inside a direct download cannot speak for a registry
+    let (origin, integrity_source, publisher) = match spec {
+        PackageSpec::Registry { .. } => (
+            registry::resolution_registry()?,
+            "registry",
+            version.publisher.as_ref().map(|user| user.name.clone()),
+        ),
+        PackageSpec::Tarball { url, integrity } => (
+            url,
+            if integrity.is_some() {
+                "pin"
+            } else {
+                "computed"
+            },
+            None,
+        ),
+    };
+    let bin = infer_bin_name(&version, None)
+        .ok()
+        .filter(|name| validate_command_name(name).is_ok());
+    let mut lifecycle_scripts = BTreeMap::new();
+    if let Some(scripts) = &version.scripts {
+        for name in policy::lifecycle_scripts(&version).unwrap_or_default() {
+            lifecycle_scripts.insert(name.to_string(), scripts[name].clone());
+        }
+    }
+    let dependencies = [
+        &version.peer_dependencies,
+        &version.dependencies,
+        &version.optional_dependencies,
+    ]
+    .into_iter()
+    .flatten()
+    .flatten()
+    .map(|(name, range)| (name.clone(), range.clone()))
+    .collect();
+    let binaries = match version.bin {
+        Some(BinField::Path(path)) => {
+            BTreeMap::from([(unscoped_name(&version.name).to_string(), path)])
+        }
+        Some(BinField::Map(entries)) => entries,
+        None => BTreeMap::new(),
+    };
+    Ok(PackageReview {
+        origin,
+        package: version.name,
+        package_version: version.version,
+        integrity: version
+            .dist
+            .integrity
+            .ok_or_else(|| GitxError::NpmResolution("missing tarball integrity".to_string()))?,
+        integrity_source,
+        registry_publisher: publisher,
+        bin,
+        binaries,
+        lifecycle_scripts,
+        dependencies,
         warnings,
     })
 }

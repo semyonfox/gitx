@@ -13,7 +13,7 @@ use super::{DEFAULT_REGISTRY, PackageSearchMatch};
 
 /// The registry GitX resolves packages against. `GITX_NPM_REGISTRY` points it
 /// at a mirror or a hermetic test registry.
-pub(super) fn resolution_registry() -> Result<String> {
+pub(crate) fn resolution_registry() -> Result<String> {
     match std::env::var("GITX_NPM_REGISTRY") {
         Ok(url) => catalog_providers::validate_registry_url(&url),
         Err(_) => Ok(DEFAULT_REGISTRY.to_string()),
@@ -57,6 +57,13 @@ pub(super) struct PackageMetadata {
 pub(super) struct PackageVersion {
     pub(super) name: String,
     pub(super) version: String,
+    #[serde(
+        rename = "_npmUser",
+        default,
+        deserialize_with = "registry_user",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) publisher: Option<RegistryUser>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub(super) description: Option<String>,
     pub(super) homepage: Option<serde_json::Value>,
@@ -103,6 +110,22 @@ pub(super) struct PackageVersion {
     // a tarball's own package.json has no `dist`
     #[serde(default)]
     pub(super) dist: PackageDist,
+}
+
+// keep only the registry's account name in the version cache
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(super) struct RegistryUser {
+    pub(super) name: String,
+}
+
+fn registry_user<'de, D>(deserializer: D) -> std::result::Result<Option<RegistryUser>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<RegistryUser>(value)
+        .ok()
+        .filter(|user| !user.name.trim().is_empty()))
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -341,7 +364,7 @@ pub(super) fn fetch_exact_version(package: &str, version: &str) -> Result<Option
         })
 }
 
-pub(super) fn encode_package_name(package: &str) -> String {
+pub(crate) fn encode_package_name(package: &str) -> String {
     if package.starts_with('@') {
         package.replace('/', "%2f")
     } else {

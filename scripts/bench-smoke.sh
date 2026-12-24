@@ -205,14 +205,6 @@ raw_npm() {
     npm exec --yes --ignore-scripts --package="$PACKAGE" -- "$PACKAGE_BIN" "${args[@]}"
 }
 
-gitx_bun() {
-  local cache_dir="$1"
-  local -a args=()
-  read -r -a args <<< "$PACKAGE_RUN_ARGS"
-  env GITX_CACHE_DIR="$cache_dir" BUN_CONFIG_REGISTRY="$PUBLIC_REGISTRY" \
-    "$GITX_BIN" exec "$PACKAGE" --backend bun --yes --allow-scripts -- "${args[@]}"
-}
-
 raw_bun_shared() {
   local -a args=()
   read -r -a args <<< "$PACKAGE_RUN_ARGS"
@@ -368,7 +360,6 @@ else
 fi
 
 if have bunx; then
-  run_package_pairs gitx-bun 'GitX preflight plus bunx, GitX cache cold or warm' gitx_bun
   run_repeats raw-bun-shared package 'bunx using its normal shared cache, warm path only' raw_bun_shared
 else
   record_skip 'bunx is unavailable'

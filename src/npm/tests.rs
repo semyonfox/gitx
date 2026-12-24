@@ -344,6 +344,7 @@ fn package_version_for_test() -> PackageVersion {
     PackageVersion {
         name: "demo".to_string(),
         version: "1.2.3".to_string(),
+        publisher: None,
         description: None,
         homepage: None,
         license: None,

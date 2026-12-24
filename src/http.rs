@@ -5,7 +5,10 @@ use std::{
 
 use reqwest::blocking::Client;
 
-use crate::error::{GitxError, Result};
+use crate::{
+    contract::{Stop, StopCode},
+    error::Result,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -44,8 +47,14 @@ fn build_client(request_timeout: Duration) -> Result<Client> {
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(request_timeout)
         .build()
-        .map_err(|source| GitxError::Http {
-            context: "building HTTP client".to_string(),
-            source,
+        // small containers often leave the certificates out, and nothing else
+        // set here can fail
+        .map_err(|_| {
+            Stop::new(
+                StopCode::CannotRunHere,
+                "this computer has no trusted certificates, so GitX cannot connect to anything safely",
+            )
+            .next("# install the ca-certificates package, such as: apt-get install ca-certificates")
+            .into()
         })
 }

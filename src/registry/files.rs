@@ -1,0 +1,257 @@
+//! Package files, stored once under their hash and never overwritten.
+
+use std::path::{Path, PathBuf};
+
+use aws_lc_rs::{digest, hmac};
+use axum::body::Body;
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
+use tokio_util::io::ReaderStream;
+
+use crate::{
+    error::{GitxError, Result},
+    time,
+    tool::home,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bucket {
+    /// `https://account.r2.cloudflarestorage.com` or your own server
+    pub endpoint: String,
+    pub name: String,
+    #[serde(default = "auto")]
+    pub region: String,
+    /// names of the variables that hold the keys, never the keys
+    pub key_env: String,
+    pub secret_env: String,
+}
+
+fn auto() -> String {
+    "auto".to_string()
+}
+
+#[derive(Clone)]
+pub enum Files {
+    Folder(PathBuf),
+    Bucket {
+        bucket: Bucket,
+        key: String,
+        secret: String,
+        http: reqwest::Client,
+    },
+}
+
+fn bucket_error(source: reqwest::Error) -> GitxError {
+    GitxError::Http {
+        context: "talking to the storage bucket".to_string(),
+        // people asking for a file have no use for its address
+        source: source.without_url(),
+    }
+}
+
+impl Files {
+    pub fn open(data: &Path, bucket: Option<&Bucket>, http: reqwest::Client) -> Result<Self> {
+        let Some(bucket) = bucket else {
+            return Ok(Self::Folder(data.join("files")));
+        };
+        let read = |name: &str| {
+            std::env::var(name)
+                .map_err(|_| GitxError::Message(format!("the storage key ${name} is not set")))
+        };
+        Ok(Self::Bucket {
+            key: read(&bucket.key_env)?,
+            secret: read(&bucket.secret_env)?,
+            bucket: bucket.clone(),
+            http,
+        })
+    }
+
+    /// `sha512/ab/abcd…`, so no folder gets too big.
+    fn place(digest: &str) -> String {
+        let hex = digest.rsplit(':').next().unwrap_or(digest);
+        format!("sha512/{}/{hex}", hex.get(..2).unwrap_or("00"))
+    }
+
+    pub async fn has(&self, digest: &str) -> Result<bool> {
+        match self {
+            Self::Folder(root) => Ok(tokio::fs::try_exists(root.join(Self::place(digest)))
+                .await
+                .unwrap_or(false)),
+            Self::Bucket { http, .. } => {
+                let request = self.signed(http, "HEAD", &Self::place(digest), b"");
+                let answer = request.send().await.map_err(bucket_error)?;
+                if answer.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(false);
+                }
+                answer
+                    .error_for_status()
+                    .map(|_| true)
+                    .map_err(bucket_error)
+            }
+        }
+    }
+
+    /// Store a checked file. The caller has compared its hash already.
+    pub async fn put(&self, digest: &str, from: tempfile::NamedTempFile) -> Result<()> {
+        match self {
+            Self::Folder(root) => {
+                let path = root.join(Self::place(digest));
+                let store = move || {
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent).map_err(home::io(parent, "creating"))?;
+                    }
+                    from.as_file()
+                        .sync_all()
+                        .map_err(home::io(&path, "saving"))?;
+                    match from.persist_noclobber(&path) {
+                        Ok(_) => {}
+                        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(home::io(&path, "saving")(error.error)),
+                    }
+                    if let Some(parent) = path.parent() {
+                        home::sync_dir(parent);
+                    }
+                    Ok(())
+                };
+                tokio::task::block_in_place(store)
+            }
+            Self::Bucket { http, .. } => {
+                let body = tokio::fs::read(from.path())
+                    .await
+                    .map_err(home::io(from.path(), "reading"))?;
+                self.signed(http, "PUT", &Self::place(digest), &body)
+                    .body(body)
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                    .map(drop)
+                    .map_err(bucket_error)
+            }
+        }
+    }
+
+    pub async fn stream(&self, digest: &str) -> Result<Option<(Body, Option<u64>)>> {
+        match self {
+            Self::Folder(root) => {
+                let path = root.join(Self::place(digest));
+                match tokio::fs::File::open(&path).await {
+                    Ok(file) => {
+                        let size = file.metadata().await.ok().map(|metadata| metadata.len());
+                        Ok(Some((
+                            Body::from_stream(ReaderStream::with_capacity(file, 256 * 1024)),
+                            size,
+                        )))
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(home::io(&path, "opening")(error)),
+                }
+            }
+            Self::Bucket { http, .. } => {
+                let request = self.signed(http, "GET", &Self::place(digest), b"");
+                let answer = request.send().await.map_err(bucket_error)?;
+                if answer.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                let answer = answer.error_for_status().map_err(bucket_error)?;
+                let size = answer.content_length();
+                Ok(Some((Body::from_stream(answer.bytes_stream()), size)))
+            }
+        }
+    }
+
+    pub async fn read(&self, digest: &str) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Folder(root) => {
+                let path = root.join(Self::place(digest));
+                let Ok(mut file) = tokio::fs::File::open(&path).await else {
+                    return Ok(None);
+                };
+                let mut body = Vec::new();
+                file.read_to_end(&mut body)
+                    .await
+                    .map_err(home::io(&path, "reading"))?;
+                Ok(Some(body))
+            }
+            Self::Bucket { http, .. } => {
+                let request = self.signed(http, "GET", &Self::place(digest), b"");
+                let answer = request.send().await.map_err(bucket_error)?;
+                if answer.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                let answer = answer.error_for_status().map_err(bucket_error)?;
+                Ok(Some(answer.bytes().await.map_err(bucket_error)?.to_vec()))
+            }
+        }
+    }
+
+    /// A request signed the way S3, R2 and MinIO all expect.
+    fn signed(
+        &self,
+        http: &reqwest::Client,
+        method: &'static str,
+        place: &str,
+        body: &[u8],
+    ) -> reqwest::RequestBuilder {
+        let Self::Bucket {
+            bucket,
+            key,
+            secret,
+            ..
+        } = self
+        else {
+            unreachable!("only a bucket is signed for");
+        };
+        let endpoint = bucket.endpoint.trim_end_matches('/');
+        let host = endpoint.split("://").nth(1).unwrap_or(endpoint);
+        let path = format!("/{}/{place}", bucket.name);
+        let now = time::rfc3339(time::unix_now());
+        // 2026-12-24T05:00:00Z becomes 20261224T050000Z
+        let stamp: String = now
+            .chars()
+            .filter(|character| !matches!(character, '-' | ':'))
+            .collect();
+        let day = &stamp[..8];
+        let hash = hex(digest::digest(&digest::SHA256, body).as_ref());
+        let headers = "host;x-amz-content-sha256;x-amz-date";
+        let canonical = format!(
+            "{method}\n{path}\n\nhost:{host}\nx-amz-content-sha256:{hash}\nx-amz-date:{stamp}\n\n{headers}\n{hash}"
+        );
+        let scope = format!("{day}/{}/s3/aws4_request", bucket.region);
+        let text = format!(
+            "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
+            hex(digest::digest(&digest::SHA256, canonical.as_bytes()).as_ref())
+        );
+        let mac = |key: &[u8], text: &str| {
+            hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), text.as_bytes())
+                .as_ref()
+                .to_vec()
+        };
+        let signing = ["s3", "aws4_request"].iter().fold(
+            mac(
+                &mac(format!("AWS4{secret}").as_bytes(), day),
+                &bucket.region,
+            ),
+            |key, part| mac(&key, part),
+        );
+        let method = match method {
+            "PUT" => reqwest::Method::PUT,
+            "HEAD" => reqwest::Method::HEAD,
+            _ => reqwest::Method::GET,
+        };
+        http.request(method, format!("{endpoint}{path}"))
+            .header("x-amz-date", &stamp)
+            .header("x-amz-content-sha256", hash)
+            .header(
+                "authorization",
+                format!(
+                    "AWS4-HMAC-SHA256 Credential={key}/{scope}, SignedHeaders={headers}, Signature={}",
+                    hex(&mac(&signing, &text))
+                ),
+            )
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

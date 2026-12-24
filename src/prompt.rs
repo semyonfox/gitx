@@ -5,46 +5,21 @@ use crate::{
     preflight::Warning,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfirmAction {
-    Run,
-    Install,
-    Update,
-}
-
-impl ConfirmAction {
-    fn verb(self) -> &'static str {
-        match self {
-            Self::Run => "run",
-            Self::Install => "install",
-            Self::Update => "update",
-        }
-    }
-
-    fn question(self) -> &'static str {
-        match self {
-            Self::Run => "Run? [y/N] ",
-            Self::Install => "Install? [y/N] ",
-            Self::Update => "Update? [y/N] ",
-        }
-    }
-}
-
 /// Ask for confirmation when a preflight produced warnings.
 /// Non-interactive sessions must opt in with --yes instead.
-pub fn confirm_if_needed(warnings: &[Warning], yes: bool, action: ConfirmAction) -> Result<()> {
+pub fn confirm_if_needed(warnings: &[Warning], yes: bool) -> Result<()> {
     if warnings.is_empty() || yes {
         return Ok(());
     }
 
-    let verb = action.verb();
-    if !io::stdin().is_terminal() {
-        return Err(GitxError::Message(format!(
-            "refusing to {verb} without confirmation; pass --yes to {verb} non-interactively"
-        )));
+    if crate::contract::json_mode() || !io::stdin().is_terminal() {
+        return crate::contract::stop(
+            crate::contract::StopCode::NeedsApproval,
+            "refusing to run without confirmation; pass --yes to run non-interactively",
+        );
     }
 
-    eprint!("{}", action.question());
+    eprint!("Run? [y/N] ");
     io::stderr().flush().map_err(|source| GitxError::Io {
         context: "flushing confirmation prompt".to_string(),
         source,
@@ -61,6 +36,6 @@ pub fn confirm_if_needed(warnings: &[Warning], yes: bool, action: ConfirmAction)
     if matches!(line.trim(), "y" | "Y" | "yes" | "YES" | "Yes") {
         Ok(())
     } else {
-        Err(GitxError::Message(format!("{verb} cancelled")))
+        Err(GitxError::Message("run cancelled".to_string()))
     }
 }

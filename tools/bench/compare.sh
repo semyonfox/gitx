@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# compare two reports from tools/bench/run.sh
+# compare two reports from tools/bench/run.sh or tools/bench/npm.py
 # usage: ./tools/bench/compare.sh <baseline.json> <candidate.json> [--threshold <pct>] [--fail-on-regression]
 
 set -euo pipefail
@@ -100,6 +100,11 @@ def fmt_meta(label, report, path):
 fmt_meta("Baseline:", base, baseline_path)
 fmt_meta("Candidate:", cand, candidate_path)
 
+if base.get("workload") != cand.get("workload"):
+    sys.exit(
+        f"different workloads: {base.get('workload')} and {cand.get('workload')}"
+    )
+
 base_loaded, base_host = host_loaded(base)
 cand_loaded, cand_host = host_loaded(cand)
 loaded_mode = base_loaded or cand_loaded
@@ -134,7 +139,7 @@ def normalize_metrics(metrics):
 
 
 primary_time = "min_ms" if loaded_mode else "p50_ms"
-KEY_METRICS = (primary_time, "p95_ms", "cpu_user_ms", "max_rss_kb", "size_bytes")
+KEY_METRICS = (primary_time, "p95_ms", "cpu_user_ms", "max_rss_kb", "size_bytes", "registry_requests")
 
 header = f"{'Scenario':<30} {'Metric':<14} {'Baseline':>12} {'Candidate':>12} {'Delta':>11} {'Status'}"
 print(header)

@@ -385,7 +385,12 @@ fn split_reference(
                 "`{input}` ends with `@` but names no ref"
             )));
         }
-        return Ok((rest, Some(RefSpec::Named(name.to_string()))));
+        // people write a commit with `@` too. Git warns against refs that look like one
+        let spec = match parse_commit(name) {
+            Ok(commit) => RefSpec::Commit(commit),
+            Err(_) => RefSpec::Named(name.to_string()),
+        };
+        return Ok((rest, Some(spec)));
     }
 
     Ok((input, None))

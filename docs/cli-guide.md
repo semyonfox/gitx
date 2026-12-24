@@ -1,403 +1,256 @@
-# GitX CLI guide
+# CLI guide
 
-GitX finds tools from the machine, package registries, and Git hosts. It can
-inspect a source, show where it came from, pin a version, and run it after a
-preflight check. It does not take over another package manager. npm and pnpm
-still install and run a package, but from the tarball GitX downloaded and
-verified.
+`gitx <command> --help` has examples for every command. This page explains how
+they fit together.
 
-The fastest way to get oriented is:
+## Names
 
-```bash
-gitx doctor
-gitx search ripgrep --device
-gitx search formatter --source npm,github --details 1
-gitx inspect npm:prettier@3.6.2
-gitx exec prettier@3.6.2 --preview
-gitx exec prettier@3.6.2 --yes -- --check README.md
-```
+A tool's name starts with where it comes from.
 
-`gitea:` and `forgejo:` work for any Gitea or Forgejo instance, Codeberg
-included. Write the instance's host, with a port or subpath if it has one,
-then `owner/repo`. GitX uses HTTPS unless you write `http://` in front of the
-host.
+| Name | Is | Needs here |
+| --- | --- | --- |
+| `npm:prettier`, `npm:@biomejs/biome@2.0.0` | An npm package | Node.js and npm |
+| `pypi:ruff@0.14.0` | A PyPI package | `uv`, which also gets Python |
+| `cargo:ripgrep` | A crate, built here from its source | Cargo |
+| `go:github.com/air-verse/air@v1.62.0` | A Go module | Go |
+| `github:owner/repo@v1.0.0`, `gitlab:`, `codeberg:`, `gitea:host/owner/repo` | A repository with a `gitx.toml`. `#` and 40 characters name one commit | Git, and what the tool is written in |
+| `release:owner/repo@v1.0.0` | The finished program on a GitHub release page | Nothing |
+| `gitx:mira/shipit` | A package on a GitX registry | `gitx login` for private ones |
+| `brew:jq`, `apt:jq`, `dnf:jq`, `pacman:jq`, `winget:jqlang.jq` | A system package | That package manager |
+| `./folder` | A folder of yours with a `gitx.toml` | What the tool is written in |
 
-`search`, `inspect`, and `--preview` do not execute a tool. `run` and `exec`
-ask before execution unless `--yes` is present.
+Without a version you get the newest one that is at least a day old. Many bad
+releases are found and removed within hours, so waiting avoids them. Add
+`@latest` or a version to skip the wait, or change it with
+`gitx rules set wait-hours 0`.
 
-## Command tree
-
-```text
-gitx [--color auto|always|never] [-v...] [--progress auto|always|never]
-├── inspect SOURCE [--format text|json]
-├── run SOURCE [--yes] [--preview] [-- ARGS...]
-├── exec [TARGET] [-p PACKAGE]... [--bin BIN]
-│   [--backend auto|bun|npm|pnpm] [--yes]
-│   [--allow-scripts] [--allow-dangerous-scripts] [--preview] [-- ARGS...]
-├── search QUERY [--recommend] [-n 1..20]
-│   [--source SOURCE[,SOURCE]...] [--project DIR]
-│   [--select SELECTION | --interactive | --details RESULT]
-│   [--offline | --device] [--catalog ID[,ID]...] [--format text|json]
-├── install SOURCE [--as NAME] [--yes]
-├── update TOOL|--all [--check] [--yes]
-├── list
-├── remove TOOL
-├── cache
-│   ├── list
-│   ├── clear
-│   ├── remove KEY
-│   └── import PACKAGE [--from auto|all|npm|pnpm|bun]
-├── doctor
-└── completion bash|elvish|fish|powershell|zsh
-```
-
-Every command also accepts `--help`. The root command accepts `--version`.
-
-## Colour, progress, and terminal output
-
-GitX uses colour for human-readable terminal output when standard output is a
-terminal. It keeps pipes and redirected output plain by default.
-
-| Global option | Meaning |
-| --- | --- |
-| `--color auto` | The default. Colour a real terminal unless `NO_COLOR` is set or `TERM=dumb`. |
-| `--color always` | Emit ANSI colour codes even when output is piped. Useful for a pager that understands colour. |
-| `--color never` | Emit plain text. Use this for scripts and logs. |
-
-| Global option | Meaning |
-| --- | --- |
-| `-v`, `--verbose` | Write high-level resolution, policy, and backend hand-off steps to standard error. Repeat as `-vv` for source-level search detail. |
-| `--progress auto` | The default. Draw GitX-owned transfer progress and Git activity on an interactive standard-error terminal. |
-| `--progress always` | Force the animated terminal renderer. Useful when a terminal-aware wrapper hides TTY detection. It emits carriage-return control codes. |
-| `--progress never` | Do not draw progress. Best for logs and strict stderr parsers. |
-
-The text search view puts the package name, version, source, and compatibility
-on the first line. Its wrapped description and concrete origin follow below.
-`--format json` never includes ANSI colour codes. Verbose lines and progress
-always use standard error, so JSON on standard output stays machine-readable.
-
-GitX shows a real byte counter and bar only for a transfer it owns, currently
-cache imports and the internal tarball downloader. Git fetches use the
-animated `C---` marker because GitX cannot know their byte total. `exec`
-downloads the package tarball itself, then hands dependency downloads and
-execution to npm or pnpm, keeps that backend's own output visible, and does
-not invent a misleading byte count.
-
-```text
-$ gitx -v cache import cowsay@1.6.0 --from npm
-:: Reading GitX cache
-:: Importing a verified package tarball from the local cache
-[##########--------] -C-- Importing cached package tarball  12 KiB / 22 KiB  54%
-:: Importing cached package tarball complete: 22 KiB / 22 KiB
-```
-
-## Sources and the safe path to running one
-
-Use a local directory, a GitX-style Git source, a generic Git URL, or an npm
-package. Repo execution requires a `gitx.toml` manifest in the repository.
+## Find a tool
 
 ```bash
-gitx inspect ./tool
-gitx inspect github:owner/repo@v1.2.0
-gitx inspect gitlab:group/project@main
-gitx inspect codeberg:owner/repo@main
-gitx inspect gitea:git.example.com/owner/repo@main
-gitx inspect forgejo:http://10.0.0.5:3000/owner/repo#0123456789abcdef0123456789abcdef01234567
-gitx inspect npm:prettier@3.6.2
-
-gitx run ./tool -- --fix
-gitx run github:owner/repo@v1.2.0 --preview
-gitx run github:owner/repo@v1.2.0 --yes -- --check
-
-gitx exec prettier@3.6.2 --preview
-gitx exec prettier@3.6.2 --yes -- --check README.md
+gitx search "convert heic to jpg"   # by what it does
+gitx search ripgrep                 # by name
+gitx search @biomejs                # by author
+gitx search "pdf tools" --source pypi,npm --limit 5
+gitx search "pdf tools" --offline   # only the lists saved here
 ```
 
-For a remote repo, GitX resolves the ref to a commit before it runs. To pin a
-commit yourself, use the full 40-character hash after `#`. Short hashes are
-refused. A local directory runs in place, and a path needs to start with `./`,
-`../` or `/` so a bare name is never mistaken for a folder. `run` is for a repo-defined command. `exec` is for an
-npm package binary.
+Each result says why it is there. A name nobody has published is reported as
+that, with real tools for the same job when there are any. A name one letter
+away from a much more used one is marked. A retired tool comes with the
+replacement its author named. Search never runs anything.
 
-## `inspect`
+GitX ships with a small list of tools and reads Homebrew's list once a day in
+the background. With a [registry](../deploy/registry/README.md) as shared cache
+it reads that registry's larger list instead.
 
-```text
-gitx inspect SOURCE [--format text|json]
-```
+`--device` searches only what is installed on this computer.
+`--catalog` searches a list of your own. Both are in [Catalogs](catalogs.md).
 
-`SOURCE` is required. `--format text` is the default. `--format json` emits
-the same inspection data for another program.
-
-Use it before running an unfamiliar repository or package:
+## Run a tool once
 
 ```bash
-gitx inspect github:owner/repo@main
-gitx inspect npm:eslint@9.30.0 --format json
+gitx run npm:prettier -- --check README.md
+gitx run npm:typescript --command tsc -- --version
+gitx run pypi:ruff --preview
 ```
 
-## `run`
+Everything after `--` goes to the tool. The first run shows who published it,
+when, how big it is and anything unusual, and asks:
 
-```text
-gitx run SOURCE [--yes] [--preview] [-- ARGS...]
-```
-
-| Option | Meaning |
+| Answer | Covers |
 | --- | --- |
-| `-y`, `--yes` | Skip the interactive confirmation. |
-| `-n`, `--preview` | Resolve and show the preflight card. It never runs the tool. |
-| `-- ARGS...` | Forward the rest of the command line to the manifest entrypoint. |
+| `y` | These exact files |
+| `a` | These files, and later versions with nothing risky in them, as described [below](#keep-a-tool) |
+| `n` | Nothing. The plan is thrown away |
+| `?` | Shows every package first |
 
-`run` requires a schema-1 `gitx.toml`. It selects the manifest runtime from
-`node`, `bun`, `deno`, `python`, or `shell`. `shell` gets a high-risk warning.
-The manifest permissions are declarations for the preflight. They are not an
-OS sandbox.
+After a yes, the same files start straight away, also with no network. GitX
+adds nothing to `PATH`, and `gitx cache prune` clears the files later.
 
-## `exec`
+npm install scripts do not run, and a tool that needs them says so. Add
+`--allow-scripts` to include them in what you approve.
 
-```text
-gitx exec [TARGET] [-p PACKAGE]... [--bin BIN]
-  [--backend auto|bun|npm|pnpm] [--yes]
-  [--allow-scripts] [--allow-dangerous-scripts] [--preview] [-- ARGS...]
-```
+### Known problems
 
-Use `TARGET` when the package name is also the binary name:
+While planning, GitX asks the open database at [osv.dev](https://osv.dev) about
+the tool and everything it brings. Reported malware does not run. Other known
+security problems are shown and leave the choice to you. Only names and versions
+of public npm, PyPI, crates.io and Go packages are sent, never a private name.
+`gitx rules set off osv` stops it.
+
+Once a day, starting a tool you approved also checks in the background whether
+it was withdrawn since. A withdrawn version keeps working and says so. One that
+turned out to be malware no longer starts.
+
+### With less access
+
+`--sandbox` runs the tool with bubblewrap on Linux. It sees the system, the
+folder you start it in and the network, but none of your other files or
+environment variables. `--no-network` removes the network too. It can still
+change the folder it was started in. When the system does not allow a sandbox,
+the tool does not start.
+
+## Plan, approve, apply
+
+For when the one who asks is not the one who decides:
 
 ```bash
-gitx exec prettier@3.6.2 -- --check README.md
+gitx plan run npm:prettier -- --check .   # fixes everything, runs nothing
+gitx approve p_0123456789abcdef           # a person, at a terminal
+gitx apply p_0123456789abcdef             # does exactly that
 ```
 
-Use `--package` and `--bin` when they differ, or when a command needs more
-than one package:
+A plan lasts a day. If a rule changed or the plan was edited, `apply` stops.
+
+## Keep a tool
 
 ```bash
-gitx exec --package @angular/cli@20.0.0 --bin ng -- new app
-gitx exec ts-node -p typescript@5.8.3 -p ts-node@10.9.2 -- script.ts
-```
-
-| Option | Meaning |
-| --- | --- |
-| `TARGET` | Package spec, or the binary name when `--package` is present. |
-| `-p`, `--package PACKAGE` | Repeatable package made available to the command. |
-| `--bin BIN` | Explicit binary name. Requires at least one `--package` and cannot be used with `TARGET`. |
-| `--backend auto|bun|npm|pnpm` | Select the backend after GitX resolves and scans the package. `auto` is the default. |
-| `-y`, `--yes` | Skip the confirmation prompt. |
-| `--allow-scripts` | Run install lifecycle scripts. By default they are skipped, and a package that has its own is refused. |
-| `--allow-dangerous-scripts` | Acknowledge a deny-level lifecycle finding. Requires `--allow-scripts`. |
-| `-n`, `--preview` | Resolve and show the preflight card without execution. |
-| `-- ARGS...` | Forward remaining arguments to the package binary. |
-
-GitX resolves an exact package version, downloads its tarball and checks it
-against the registry's sha512 integrity. npm or pnpm then runs that verified
-file. The scan reads the registry metadata and the `package.json` inside the
-tarball. It checks integrity metadata, install lifecycle scripts, suspicious
-script patterns, large dependency counts, and native-looking package names. It
-does not yet scan the tarball's other files, the full dependency tree, or
-advisory databases. Dependencies still come from the registry through the
-backend.
-
-Pin a registry package's bytes with `name@1.2.3#sha512-<integrity>`. GitX
-refuses it when the registry's integrity for that version has changed.
-
-### Backend choice
-
-`auto` tries npm, then pnpm, before showing the preflight. An explicit
-backend never falls back to another one.
-
-`--backend bun` is refused. `bunx` reuses an earlier `bunx-*` install in
-`TMPDIR` whatever registry filled it, and scoped registries in
-`~/.bunfig.toml` override `BUN_CONFIG_REGISTRY`. So GitX cannot make it run
-the package it inspected.
-
-npm refuses to start when `node_modules/.bin` in the current directory or
-any parent holds an executable called `node`, `nodejs`, `sh`, `bash`, `dash`,
-`zsh`, `env` or `npm`. npm puts those directories first on the tool's
-`PATH`, so a checked-in `node_modules/.bin/node` would run instead of the
-real runtime. The error names the file.
-
-## `search`
-
-```text
-gitx search QUERY [--recommend] [-n 1..20]
-  [--source SOURCE[,SOURCE]...] [--project DIR]
-  [--select SELECTION | --interactive | --details RESULT]
-  [--offline | --device] [--catalog ID[,ID]...] [--format text|json]
-```
-
-Search is read-only. Selecting a result prints the next command; it does not
-run it.
-
-| Option | Meaning |
-| --- | --- |
-| `QUERY` | Required search text. |
-| `--recommend` | Mark the strongest displayed result as a suggestion. |
-| `-n`, `--limit 1..20` | Result limit. The default is 10. |
-| `--source SOURCE` | Restrict the provider list. Repeat it or use commas. |
-| `--project DIR` | Directory used when searching `node_modules/.bin`. The default is `.`. |
-| `--select SELECTION` | Print next commands for result numbers such as `1`, `1 3`, or `1-4`. It cannot be combined with `--interactive` or `--details`. |
-| `--interactive` | Prompt for result numbers on a terminal. It cannot be combined with `--select` or `--details`. |
-| `--details RESULT` | Show the full card for one result. JSON already includes all fields. |
-| `--offline` | Skip registry, Git-host, and AUR requests. An explicitly requested remote source fails rather than quietly changing the search. |
-| `--device`, `--device-only` | Use only strict on-device sources. It cannot be combined with `--source`. |
-| `--catalog ID` | Run a named user catalog from the catalog configuration. Repeat it or use commas. |
-| `--format text|json` | Human-readable output or schema-version-2 JSON. |
-
-The default search begins with device state, then queries npm, the Bun-selected
-registry, GitHub, GitLab, Codeberg, and the AUR on Arch Linux. GitX starts
-the remote providers first and runs every provider in parallel. It keeps the
-display order stable by source priority, so parallel work does not scramble
-the results. With `-v`, GitX names each remote source as it starts. With
-`-vv`, it also reports source-level completion counts.
-
-### Search sources
-
-| Source | What it reads |
-| --- | --- |
-| `all` | The default source set. It cannot be combined with another source. |
-| `device` | `installed`, `project`, `cache`, and every usable local platform source. It is the composable local-only source. |
-| `npm` | The public npm registry. |
-| `bun` | The registry selected from Bun and npm configuration. |
-| `github`, `gitlab`, `codeberg` | Public repository searches on those hosts. |
-| `aur` | Arch User Repository search, on Arch Linux. |
-| `installed` | GitX-managed install records. |
-| `cache` | GitX exact-version cache records. |
-| `project` | `node_modules/.bin` in `--project`. |
-| `system` | Installed system packages. |
-| `apt`, `pacman` | Available local package-manager caches. |
-| `flatpak`, `snap` | Installed Flatpak or Snap applications. |
-| `cargo`, `python`, `npm-global` | Locally installed tools from those ecosystems. |
-
-Examples:
-
-```bash
-gitx search formatter --device
-gitx search formatter --source npm,github --details 1
-gitx search formatter --offline --source installed,cache
-gitx search formatter --source cache --select 1
-gitx search formatter --catalog company-tools --format json
-```
-
-Platform sources only appear when their local tool or database is available.
-On this Ubuntu host that means APT, Snap, Cargo, Python, and npm-global can
-participate. Pacman, AUR, and Flatpak do not.
-
-## `install`, `update`, `list`, and `remove`
-
-```text
-gitx install SOURCE [--as NAME] [--yes]
-gitx update TOOL|--all [--check] [--yes]
+gitx install npm:prettier          # a command called prettier
+gitx install pypi:ruff --as ruff14
+gitx install npm:prettier@3.0.0    # replaces the version you have
 gitx list
-gitx remove TOOL
+gitx update prettier               # or --all, or --check to only look
+gitx undo prettier                 # the version before, without a network
+gitx remove prettier
+gitx repair prettier               # when its files were damaged
 ```
 
-`install` resolves mutable input now and writes a persistent GitX shim. npm
-installs pin an exact version and its sha512, as `name@1.2.3#sha512-...`. Git
-installs pin a commit.
+Commands go in `~/.gitx/bin`. GitX says so when that is not on your `PATH`. A
+name that already runs something needs `--as`, and the question says what the new
+command would start instead of.
 
-Before it writes anything, `install` prints an install preflight on standard
-error: the source, the pinned target, the shim name and path, the risk, and
-the same warnings `run` and `exec` would show, and for a Git tool its
-entrypoint and declared permissions. When there are warnings it asks
-`Install? [y/N]`. Without a terminal it refuses unless `--yes` is present.
+`update` shows what changed and then does it. It stops to ask when there is a
+new publisher, a new install script, a package that first appeared in the last
+three months, when the command you use is gone, or when the release is older than yours,
+retired or less than a day old. In a test with 55 popular
+tools that happened 4 times. The previous version stays until the next update.
 
-The shim itself passes `--yes`, so later runs never ask. The pin it passes
-cannot change without `gitx update`:
+PyPI only has a name the author wrote, which anyone can write. When that changes
+you see it, and the update goes on. A changed publisher the source did check
+always stops.
 
-- an npm shim runs `gitx exec <name>@<version>#sha512-...`. GitX runs the
-  cached tarball with that integrity, or downloads it again and refuses when
-  the registry, or `GITX_NPM_REGISTRY`, now serves other bytes for that
-  version. The package's dependencies are not pinned. npm or pnpm resolves
-  them on each run that misses its cache. Shims written before pins carried
-  the integrity check against GitX's cached metadata instead, and
-  `gitx update` adds the integrity without asking while it still matches.
-- a Git shim runs `gitx run <remote>#<commit>` from the cached snapshot. It
-  trusts that snapshot to stay as it was fetched, and a tool can rewrite its
-  own snapshot.
+Homebrew, apt, dnf, pacman and winget install for the whole computer. GitX
+shows what they would do and hands over. `sudo` asks for the password itself,
+and `undo` does not cover these.
 
-`update` prints the preflight and asks the same way whenever the pin changes,
-including when the same npm version now has a different integrity. Repairing a
-shim written before install asked for consent also shows the preflight and
-asks. A metadata-only change, or repairing a newer shim, keeps the existing
-pin and does not ask.
-
-The shim calls the `gitx` that wrote it by its absolute path, using the
-`PATH` entry when that is the same binary, so a Homebrew, Nix or mise upgrade
-keeps it working. The name `gitx`
-is reserved. When the repo or package picks a name that already runs something
-on your `PATH`, such as `git`, install refuses and asks for `--as NAME`. Passing
-`--as` with that same name shadows it on purpose. `remove` only deletes a shim
-GitX wrote, and `update` puts back a shim that was deleted.
-
-| Command or option | Meaning |
-| --- | --- |
-| `gitx install SOURCE` | Create a managed shim. |
-| `install --as NAME` | Use `NAME` for the shim instead of the inferred tool name. |
-| `install --yes` | Accept the install preflight without a prompt. |
-| `gitx update TOOL` | Resolve the original source again. It shows old and new pins and then writes only if something changed. |
-| `update --check` | Show the same diff without changing the record or shim. It never asks. |
-| `update --yes` | Accept a changed pin without a prompt. |
-| `gitx list` | Show managed shims. |
-| `gitx remove TOOL` | Remove one GitX-managed shim and its record. |
-
-Updates compare the pin, integrity, description, homepage, license, entry
-point, binary names, platform rules, runtime requirements, and manifest
-metadata. A metadata-only change updates the record without rewriting the
-shim. A changed pin replaces the record and shim in separate file operations.
-If the process stops between those writes, the record and shim can disagree.
-The next successful `gitx update` checks the shim against the resolved record
-and repairs a mismatch, even when the pin is already current. If the shim no
-longer has GitX's generated format, the update stops rather than replacing it.
-
-Records live under `$GITX_HOME/installed` and shims under `$GITX_HOME/bin`.
-The default `GITX_HOME` is `~/.gitx`.
-
-## Cache commands
-
-```text
-gitx cache list
-gitx cache clear
-gitx cache remove KEY
-gitx cache import PACKAGE [--from auto|all|npm|pnpm|bun]
-```
-
-| Command or option | Meaning |
-| --- | --- |
-| `cache list` | List GitX-owned artifacts. |
-| `cache clear` | Remove the GitX local cache only. |
-| `cache remove KEY` | Remove one GitX cache record, commit, package, or tool key. |
-| `cache import PACKAGE` | Copy a verified package artifact from an existing manager cache into GitX's tarball store. |
-| `--from auto` | Try npm first and stop after the first import. |
-| `--from all` | Look in npm, Bun, and pnpm caches. |
-| `--from npm|pnpm|bun` | Read only that manager cache. |
-
-`GITX_NPM_REGISTRY` points package resolution and npm execution at another
-npm-compatible registry, such as a mirror. The default is
-`https://registry.npmjs.org`.
-
-`GITX_CACHE_DIR` overrides the GitX cache path. Without it, GitX uses
-`$XDG_CACHE_HOME/gitx` or `~/.cache/gitx`. `cache clear` does not wipe normal
-npm, Bun, or pnpm caches. That boundary is deliberate.
-
-Delegated npm and pnpm runs receive cache settings below the GitX cache.
-
-## `doctor` and `completion`
+## Work in a project
 
 ```bash
-gitx doctor
-gitx completion bash > ~/.local/share/bash-completion/completions/gitx
-gitx completion zsh > ~/.zfunc/_gitx
+gitx add zod                  # with the manager the project already uses
+gitx add --dev npm:vitest
+gitx task                     # lists tasks from package.json, deno.json, justfile and Makefile
+gitx task test -- --watch
 ```
 
-`doctor` reports which supported runtimes are on `PATH`. `completion` writes a
-shell completion script to standard output. Supported shells are `bash`,
-`elvish`, `fish`, `powershell`, and `zsh`.
+`gitx add` reads the lockfile to pick npm, pnpm, Yarn, Bun, uv, Poetry, PDM,
+Cargo or Go. It never converts a lockfile, and stops when there are two of them or when a name
+is one letter away from a better known one.
 
-## Current boundaries
+`gitx prepare --add npm:prettier` writes `gitx.tools.json`, which fixes exact
+tools for a skill or a project. On another computer `gitx prepare` gets the
+same files or fails. When several tools are new there, it lists them all with
+one `gitx approve` command. `until` in that file is a date. Nothing published after it is
+used, so the packages a tool depends on are also chosen the same way later.
 
-GitX is usable for local testing and internal development. It is not a
-sandbox. A manifest can describe permissions, but it cannot limit filesystem,
-network, environment, or child-process access. Package execution remains a
-delegation to the selected package manager. Windows-native shims, configured
-private registries for package execution, range resolution, tarball file
-scanning, and direct execution from GitX-owned artifacts are still unfinished.
+## Rules
 
-For the implementation detail and provider notes, read [Package execution](runner-compatibility.md), [Catalog search](catalogs.md), and the [repository audit](repository-audit-2026-12-03.md).
+Rules say what may run without asking. They live in
+`~/.config/gitx/rules.toml`.
+
+```bash
+gitx rules
+gitx rules allow "npm:@acme/*" --reason "our own tools"
+gitx rules ask npm:eslint
+gitx rules refuse npm:left-pad
+gitx rules forget npm:left-pad
+gitx rules set wait-hours 72
+```
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `default` | `allow`, `ask` or `refuse` when no rule fits | `ask` |
+| `wait-hours` | How old a release has to be | 24 |
+| `yes-flag` | Whether `--yes` counts as an approval | on |
+| `cache-limit-mb` | Space for files no installed tool needs | 5000 |
+| `engine` | `npm`, `bun` or `pnpm` for npm tools, or `auto` | `auto` |
+| `shared-cache` | Address of a GitX registry to get npm files from, or `off` | off |
+| `off`, `on` | Switch a source such as `pypi`, or the `osv` check, off or on | all on |
+
+A rule is for every version of a tool. `ask` wants a yes for each new version, and
+one you approved stays approved. `refuse` and `off` also stop tools you approved
+or installed.
+
+Refuse beats ask, and ask beats allow. A project can add `.gitx/rules.toml`,
+which can only make things stricter. A rule that loosens something needs a
+person at a terminal.
+
+Rules cover what GitX fetches. `gitx task` and a folder of your own run what the
+project says, whatever the rules are.
+
+`gitx approvals` lists every yes and every waiting plan. `gitx approvals
+--forget npm:prettier` takes one back. An installed command goes on working until
+you remove it.
+
+## Private packages
+
+```bash
+gitx source add acme https://npm.acme.example --token-env ACME_TOKEN
+gitx source bind "@acme/*" acme
+```
+
+From then on `@acme` packages come from that address only, also when a public
+package has the same name. Binding a name needs a person at a terminal, because it
+changes what the name means. For a build server, copy `rules.toml` there and point
+`GITX_RULES` at it. GitX saves the name of the variable, never the
+token.
+
+For a GitX registry, `gitx login https://registry.example` opens a page once.
+Then `gitx run gitx:team/tool` works, and a source bound to the same address uses
+that login. Public packages need no account. `gitx source use
+https://registry.example` is enough.
+
+## Share something
+
+```bash
+gitx publish --dry-run            # the files, and anything that looks like a secret
+gitx publish --public             # this folder, to your GitX registry
+gitx publish ./tidy.sh --private  # a single script
+gitx publish --to both            # and npm, with npm's own login
+gitx unpublish gitx:mira/shipit@1.0.0 --reason "broken on macOS"
+```
+
+A release can be taken back for a short time. After that, or when others
+depend on it, it gets a warning instead, so their installs keep working.
+
+## In a browser
+
+`gitx page` opens a page with waiting plans, tools, approvals, space and
+settings. Only this computer can open it, only with the link GitX prints, and
+it stops when you close it. Everything on it has a command too.
+
+## Space
+
+```bash
+gitx cache prune --dry-run
+gitx cache prune
+gitx cache clear
+```
+
+`prune` keeps what installed tools need. `clear` empties the cache. Installed
+tools have their own copy and keep working.
+
+| Place | Holds | Change it with |
+| --- | --- | --- |
+| `~/.gitx` | Installed tools, approvals, plans | `GITX_HOME` |
+| `~/.cache/gitx` | Downloads and search lists | `GITX_CACHE_DIR` |
+| `~/.config/gitx` | Rules and catalogs | `GITX_RULES` |
+
+Tool folders are read-only, so a tool cannot change itself. To delete one by
+hand, run `chmod -R u+w` on it first.
+
+## Older commands
+
+`gitx inspect` shows a repository or package without running it. `gitx compare`
+shows what changed between two versions. `gitx exec` runs an npm command
+through npm or pnpm, as earlier versions did. It is for the few packages that
+need several packages at once. `gitx run` is faster and remembers approvals.

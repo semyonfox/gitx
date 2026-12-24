@@ -1,264 +1,112 @@
 # Architecture
 
-This document describes the code in `src/` as it exists today. Proposed work is
-kept in [Future boundaries](#future-boundaries) so it is not mistaken for a
-runtime guarantee.
+GitX is one Rust program. It is the command line tool, the MCP server, the
+local page and the registry.
 
-For package execution and backend policy, see
-[Package execution](runner-compatibility.md). For the local artifact store
-and proposed remote cache, see [CDN cache design](cdn-cache.md).
-
-## System flow
-
-GitX has two execution paths behind one CLI:
+## From a name to a running tool
 
 ```text
-CLI (`cli.rs`)
-  -> parse source (`source.rs`)
-  -> Git or local source
-       -> resolve/fetch Git snapshot when remote (`git.rs`)
-       -> parse gitx.toml (`manifest.rs`)
-       -> show manifest-based preflight (`inspect.rs`, `run.rs`)
-       -> confirmation gate (`prompt.rs`)
-       -> invoke the declared runtime
-  -> npm source
-       -> resolve registry metadata (`npm.rs`)
-       -> cache exact-version and dist-tag records (`cache.rs`)
-       -> scan package metadata (`scanner.rs`)
-       -> confirmation gate
-       -> delegate execution to npm or pnpm
-
-Search is a separate discovery path. It checks local installs, project bins,
-and cache records, then reads bounded on-device package catalogs before starting
-bounded remote lookups. `catalog.rs` gives every provider the same candidate
-shape, including mandatory source and origin fields. `catalog_local.rs` adapts
-local system state, APT, pacman, Flatpak, Snap, Cargo, Python, and npm global
-records. `catalog_providers.rs` adapts npm, the configured Bun registry,
-GitHub, GitLab, Codeberg, and the AUR. `catalog_config.rs` reads an explicitly
-selected user catalog file or command. Search prints an action rather than
-executing a result.
+npm:prettier
+  spec      reads the name                          src/tool/spec.rs
+  rules     may this source answer for it           src/tool/rules.rs
+  adapter   exact version, every file, the facts    src/tool/{npm,pypi,cargo,golang,git,release}
+  plan      all of it, under one number             src/tool/plan.rs
+  decision  a rule, an earlier yes, or a person     src/tool/{decisions,ask,waiting}.rs
+  folder    built once from checked files           src/tool/folder.rs
+  start     the tool takes over                     src/tool/flow.rs
 ```
 
-Persistent installs do not copy a separate executable. `install.rs` writes a
-small shell shim that calls `gitx` again with the resolved npm version or Git
-commit.
+An adapter answers the same questions for its ecosystem: what exactly is this,
+which files, who published it, how is it built and started. It uses the
+ecosystem's own tools to resolve and to lay out files, and checks the result.
 
-## Source model
+**A tool's number** is a hash of its contents: the source, the version, every
+file's hash, the platform, the runtime's major version and whether install
+scripts are included. Where a file was downloaded from is not part of it, so a
+mirror gives the same number. An approval is for that number.
 
-`Source::parse` recognizes four source kinds and GitLab, Codeberg, Gitea and
-Forgejo shorthand forms that become generic Git sources:
+**A plan's number** covers the tool, the arguments, the name, the engine and
+the sandbox. `apply` works out the number again and stops when it differs.
 
-| Kind | Accepted form | Resolution |
-| --- | --- | --- |
-| Local | `./tool`, `../tool`, an absolute path, or an existing path | Classifies the path as local; running requires a directory and makes no cache copy |
-| GitHub | `github:owner/repo`, `github:owner/repo@ref`, `github:owner/repo#commit` | Expands to the repository's HTTPS Git URL |
-| GitLab or Codeberg | `gitlab:group/project@ref`, `codeberg:owner/repo#commit` | Expands to the forge HTTPS Git URL and follows generic Git execution rules |
-| Gitea or Forgejo | `gitea:host[:port][/subpath]/owner/repo@ref`, `forgejo:http://host/owner/repo#commit` | The last two segments are the repository and the rest is the instance. Expands to its Git URL, HTTPS unless `http://` is written |
-| Git | A recognized Git URL, optionally ending in `.git@ref` or `.git#commit` | Uses the supplied remote |
-| npm | `npm:package`, `npm:package@version`, including scoped names | Resolves against the public npm registry |
-| npm tarball | `https://host/tool.tgz`, optionally pinned as `https://host/tool.tgz#sha512-...` | Downloads over HTTPS, reads the tarball's `package.json`, and hands the verified cached file to the backend. A pinned tarball that is already cached runs without network access |
+**Files** are kept once by hash in the cache (`src/tool/files.rs`). A tool
+folder is built beside its final place, checked, made read-only and moved in,
+so a power cut leaves either all of it or nothing. A lock per tool keeps two
+GitX processes out of each other's way, and a running tool holds one so that
+cleaning up cannot remove it.
 
-The separators are implemented, not provisional: `@name` is a named Git ref
-and `#hex` is a commit. A missing Git ref resolves `HEAD`. Bare package names
-are accepted by `gitx exec` and `gitx install`, but not by the general source
-parser.
+## Each source
 
-### Git resolution and snapshots
+| Source | Resolved with | Checked against | Laid out by |
+| --- | --- | --- | --- |
+| npm | `npm install --package-lock-only` | The registry's SHA-512, then every unpacked file | npm, Bun or pnpm, offline |
+| PyPI | `uv` | PyPI's SHA-256 | `uv`, offline |
+| crates.io | The registry index | The index's SHA-256 | `cargo install --locked --offline`, from the checked files |
+| Go | The Go proxy | Go's public checksum log | `go build` with `-mod=readonly` |
+| Git | `git ls-remote` | The commit | A checkout, filters and hooks off |
+| GitHub release | The release's list of files | GitHub's hash. Older files have none, so the first copy is fixed | Unpacking, links outside refused |
+| GitX registry | npm's own protocol | The registry's Ed25519 signature | As npm |
 
-Remote execution requires the system `git` binary. A named ref is resolved
-with `git ls-remote`; a peeled tag wins over a tag, branch, `HEAD`, or other
-matching ref. GitX then:
+npm tools can be laid out by three engines. They give the same files, and
+`gitx doctor --time-engines` measures which is fastest here. npm resolves for
+all of them, so the choice cannot change what runs.
 
-1. resolves the request to a commit;
-2. reuses a completed snapshot for that remote and commit when present;
-3. otherwise shallow-fetches the commit into a temporary cache directory;
-4. falls back to fetching the named ref when the server rejects direct commit
-   fetches, and rejects the fetch if that ref moved meanwhile;
-5. checks out detached `FETCH_HEAD` with global/system Git filters and hooks
-   disabled, verifies the resulting hash, removes `.git`, and atomically moves
-   the snapshot into place; and
-6. writes a `.complete` JSON marker beside it.
+When npm does not answer, a shared cache may stand in for it. Every file then
+needs npm's own signature, checked against keys that ship with GitX.
 
-Commit pins must be the full 40-character hash. Remote
-directories use a SHA-256 key so distinct transports cannot collide, and the
-final snapshot directory always uses the full 40-character commit hash.
+## Search
 
-The snapshot is *identity-pinned*, but it is not filesystem-immutable. GitX
-runs the entrypoint from the cached tree without making that tree read-only or
-creating a disposable work copy. A tool can therefore modify its own cached
-snapshot; this is a known boundary, not an isolation guarantee.
+`src/find` keeps an SQLite index with three layers: a list that ships with
+GitX, a list from a registry or Homebrew that is refreshed in the background
+once a day, and what live searches found. `question.rs` decides whether the
+words are a name, an author or a need. `rank.rs` scores how well the words fit,
+then prefers short, runnable and widely used tools. `known.rs` compares a name
+with popular ones to notice invented and lookalike names. `tools/index` builds
+the larger list, and `tools/bench/search` measures the ranking.
 
-### npm resolution
+`src/catalog*.rs` and `src/search.rs` are the older search over this computer,
+Git hosts and user catalogs. See [Catalogs](catalogs.md).
 
-The npm path resolves package metadata before choosing a backend. Exact
-versions can be reused from GitX's version-record cache. Omitted versions and
-dist-tags (including `latest`) are refreshed from the registry and recorded as
-mutable pointers to exact versions. Semver ranges are not implemented.
+## Registry
 
-Before it runs a package, GitX downloads the version's tarball into its
-verified tarball cache, checks it against the registry's sha512 integrity and
-reads the `package.json` inside it. The preflight then shows the scripts,
-bins and dependencies npm will actually use, not only the registry's copy of
-them. npm or pnpm installs that local file and its dependencies and runs it. A
-cached tarball with the right integrity needs no network. A version without a
-sha512 integrity is refused.
+`src/registry` is an npm registry with a website. It uses SQLite for accounts
+and releases, a folder or S3 storage for files, and Axum to answer.
 
-A `name@version#sha512-...` spec refuses a registry whose integrity for that
-version has changed, and installed npm tools record that form. `inspect`,
-`install` and `cache import` read metadata only and do not download the
-tarball. See [CDN cache design](cdn-cache.md#implemented-local-cache).
+- **npm cache** (`origin`, `lists`, `files`, `follow`): a package nobody asked
+  for before is fetched, checked against npm's signature and hash, stored, and
+  sent. A hundred people asking at once cause one request to npm. `follow`
+  reads npm's list of changes so saved lists stay right, and `fresh` uses a
+  saved list when npm is slow.
+- **Own packages** (`receive`, `pack`, `publish`, `release`, `names`, `ours`,
+  `trust`): uploads share a fixed amount of memory. An archive that npm, Bun and
+  GitX could read in different ways is refused. A release is stored before the
+  publisher hears it is done. Names, once used, are never given to someone
+  else, and a version can never have other contents. CI can publish with a
+  short-lived identity token instead of a saved one. Somebody without access
+  gets the same answer for a private name as for one nobody has.
+- **People** (`people`, `login`, `desk`, `audits`): accounts and teams, reports
+  and appeals, and signed audits.
 
-For an exact package, `npm.rs` also reads published `os`, `cpu`, and `engines`
-metadata. An OS or CPU mismatch is a deny-level compatibility result and stops
-execution. Engine requirements are shown but are not yet semver-checked against
-the installed runtime.
+[Hosting](../deploy/registry/README.md) has the running of it.
 
-## Manifest contract
+## What an agent sees
 
-Repo-native tools must provide `gitx.toml` at the source root. Schema `1` has
-four required fields:
+Every command can answer in JSON (`src/contract.rs`). A failure is a `Stop`
+with a reason, an exit code and the next command to try. The MCP server
+(`src/agent.rs`) starts the same program for each call, so both always behave
+the same. Approving needs a terminal or the local page. The page
+(`src/page`) listens on this computer only, on a random port, and needs the
+one-time key from the link.
 
-```toml
-schema = 1
-name = "repo-audit"
-runtime = "node"
-entry = "src/main.js"
-```
+## Boundaries
 
-`description`, `[permissions]`, and `[metadata]` are optional. Permission
-fields default to `false` or an empty list:
-
-```toml
-[permissions]
-network = true
-read = ["."]
-write = ["./reports"]
-env = ["GITHUB_TOKEN"]
-subprocess = false
-```
-
-The complete example is in [`examples/gitx.toml`](../examples/gitx.toml).
-Metadata values must be strings.
-
-Unknown schema-1 fields are rejected so permission or entrypoint typos do not
-silently weaken the preflight. Required text fields must be non-empty, and
-terminal control characters are rejected from values rendered in the preflight.
-
-The permission block is currently descriptive. It feeds inspection warnings,
-but GitX does not filter environment variables, block network or subprocesses,
-or enforce read/write paths. The child process inherits the caller's
-environment, standard streams, and working directory.
-
-Inspection, installation, and execution all resolve the manifest entrypoint
-canonically. `entry` may not be absolute or contain a parent-directory
-component, the final target must be a file, and symlink targets must remain
-inside the canonical tool root. This check protects source selection; it does
-not stop a concurrently modified local tree from changing after preflight.
-
-## Runtime execution
-
-Repo manifests currently dispatch as follows:
-
-| Manifest runtime | Executable |
-| --- | --- |
-| `node` | `node` |
-| `bun` | `bun` |
-| `deno` | `deno` |
-| `python` | first available of `python3`, `python` |
-| `shell` | `sh` |
-
-Arguments after `--` are appended after the entrypoint. Exit status and
-standard I/O pass through. Shell manifests trigger a warning. All five
-implemented runtimes, including `deno`, share the inspection allow-list.
-
-## Inspection and policy
-
-`gitx inspect` builds one serializable `InspectReport`. Its JSON fields are:
-
-```text
-schemaVersion, source, sourceType, resolvedRemote, requestedRef, resolvedCommit,
-package, packageVersion, manifestPath, manifestFound, toolName,
-entrypoint, runtime, permissions, permissionEnforcement, compatibility,
-warnings, riskLevel, policyDecision, requiresConfirmation
-```
-
-Local manifest errors fail inspection. Remote resolution failures are instead
-returned as warnings with unresolved fields, which lets inspection remain
-useful when a host is unavailable.
-
-Current policy is deliberately small:
-
-- named or missing Git refs, shell entrypoints, sensitive environment names,
-  broad writes, network, subprocesses, and unknown runtimes produce warnings;
-- npm inspection checks registry metadata for integrity, lifecycle scripts,
-  suspicious install commands, dependency count, native-looking names, and
-  exact-package OS and CPU constraints;
-- warnings normally require an interactive confirmation, or `--yes` in a
-  non-interactive session; and
-- npm deny-level script findings require the explicit `--allow-scripts`
-  override.
-
-`InspectReport` emits `allow` when there are no warnings, `ask` for reviewable
-warnings, and `deny` for deny-level npm lifecycle-script findings or an
-incompatible exact package. It reports
-`permissionEnforcement: "none"` so declarations cannot be mistaken for an OS
-sandbox. Its current decision schema is versioned as `schemaVersion: 1`;
-compatible additions still need an explicit stability policy before a public
-release.
-
-This is deterministic preflight analysis, not malware detection. The npm
-scanner has file-level input types, but current package execution supplies only
-registry metadata; tarball contents are not scanned.
-
-## Module boundaries
-
-| Module | Responsibility |
-| --- | --- |
-| `cli` | Clap command surface and request construction |
-| `source` | Source syntax and typed source representation |
-| `git` | Ref resolution and commit snapshot materialization |
-| `http` | Shared HTTP client policy, including connect and request timeouts |
-| `manifest` | Schema-1 TOML parsing and validation |
-| `inspect` | Human/JSON report rendering and manifest risk warnings |
-| `npm` | Registry search/resolution, package preflight, backend delegation |
-| `catalog` | Normalized candidate, host-platform, compatibility, and action data |
-| `catalog_local` | Bounded local package database and cached catalog adapters |
-| `catalog_config` | Explicit per-user file and command catalog definitions |
-| `catalog_providers` | Registry and forge adapters, Bun configuration selection, and AUR results |
-| `search` | Local-first discovery, bounded remote workers, stable ordering, selection, and JSON output |
-| `scanner` | Deterministic npm metadata/file findings |
-| `artifact` | npm SHA-512 verification and tarball import/download primitives |
-| `cache` | Cache paths, listing, removal, and external-cache import |
-| `run` / `prompt` | Repo execution and confirmation |
-| `install` | Pin records and generated command shims |
-| `selector` | Candidate rendering and selection parsing primitives |
-| `toolchain` | PATH and version detection |
-
-## Security boundary
-
-Implemented protections are source resolution to an exact Git commit or npm
-version, Git ref race detection, canonical entrypoint containment, npm SHA-512
-verification during tarball import, visible warnings, an explicit prompt, and
-shell-quoted discovery actions when provider data contains shell syntax.
-
-GitX does not currently provide a sandbox, enforce manifest permissions,
-verify commit signatures, consult vulnerability advisories at runtime, isolate
-the runtime, protect cached snapshots from writes, prevent all local-tree
-time-of-check/time-of-use changes, or prove that code is safe. Installed runtimes
-and delegated package managers remain inside the trusted computing base.
-
-## Future boundaries
-
-These are design directions, not implemented behavior:
-
-- execute npm packages from a GitX-owned materialized store;
-- run cached Git sources from disposable or read-only workspaces;
-- enforce manifest permissions with platform-specific isolation;
-- add signed policy and advisory inputs;
-- add remaining native platform catalogs and language registries with
-  provider-specific compatibility rules; and
-- optionally fetch verified public artifacts and scan reports from a CDN.
-
-The remaining package work is tracked in
-[Package execution](runner-compatibility.md#remaining-work). The CDN protocol
-and rollout order live only in [CDN cache design](cdn-cache.md#proposed-cdn).
+- A tool runs with your account's access. `--sandbox` limits it on Linux with
+  bubblewrap (`src/tool/sandbox.rs`): the system and tool folder read-only, the
+  current folder writable, no other environment variables. If any limit cannot
+  be applied, the tool does not start.
+- An approved tool can still download and run other code while it works.
+- Files are checked when a folder is built, not on every start. The folders are
+  read-only, but another program with your account can change that.
+- npm, Bun, pnpm, uv, Cargo, Go and Git are trusted to do their part.
+- A `gitx.toml` in a repository names the entry point and what the tool says it
+  needs. Those permissions are shown, not enforced. See the
+  [example](../examples/gitx.toml).

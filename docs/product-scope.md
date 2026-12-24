@@ -1,162 +1,65 @@
-# Product Scope
+# Product scope
 
-This document defines GitX's durable product contract: who it serves, which workflows belong in the product, and what users may and may not infer from its safety signals. For setup and current implementation limits, start with the [README](../README.md). For mechanics, see [Architecture](architecture.md) and [Package Execution](runner-compatibility.md).
+What GitX promises, who it is for and what it leaves alone. For how it works,
+see [Architecture](architecture.md).
 
-## Product definition
+## What it is
 
-GitX is a local-first command runner that resolves a tool to an exact source, explains what will execute, and preserves that identity through caching and execution.
+One place to find, check, run and manage developer tools from any ecosystem,
+with a registry of its own for public and private packages. It started as a
+safer `npx` for Git repositories. That still works, and is now one source among
+several.
 
-Its identity-defining wedge is **a safer NPX-style experience for Git repositories**. A developer should be able to run a repository tool with less ceremony than cloning and installing it manually, while seeing more trustworthy context than a conventional one-shot package prompt provides.
+It is built for coding agents that need a tool in the middle of a job, and for
+the people who own the computer and the decision.
 
-npm package search, execution, and installation are an in-scope extension. Search also gives users a local-first catalog view across device package state, cached platform metadata, configured Bun registries, major Git forges, and the AUR where it fits the host. A candidate must show both the adapter that found it and the concrete origin that supplied it. GitX should reuse its resolution, preflight, policy, and cache model rather than turn into another package manager.
+## What it promises
 
-## Problems and users
+1. **A name is never enough to run code.** GitX first turns it into exact
+   files: a version, every dependency and a hash for each.
+2. **A yes covers those files.** Not the name, not the next version. A later
+   version needs a new yes, or one that explicitly covers routine updates.
+3. **Looking runs nothing.** Search, inspect, plan and preview never start a
+   tool or its install scripts.
+4. **The same answer for everyone.** A person, a script, an agent over MCP and
+   the local page get the same facts. An agent cannot approve.
+5. **What worked keeps working.** An approved tool starts offline. An update
+   keeps the version before it. A failed install leaves the old one in place.
+6. **Claims are shown as claims.** A publisher's name or a description comes
+   from strangers, and GitX says how far each fact was checked.
+7. **Search finds by need,** and says so when a name does not exist instead of
+   offering the nearest spelling as if it were meant.
 
-GitX addresses three related problems:
+## The registry
 
-- **Weak trust signals for one-shot tools.** Conventional package prompts reveal little about the exact artifact, executable, lifecycle scripts, or requested access.
-- **Too much ceremony for repository tools.** Cloning, reading setup instructions, installing dependencies, and cleaning up is disproportionate for a disposable utility.
-- **No stable decision surface for agents.** Coding agents need structured facts that let them run, deny, or ask a person instead of blindly following shell instructions.
+- An npm file comes from the registry only when it has npm's hash and
+  signature. Once anyone has used it, it stays available while npm is down.
+- A name belongs to its owner for good. A published version never changes.
+- A private name comes from one source. A public package with the same name is
+  not even asked for.
+- Anything published can be exported in npm's own format, and the whole
+  registry can run on your own server.
 
-The initial users are developers running one-off tools, authors publishing small repository-native CLIs, teams using private utility repositories, and people delegating command execution to coding agents.
+## What it leaves alone
 
-## Product contract
+- **Your project's package manager.** GitX hands over to the one the lockfile
+  names, and never converts a lockfile for speed.
+- **Resolving and laying out packages.** npm, Bun, pnpm, uv, Cargo and Go do
+  that. GitX fixes what they are given and checks what comes out.
+- **Language versions.** mise, uv or your system installs Node and Python.
+- **Administrator rights.** System packages are handed to their own manager,
+  which asks for the password itself.
+- **Judging code.** GitX can show an audit and who signed it. It does not call
+  a tool safe.
+- **Containing a tool,** unless you ask for the sandbox where one works.
 
-### Resolve before execution
+It needs no account, no background service and no GitX server. Those are only
+for publishing and private packages.
 
-GitX must distinguish a requested name from the immutable identity it resolves to:
+## When goals conflict
 
-| Source | Requested identity | Execution identity |
-| --- | --- | --- |
-| Local directory | Filesystem path | Contents present at execution time |
-| Git named ref | Remote plus branch or tag | Full commit hash |
-| Git commit pin | Remote plus commit | Resolved full commit hash |
-| npm dist-tag | Package plus tag | Exact version plus published integrity, when available |
-| npm exact version | Package plus version | Exact version plus published integrity, when available |
-
-Mutable refs and dist-tags must be re-resolved and shown as mutable. A previous prompt, cache entry, or install must never silently convert a mutable name into a permanent trust decision. Semver ranges are not part of the current execution contract.
-
-Local paths are intentionally different: GitX can inspect their current manifest, but it cannot promise immutability for files the user may edit between inspection and execution.
-
-### Inspect before execution
-
-`gitx inspect <source>` must not execute source code. It should expose the facts available for a decision, including:
-
-- requested source and normalized source type;
-- resolved remote, ref, commit, package, and exact version when applicable;
-- manifest presence, tool name, runtime, and entry point;
-- declared permissions, their enforcement status, and requested environment variables;
-- exact package OS and CPU compatibility plus published runtime requirements when available;
-- concrete warnings, risk classification, policy decision, and whether confirmation is required.
-
-Human output should be concise. The target contract is a stable, machine-readable `--format json` decision surface for scripts and agents. The current decision schema is identified by `schemaVersion: 1` and reports `allow`, `ask`, or `deny`; compatible evolution rules still need to be frozen before release. A failed remote resolution may be reported as unresolved with a warning; it must not be presented as a successful verification. The npm execution preflight should additionally show published integrity metadata when it is available.
-
-### Make execution explicit
-
-Repository execution follows this sequence:
-
-```text
-parse source -> resolve immutable identity -> materialize/cache -> read manifest
-             -> show preflight -> apply confirmation policy -> execute entry point
-```
-
-`gitx run` must support local directories and Git sources, forward arguments after `--`, and provide `--preview` (or `-n`) to stop after preflight. Named Git refs may be convenient inputs, but the actual remote run must use the resolved commit snapshot.
-
-`gitx exec` applies the same shape to npm binaries: resolve metadata, choose an available backend, show the exact package and executable, apply scan and lifecycle-script policy, then delegate execution. `--yes` may skip an interactive confirmation, but it must not imply isolation or bypass a deny-level policy. Allowing lifecycle scripts requires a separate, explicit option.
-
-### Keep manifests small and reviewable
-
-Repository tools declare their interface in a root-level `gitx.toml`. Schema 1 requires:
-
-- `schema = 1`;
-- `name`;
-- `runtime`;
-- an `entry` intended to resolve to a file inside the tool directory.
-
-`description` and `[metadata]` are optional. `[permissions]` may declare `network`, `read`, `write`, `env`, and `subprocess`; omitted permissions default to false or empty. See the [example manifest](../examples/gitx.toml).
-
-Inspection, installation, and execution reject absolute paths and lexical `..` components, canonicalize the entrypoint, require a file, and reject symlink targets outside the canonical tool root. Local source files can still change after that check and before or during execution.
-
-Permission declarations are inputs to inspection and policy. They do not currently restrict the child process at the operating-system level.
-
-### Preserve immutable cache identities
-
-Git snapshots are keyed by remote and commit. Package records distinguish mutable dist-tag pointers from exact versions and integrity-addressed artifacts. Cache commands must make local state inspectable and removable.
-
-Verified cache import may copy matching artifacts from existing package-manager caches, but it must validate the expected integrity and leave the source cache untouched. Optional remote/CDN caches may accelerate public artifacts later; GitX's core workflows must remain local-first and usable without that service.
-
-### Make persistent installs traceable
-
-`gitx install` creates a user-level shim for a Git or npm source and records the pinned commit or exact package version. It does not add project dependencies or modify `package.json`. `gitx update <tool>` re-resolves that original source, prints a pin and metadata diff, and changes the record only by explicit user request. `gitx update <tool> --check` never writes. Invocation never updates a shim implicitly.
-
-## Safety boundary
-
-GitX can provide:
-
-- exact-source resolution and visible mutable-to-immutable transitions;
-- immutable cache keys and traceable installed shims;
-- manifest and registry-metadata inspection;
-- deterministic warnings and an agent-readable policy surface;
-- confirmation gates and conservative lifecycle-script defaults;
-- canonical repository-entrypoint containment at preflight time;
-- integrity verification for npm artifacts imported into GitX's artifact cache.
-
-GitX does not currently provide:
-
-- OS-enforced filesystem, network, environment, or subprocess isolation;
-- proof that a repository, package, maintainer, runtime, or dependency is trustworthy;
-- complete malware detection or a guarantee that an allowed tool is harmless;
-- full feature parity with every npm, Bun, pnpm, or Yarn runner;
-- protection from a compromised runtime or package-manager backend.
-
-The product must describe these limits plainly. Visibility is useful only when it is not marketed as containment.
-
-## In-scope workflows
-
-The first useful product includes:
-
-- inspecting local, Git, and npm sources without executing them;
-- resolving Git refs and caching commit-pinned snapshots;
-- running manifest-defined repository entry points;
-- producing versioned or explicitly frozen JSON for agent decisions;
-- searching managed tools, project bins, cached package records, local package-manager state, local APT and pacman metadata, Flatpak state, configured user snapshots, npm, a configured Bun registry, GitHub, GitLab, Codeberg, and the AUR on Arch Linux without executing a result;
-- running npm package binaries through a delegated backend;
-- listing, removing, clearing, and safely importing cache entries;
-- creating, listing, updating, and removing pinned user-level shims;
-- using existing Git authentication for private repositories where system Git supports it.
-
-## Out of scope
-
-These are not requirements for the first useful product:
-
-- replacing Git, npm, or package registries;
-- making a hosted registry or CDN mandatory;
-- perfect sandboxing or general-purpose malware analysis;
-- a GUI, mobile client, package marketplace, or distributed publishing network;
-- an organization-wide policy engine or enterprise administration plane;
-- automatic updates of pinned tools during invocation;
-- complete runtime, package-manager, or platform parity.
-
-Future work may add some of these, but it must not weaken exact resolution, local-first operation, or honest risk reporting.
-
-## Success criteria
-
-GitX has proved its initial value when:
-
-- a developer can inspect and run a compatible public repository tool in under 30 seconds after prerequisites are installed;
-- an exact Git commit or npm version identifies the same source on repeat use;
-- moving refs and dist-tags are visibly re-resolved instead of inheriting stale trust;
-- the preflight gives a person more decision-relevant information than a conventional install prompt;
-- once the policy contract is complete, an agent can use inspect JSON to allow, deny, or ask for confirmation without parsing prose;
-- private Git sources work through existing system Git authentication;
-- users can remove cached and installed state without hunting through implementation-specific directories.
-
-## Prioritization rules
-
-When a proposed feature conflicts with this contract, prefer:
-
-1. traceable source identity over shorthand convenience;
-2. an honest warning over unenforced security language;
-3. explicit user intent over silent install, update, or execution;
-4. local functionality over dependence on a hosted service;
-5. a narrow, predictable workflow over imitation of other runners.
+1. Exact files over a shorter command
+2. An honest limit over a reassuring word
+3. Asking a person over guessing
+4. Working locally over needing a server
+5. Doing few things predictably over copying every option of another tool

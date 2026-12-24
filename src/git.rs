@@ -2,18 +2,25 @@ use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     cache::{CachePaths, unix_now},
+    contract::{Stop, StopCode},
     error::{GitxError, Result},
     report,
     source::{RefSpec, Source},
+    tool::home::{io, open_lock},
     toolchain,
 };
+
+mod command;
+
+use command::{run_git, run_git_isolated};
 
 #[derive(Debug, Clone)]
 pub struct GitCheckout {
@@ -22,6 +29,68 @@ pub struct GitCheckout {
     pub commit: String,
     pub dir: PathBuf,
     pub cache_hit: bool,
+    /// clean-up leaves the snapshot alone until this is gone
+    _in_use: Arc<fs::File>,
+}
+
+/// Share a lock that clean-up needs for itself, and note when.
+pub(crate) fn hold(path: &Path) -> Result<fs::File> {
+    let file = open_lock(path)?;
+    file.lock_shared()
+        .and_then(|()| file.set_modified(SystemTime::now()))
+        .map_err(io(path, "locking"))?;
+    Ok(file)
+}
+
+pub(crate) fn lock_path(snapshot: &Path) -> PathBuf {
+    let commit = snapshot.file_name().unwrap_or_default().to_string_lossy();
+    snapshot.with_file_name(format!(".{commit}.use"))
+}
+
+/// Where the snapshot of a source fixed to a commit is, or would be.
+pub(crate) fn snapshot_path(paths: &CachePaths, source: &Source) -> Option<PathBuf> {
+    let Some(RefSpec::Commit(commit)) = source.reference() else {
+        return None;
+    };
+    let remote = paths.git_remote_dir(source.resolved_remote()?);
+    Some(remote.join(commit.to_ascii_lowercase()))
+}
+
+/// What is in a folder. A link is never followed, because it could lead to
+/// your own caches, and a folder that is not there is empty.
+pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(Vec::new());
+    }
+    fs::read_dir(dir)
+        .map_err(io(dir, "reading"))?
+        .collect::<std::io::Result<_>>()
+        .map_err(io(dir, "reading"))
+}
+
+pub(crate) fn snapshots(paths: &CachePaths) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for remote in entries(&paths.git_snapshots_dir())? {
+        for entry in entries(&remote.path())? {
+            found.extend(Some(entry.path()).filter(|path| is_snapshot(path)));
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn is_snapshot(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_commit_dir_name)
+}
+
+/// Its marker goes first, so half a snapshot never counts as one.
+pub(crate) fn remove_snapshot(snapshot: &Path) -> Result<()> {
+    let marker = snapshot.with_extension("complete");
+    if marker.exists() {
+        fs::remove_file(&marker).map_err(io(&marker, "removing"))?;
+    }
+    remove_dir(snapshot)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -115,8 +184,12 @@ fn resolve_ref(dir: &Path, remote: &str, name: &str) -> Result<ResolvedRef> {
         }
     };
 
-    let (refname, commit) = found
-        .ok_or_else(|| GitxError::Message(format!("remote {remote} has no ref named `{name}`")))?;
+    let (refname, commit) = found.ok_or_else(|| {
+        GitxError::from(Stop::new(
+            StopCode::NotFound,
+            format!("{remote} has no tag or branch called `{name}`"),
+        ))
+    })?;
     Ok(ResolvedRef { refname, commit })
 }
 
@@ -151,10 +224,11 @@ fn checkout_commit(
     }
 
     let remote_dir = paths.git_remote_dir(remote);
+    paths.ensure_managed_dir(&remote_dir)?;
+    let in_use = hold(&lock_path(&remote_dir.join(&commit)))?;
     let cache_hit = if snapshot_is_valid(&remote_dir, remote, &commit) {
         true
     } else {
-        paths.ensure_managed_dir(&remote_dir)?;
         let work = fetch_snapshot(
             &remote_dir,
             remote,
@@ -173,6 +247,7 @@ fn checkout_commit(
         dir: remote_dir.join(&commit),
         commit,
         cache_hit,
+        _in_use: Arc::new(in_use),
     })
 }
 
@@ -357,7 +432,7 @@ fn is_abandoned(name: &str, metadata: &fs::Metadata) -> bool {
 }
 
 /// A pid that has been reused only makes the sweep keep a directory longer.
-fn process_is_alive(pid: u32) -> bool {
+pub(crate) fn process_is_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
@@ -520,77 +595,6 @@ fn validate_ref_name(name: &str) -> Result<()> {
         return Err(GitxError::Message(format!("invalid git ref `{name}`")));
     }
     Ok(())
-}
-
-fn run_git(dir: &Path, args: &[&str], context: &str) -> Result<String> {
-    run_git_command(dir, args, context, None)
-}
-
-fn run_git_isolated(
-    dir: &Path,
-    args: &[&str],
-    context: &str,
-    empty_global_config: &Path,
-) -> Result<String> {
-    run_git_command(dir, args, context, Some(empty_global_config))
-}
-
-fn run_git_command(
-    dir: &Path,
-    args: &[&str],
-    context: &str,
-    empty_global_config: Option<&Path>,
-) -> Result<String> {
-    let mut command = toolchain::command("git")?;
-    command
-        .current_dir(dir)
-        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
-    if let Some(config) = empty_global_config {
-        command
-            .env("GIT_CONFIG_GLOBAL", config)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .env_remove("GIT_CONFIG_COUNT")
-            .env_remove("GIT_CONFIG_PARAMETERS");
-    }
-
-    let activity = report::activity(git_activity_label(args));
-    let output = command.output().map_err(|source| GitxError::Io {
-        context: format!("running git while {context}"),
-        source,
-    })?;
-    activity.finish_quietly();
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(GitxError::Git {
-            context: context.to_string(),
-            stderr: if stderr.is_empty() {
-                format!("exited with {}", output.status)
-            } else {
-                stderr
-            },
-        });
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
-fn git_activity_label(args: &[&str]) -> &'static str {
-    match args.first().copied() {
-        Some("ls-remote") => "Resolving remote Git ref",
-        Some("fetch") => "Fetching Git snapshot",
-        Some("checkout") => "Checking out Git snapshot",
-        Some("init") => "Preparing Git workspace",
-        _ => "Checking Git snapshot",
-    }
 }
 
 #[cfg(test)]

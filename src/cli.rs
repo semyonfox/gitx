@@ -1,30 +1,38 @@
-use std::path::PathBuf;
-
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 
+mod exec;
+mod review;
+mod search;
+mod share;
+mod tools;
+
+use exec::ExecCommand;
+use search::SearchCommand;
+
 use crate::{
-    cache,
+    cache, contract,
     display::{self, ColorMode},
     error::{GitxError, Result},
-    inspect, install,
-    npm::{self, PackageBackend, PackageRunRequest},
+    npm,
     report::{self, ProgressMode},
-    run::{self, RunRequest},
-    search::{self, SearchFormat, SearchRequest, SearchSource},
-    toolchain,
+    tool, toolchain,
 };
 
 #[derive(Debug, Parser)]
 #[command(name = "gitx")]
 #[command(version)]
 #[command(
-    about = "Run and inspect tools from Git repos and package sources with preflight risk visibility."
+    about = "Find, check and run developer tools from npm, PyPI and Git. You approve exact files once."
 )]
 #[command(
-    after_help = "Start here:\n  gitx inspect ./my-tool\n  gitx run github:owner/repo@v1.0.0 -- --tool-flag\n  gitx exec prettier@3.6.2 -- --check README.md\n  gitx search formatter --source npm,github --details 1\n  gitx search formatter --device\n\nSources: local directories (`./tool`), GitX and platform-local catalogs, GitHub/GitLab/Codeberg/Gitea/Forgejo repos, generic Git URLs, npm (`npm:package@version`), configured Bun registries, and the AUR catalog on Arch Linux.\nRun `gitx <command> --help` for command-specific examples and options."
+    after_help = "Start here:\n  gitx search \"pdf to markdown\"\n  gitx run npm:prettier -- --check README.md\n  gitx run pypi:ruff -- check .\n  gitx run github:owner/repo@v1.0.0\n  gitx install npm:prettier\n\nFor agents and scripts:\n  gitx plan run npm:prettier --json -- --check README.md\n  gitx apply p_0123456789abcdef\n  gitx capabilities\n\nExit codes: 10 needs a person's approval, 11 refused by a rule, 12 name not found or unclear, 13 cannot run here, 14 changed since the plan, or the plan is over a day old, 15 source unreachable, 16 wrong hash, 17 busy."
 )]
 pub struct Cli {
+    /// Answer with one JSON document on standard output and never ask a question. What a tool prints stays as it is.
+    #[arg(long, global = true)]
+    json: bool,
+
     /// Control ANSI colour in human-readable terminal output.
     #[arg(long, global = true, value_enum, default_value_t = ColorModeArg::Auto)]
     color: ColorModeArg,
@@ -57,275 +65,55 @@ enum ProgressModeArg {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Inspect a source without running it.
-    #[command(
-        after_help = "Examples:\n  gitx inspect ./my-tool\n  gitx inspect github:owner/repo@v1.0.0\n  gitx inspect npm:prettier@3.6.2 --format json"
-    )]
-    Inspect(InspectCommand),
+    #[command(flatten)]
+    Review(review::ReviewCommand),
 
-    /// Run a repo-defined command.
-    #[command(
-        after_help = "Examples:\n  gitx run ./my-tool -- --fix\n  gitx run github:owner/repo@v1.0.0 -- --check\n  gitx run ./my-tool --preview"
-    )]
-    Run(RunCommand),
+    #[command(flatten)]
+    Tools(tools::ToolCommand),
 
-    /// Run a package binary with GitX preflight checks.
+    #[command(flatten)]
+    Share(share::ShareCommand),
+
+    /// Run an npm command through the package manager, as older GitX did.
     #[command(
-        after_help = "Examples:\n  gitx exec prettier@3.6.2 -- --check README.md\n  gitx exec --package @angular/cli@20.0.0 --bin ng -- new app\n  gitx exec vite --preview"
+        after_help = "Examples:\n  gitx exec prettier@3.6.2 -- --check README.md\n  gitx exec --package @angular/cli@20.0.0 --bin ng -- new app\n  gitx exec vite --preview\n\n`gitx run npm:NAME` is the newer way. It remembers what you approved and starts faster."
     )]
     Exec(ExecCommand),
 
-    /// Search local tools, registries, Git hosts, and platform catalogs.
+    /// Find tools by what they do, by name or by author.
     #[command(
-        after_help = "Examples:\n  gitx search formatter --interactive\n  gitx search formatter --source cache --select 1\n  gitx search formatter --source bun,github --details 1\n  gitx search formatter --source device --details 1\n  gitx search formatter --device\n  gitx search formatter --catalog company-tools\n  gitx search formatter --source gitlab,codeberg --format json\n  gitx search formatter --offline --source installed,cache\n\nDefault sources include device state, npm, the configured Bun registry, GitHub, GitLab, Codeberg, and AUR on Arch Linux. `--source` may be repeated or comma-separated. `--source device` expands to strict on-device catalogs; `--device` is the strict local-only shortcut. `--catalog` runs an explicitly selected user catalog; `--device`, `--offline`, and `--source device` accept only file-backed catalog snapshots."
+        after_help = "Examples:\n  gitx search \"pdf to markdown\"\n  gitx search formatter --interactive\n  gitx search formatter --source npm,github --details 1\n  gitx search formatter --device\n  gitx search formatter --catalog company-tools\n  gitx search formatter --offline --source installed,cache\n\nSearch never runs anything."
     )]
     Search(SearchCommand),
-
-    /// Install a source as a persistent GitX-managed shim.
-    #[command(
-        after_help = "Examples:\n  gitx install prettier@3.6.2\n  gitx install github:owner/repo@v1.0.0 --as repo-tool --yes\n\nInstall shows a preflight first and asks before writing when it has warnings. Pass --yes to accept non-interactively. The shim then runs with --yes and never asks again. An npm shim pins the tarball's sha512 and refuses a registry that later serves other bytes. A Git shim trusts the cached snapshot to stay as it was fetched."
-    )]
-    Install(InstallCommand),
-
-    /// Re-resolve an installed tool and show its exact update diff.
-    #[command(
-        after_help = "Examples:\n  gitx update prettier\n  gitx update repo-tool --check\n  gitx update --all\n  gitx update --all --check\n\n`--check` resolves and compares without writing the install record or shim. `--all` re-resolves every installed tool and continues past individual failures. A changed pin shows a preflight and asks before writing when it has warnings; pass --yes to accept non-interactively."
-    )]
-    Update(UpdateCommand),
-
-    /// List persistent GitX-managed shims.
-    List,
-
-    /// Remove a persistent GitX-managed shim.
-    Remove(RemoveCommand),
 
     /// Manage the GitX local cache.
     Cache(CacheCommand),
 
+    /// Serve GitX to an agent over MCP, on standard input and output.
+    #[command(
+        after_help = "Add it to an agent:\n  claude mcp add gitx -- gitx mcp\n  codex mcp add gitx -- gitx mcp\n\nIt offers the same commands with the same answers. It cannot approve anything."
+    )]
+    Mcp,
+
+    /// Open your tools, approvals and settings in a browser, on this computer only.
+    Page {
+        /// Print the link and leave opening it to you.
+        #[arg(long)]
+        no_browser: bool,
+    },
+
     /// Check the local runtimes GitX can use.
-    Doctor,
+    Doctor {
+        /// Time npm, Bun and pnpm on made-up packages, then use the fastest.
+        #[arg(long)]
+        time_engines: bool,
+    },
 
     /// Generate a shell completion script to standard output.
     #[command(
         after_help = "Examples:\n  gitx completion bash > ~/.local/share/bash-completion/completions/gitx\n  gitx completion zsh > ~/.zfunc/_gitx"
     )]
     Completion(CompletionCommand),
-}
-
-#[derive(Debug, Args)]
-struct InspectCommand {
-    /// Source to inspect, such as github:owner/repo@main or ./local-tool.
-    source: String,
-
-    /// Output format for people (`text`) or scripts (`json`).
-    #[arg(long, value_enum, default_value_t = InspectFormat::Text)]
-    format: InspectFormat,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum InspectFormat {
-    Text,
-    Json,
-}
-
-#[derive(Debug, Args)]
-struct RunCommand {
-    /// Source to run.
-    source: String,
-
-    /// Run without an interactive confirmation prompt.
-    #[arg(short = 'y', long)]
-    yes: bool,
-
-    /// Resolve and show the preflight card without executing.
-    #[arg(short = 'n', long)]
-    preview: bool,
-
-    /// Arguments forwarded to the tool after `--`.
-    #[arg(last = true)]
-    args: Vec<String>,
-}
-
-#[derive(Debug, Args)]
-struct SearchCommand {
-    /// Search query.
-    query: String,
-
-    /// Mark the strongest matching result as a suggestion; it never executes a tool.
-    #[arg(long)]
-    recommend: bool,
-
-    /// Maximum number of results to show (1-20).
-    #[arg(short = 'n', long, default_value_t = 10, value_parser = parse_search_limit)]
-    limit: usize,
-
-    /// Sources to search; repeat this option or separate sources with commas.
-    #[arg(
-        long = "source",
-        value_enum,
-        value_delimiter = ',',
-        value_name = "SOURCE"
-    )]
-    sources: Vec<SearchSourceArg>,
-
-    /// Project directory whose node_modules/.bin directory should be searched.
-    #[arg(long, default_value = ".", value_name = "DIR")]
-    project: PathBuf,
-
-    /// Select one or more displayed results and print their next commands.
-    #[arg(
-        long,
-        value_name = "SELECTION",
-        conflicts_with_all = ["interactive", "details"]
-    )]
-    select: Option<String>,
-
-    /// Prompt to select displayed results; never executes a selected tool.
-    #[arg(long, conflicts_with_all = ["select", "details"])]
-    interactive: bool,
-
-    /// Show full metadata for one numbered result; JSON output already includes every field.
-    #[arg(
-        long,
-        value_name = "RESULT",
-        conflicts_with_all = ["select", "interactive"]
-    )]
-    details: Option<String>,
-
-    /// Do not contact registry, Git-host, or AUR providers.
-    #[arg(long)]
-    offline: bool,
-
-    /// Use only on-device GitX state and available local package databases or caches.
-    #[arg(long, visible_alias = "device-only", conflicts_with = "sources")]
-    device: bool,
-
-    /// User catalog id from ~/.config/gitx/catalogs.toml; repeat or comma-separate ids.
-    #[arg(long = "catalog", value_delimiter = ',', value_name = "ID")]
-    catalogs: Vec<String>,
-
-    /// Output format for people (`text`) or scripts (`json`).
-    #[arg(long, value_enum, default_value_t = SearchFormatArg::Text)]
-    format: SearchFormatArg,
-}
-
-fn parse_search_limit(input: &str) -> std::result::Result<usize, String> {
-    let limit = input
-        .parse::<usize>()
-        .map_err(|_| "limit must be a whole number from 1 to 20".to_string())?;
-
-    if (1..=20).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err("limit must be a whole number from 1 to 20".to_string())
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum SearchSourceArg {
-    All,
-    Device,
-    Npm,
-    Bun,
-    Github,
-    Gitlab,
-    Codeberg,
-    Aur,
-    Installed,
-    Cache,
-    Project,
-    System,
-    Apt,
-    Pacman,
-    Flatpak,
-    Snap,
-    Cargo,
-    Python,
-    NpmGlobal,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum SearchFormatArg {
-    Text,
-    Json,
-}
-
-#[derive(Debug, Args)]
-struct ExecCommand {
-    /// Package to run, or a binary name when --package is supplied.
-    target: Option<String>,
-
-    /// Repeatable package to make available when the binary differs from the package name.
-    #[arg(short = 'p', long = "package", value_name = "PACKAGE")]
-    packages: Vec<String>,
-
-    /// Explicit binary name; use with one or more --package options.
-    #[arg(long, value_name = "BIN", conflicts_with = "target")]
-    bin: Option<String>,
-
-    /// Package manager backend used after GitX preflight checks.
-    #[arg(long, default_value = "auto")]
-    backend: Backend,
-
-    /// Arguments forwarded to the package binary after `--`.
-    #[arg(last = true)]
-    args: Vec<String>,
-
-    /// Run without an interactive confirmation prompt.
-    #[arg(short = 'y', long)]
-    yes: bool,
-
-    /// Run install lifecycle scripts. Without it they are skipped, and a
-    /// package with its own is refused.
-    #[arg(long)]
-    allow_scripts: bool,
-
-    /// Override deny-level findings in install lifecycle scripts.
-    #[arg(long, requires = "allow_scripts")]
-    allow_dangerous_scripts: bool,
-
-    /// Resolve and show the preflight card without executing.
-    #[arg(short = 'n', long)]
-    preview: bool,
-}
-
-#[derive(Debug, Args)]
-struct InstallCommand {
-    /// Source to install.
-    source: String,
-
-    /// Name of the generated shim; defaults to the tool or binary name.
-    #[arg(long = "as", value_name = "NAME")]
-    name: Option<String>,
-
-    /// Install without an interactive confirmation prompt.
-    #[arg(short = 'y', long)]
-    yes: bool,
-}
-
-#[derive(Debug, Args)]
-struct UpdateCommand {
-    /// Name of the installed tool to update.
-    #[arg(required_unless_present = "all", group = "target")]
-    tool: Option<String>,
-
-    /// Update every installed tool, continuing past individual failures.
-    #[arg(long, group = "target")]
-    all: bool,
-
-    /// Resolve and show the update diff without changing the installed tool.
-    #[arg(long)]
-    check: bool,
-
-    /// Apply a changed pin without an interactive confirmation prompt.
-    #[arg(short = 'y', long)]
-    yes: bool,
-}
-
-#[derive(Debug, Args)]
-struct RemoveCommand {
-    /// Installed tool name to remove.
-    tool: String,
 }
 
 #[derive(Debug, Args)]
@@ -349,6 +137,13 @@ enum CacheSubcommand {
     /// Clear the local cache.
     Clear,
 
+    /// Remove what no installed tool needs.
+    Prune {
+        /// Show what would go, and remove nothing.
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+
     /// Remove one cached artifact.
     Remove {
         /// Commit, package, or tool cache key to remove.
@@ -367,14 +162,6 @@ enum CacheSubcommand {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum Backend {
-    Auto,
-    Bun,
-    Npm,
-    Pnpm,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
 enum CacheImportSource {
     Auto,
     All,
@@ -384,7 +171,8 @@ enum CacheImportSource {
 }
 
 pub fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| usage_error(&error));
+    contract::set_json(cli.json);
     display::set_color_mode(cli.color.into());
     report::set_verbosity(cli.verbose);
     report::set_progress_mode(cli.progress.into());
@@ -417,116 +205,58 @@ impl From<ColorModeArg> for ColorMode {
     }
 }
 
+/// A program that asked for JSON also gets its typing mistakes that way.
+fn usage_error(error: &clap::Error) -> ! {
+    let wants_json = std::env::args()
+        .take_while(|argument| argument != "--")
+        .any(|argument| argument == "--json");
+    if !error.use_stderr() || !wants_json {
+        error.exit();
+    }
+    let document = serde_json::json!({
+        "schema": "gitx.error/1",
+        "ended_by": "gitx",
+        "code": 2,
+        "reason": "usage",
+        "message": error.to_string().trim(),
+    });
+    let _ = display::outln!("{document:#}");
+    std::process::exit(2)
+}
+
 fn execute(cli: Cli) -> Result<Option<String>> {
     let Some(command) = cli.command else {
         return Ok(Some(Cli::command().render_help().to_string()));
     };
 
     match command {
-        Command::Inspect(command) => {
-            report::step(format!("Inspecting {}", command.source));
-            inspect::inspect_source(&command.source, command.format == InspectFormat::Json)
-                .map(Some)
-        }
-        Command::Run(command) => {
-            report::step(format!("Preparing {} for execution", command.source));
-            run::run_source(RunRequest {
-                source: command.source,
-                args: command.args,
-                yes: command.yes,
-                preview: command.preview,
-            })?;
-            Ok(None)
-        }
-        Command::Exec(command) => {
-            let ExecCommand {
-                target,
-                packages,
-                bin,
-                args,
-                backend,
-                yes,
-                allow_scripts,
-                allow_dangerous_scripts,
-                preview,
-            } = command;
-            if bin.is_some() && packages.is_empty() {
-                return Err(GitxError::Message(
-                    "--bin requires at least one --package option".to_string(),
-                ));
-            }
-            let target = target.or(bin).ok_or_else(|| {
-                GitxError::Message(
-                    "gitx exec requires a package target, or --bin together with --package"
-                        .to_string(),
-                )
-            })?;
-            report::step(format!("Preparing package command {target}"));
-            npm::run_package(PackageRunRequest {
-                target,
-                packages,
-                args,
-                backend: backend.into(),
-                yes,
-                allow_scripts,
-                allow_dangerous_scripts,
-                preview,
-            })?;
-            Ok(None)
-        }
-        Command::Search(command) => {
-            report::step(format!("Searching for {}", command.query));
-            search::search(SearchRequest {
-                query: command.query,
-                sources: command.sources.into_iter().map(Into::into).collect(),
-                project: command.project,
-                limit: command.limit,
-                recommend: command.recommend,
-                select: command.select,
-                interactive: command.interactive,
-                details: command.details,
-                offline: command.offline,
-                device_only: command.device,
-                catalogs: command.catalogs,
-                format: command.format.into(),
-            })
-            .map(Some)
-        }
-        Command::Install(command) => {
-            report::step(format!(
-                "Preparing {} for managed installation",
-                command.source
-            ));
-            install::install(&command.source, command.name.as_deref(), command.yes).map(Some)
-        }
-        Command::Update(command) => {
-            if command.all {
-                report::step("Resolving updates for every installed tool");
-                install::update_all(command.check, command.yes).map(|_| None)
-            } else {
-                let tool = command
-                    .tool
-                    .as_deref()
-                    .expect("clap enforces tool or --all");
-                report::step(format!("Resolving update for {tool}"));
-                install::update(tool, command.check, command.yes).map(Some)
-            }
-        }
-        Command::List => {
-            report::step("Reading managed installs");
-            install::list().map(Some)
-        }
-        Command::Remove(command) => {
-            report::step(format!("Removing managed install {}", command.tool));
-            install::remove(&command.tool).map(Some)
-        }
+        Command::Review(command) => command.execute().map(Some),
+        Command::Tools(command) => command.execute(),
+        Command::Share(command) => command.execute(),
+        Command::Exec(command) => command.execute().map(|()| None),
+        Command::Search(command) => command.execute().map(Some),
         Command::Cache(command) => {
             report::step("Reading GitX cache");
-            run_cache(command).map(Some)
+            match command.command {
+                CacheSubcommand::Prune { dry_run } => tool::prune(dry_run),
+                other => run_cache(other).and_then(contract::say),
+            }
+            .map(Some)
         }
-        Command::Doctor => {
+        Command::Page { no_browser } => crate::page::serve(no_browser).map(|()| None),
+        Command::Mcp => crate::agent::serve().map(|()| None),
+        Command::Doctor { time_engines: true } => tool::npm::timing::measure().map(Some),
+        Command::Doctor { .. } => {
             report::step("Checking available runtimes");
-            Ok(Some(toolchain::render_doctor()))
+            let found: Vec<_> = toolchain::detect_all()
+                .into_iter()
+                .map(|tool| serde_json::json!({"name": tool.name, "version": tool.version}))
+                .collect();
+            contract::answer(
+                &serde_json::json!({"schema": "gitx.doctor/1", "programs": found}),
+                toolchain::render_doctor,
+            )
+            .map(Some)
         }
         Command::Completion(command) => {
             let mut cli = Cli::command();
@@ -539,10 +269,11 @@ fn execute(cli: Cli) -> Result<Option<String>> {
     }
 }
 
-fn run_cache(command: CacheCommand) -> Result<String> {
-    match command.command {
+fn run_cache(command: CacheSubcommand) -> Result<String> {
+    match command {
         CacheSubcommand::List => cache::list_cache(),
         CacheSubcommand::Clear => cache::clear_cache(),
+        CacheSubcommand::Prune { dry_run } => tool::prune(dry_run),
         CacheSubcommand::Remove { key } => cache::remove_cache_key(&key),
         CacheSubcommand::Import { package, from } => {
             let inspection = npm::inspect_package_spec(&package)?;
@@ -560,52 +291,6 @@ fn run_cache(command: CacheCommand) -> Result<String> {
                 sources: from.sources(),
                 stop_after_first_import: from.stop_after_first_import(),
             })
-        }
-    }
-}
-
-impl From<Backend> for PackageBackend {
-    fn from(value: Backend) -> Self {
-        match value {
-            Backend::Auto => PackageBackend::Auto,
-            Backend::Bun => PackageBackend::Bun,
-            Backend::Npm => PackageBackend::Npm,
-            Backend::Pnpm => PackageBackend::Pnpm,
-        }
-    }
-}
-
-impl From<SearchSourceArg> for SearchSource {
-    fn from(value: SearchSourceArg) -> Self {
-        match value {
-            SearchSourceArg::All => SearchSource::All,
-            SearchSourceArg::Device => SearchSource::Device,
-            SearchSourceArg::Npm => SearchSource::Npm,
-            SearchSourceArg::Bun => SearchSource::Bun,
-            SearchSourceArg::Github => SearchSource::Github,
-            SearchSourceArg::Gitlab => SearchSource::Gitlab,
-            SearchSourceArg::Codeberg => SearchSource::Codeberg,
-            SearchSourceArg::Aur => SearchSource::Aur,
-            SearchSourceArg::Installed => SearchSource::Installed,
-            SearchSourceArg::Cache => SearchSource::Cache,
-            SearchSourceArg::Project => SearchSource::Project,
-            SearchSourceArg::System => SearchSource::System,
-            SearchSourceArg::Apt => SearchSource::Apt,
-            SearchSourceArg::Pacman => SearchSource::Pacman,
-            SearchSourceArg::Flatpak => SearchSource::Flatpak,
-            SearchSourceArg::Snap => SearchSource::Snap,
-            SearchSourceArg::Cargo => SearchSource::Cargo,
-            SearchSourceArg::Python => SearchSource::Python,
-            SearchSourceArg::NpmGlobal => SearchSource::NpmGlobal,
-        }
-    }
-}
-
-impl From<SearchFormatArg> for SearchFormat {
-    fn from(value: SearchFormatArg) -> Self {
-        match value {
-            SearchFormatArg::Text => SearchFormat::Text,
-            SearchFormatArg::Json => SearchFormat::Json,
         }
     }
 }

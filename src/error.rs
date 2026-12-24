@@ -23,7 +23,9 @@ pub enum GitxError {
     #[error("unsupported source `{0}`")]
     UnsupportedSource(String),
 
-    #[error("manifest not found at {path}")]
+    #[error(
+        "there is no {path}. It needs four lines to start with: schema = 1, name = \"my-tool\", runtime = \"node\" and entry = \"main.js\""
+    )]
     ManifestMissing { path: PathBuf },
 
     #[error("failed to read manifest at {path}: {source}")]
@@ -85,6 +87,9 @@ pub enum GitxError {
 
     #[error("{0} is not implemented yet")]
     NotImplemented(&'static str),
+
+    #[error("{}", .0.message)]
+    Stop(Box<crate::contract::Stop>),
 
     #[error("{0}")]
     Message(String),

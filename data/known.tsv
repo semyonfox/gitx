@@ -1,0 +1,151 @@
+# what a package page often does not say. shown as a note, and never used to block
+# retired	name	what people moved to	why
+retired	request	got undici axios	no longer maintained since 2020
+retired	tslint	eslint @biomejs/biome oxlint	TypeScript linting moved to ESLint
+retired	istanbul	nyc c8	replaced by nyc from the same authors
+retired	youtube-dl	yt-dlp	releases stopped, yt-dlp carries it on
+retired	vtop	btop bottom htop	no longer maintained
+retired	the_platinum_searcher	ripgrep the_silver_searcher ugrep	no longer maintained
+retired	node-sass	sass	replaced by Dart Sass
+retired	bower	npm yarn pnpm	its authors suggest npm and Yarn
+retired	left-pad	pad-left	padStart is part of JavaScript now
+retired	phantomjs	playwright puppeteer	development stopped in 2018
+retired	phantomjs-prebuilt	playwright puppeteer	development stopped in 2018
+retired	protractor	playwright cypress webdriverio	ended in 2023
+retired	moment	date-fns dayjs luxon	in maintenance only, by its authors' choice
+retired	create-react-app	vite next	its authors suggest a framework or Vite
+retired	react-scripts	vite next	its authors suggest a framework or Vite
+retired	gulp-util	fancy-log plugin-error	retired by its authors
+retired	eslint-loader	eslint-webpack-plugin	replaced by a plugin
+retired	babel-eslint	@babel/eslint-parser	renamed
+retired	babel-cli	@babel/cli	renamed
+retired	coffee-script	coffeescript	renamed
+retired	jade	pug	renamed
+retired	standard-version	release-please semantic-release commit-and-tag-version	its authors suggest release-please
+retired	vue-cli	create-vue vite	in maintenance only
+retired	@vue/cli	create-vue vite	in maintenance only
+retired	snowpack	vite	its authors suggest Vite
+retired	rome	@biomejs/biome	continued as Biome
+retired	exa	eza	eza carries it on
+retired	docker-machine	colima lima	ended by Docker
+retired	boot2docker	colima docker	replaced by Docker's own app
+retired	kubeval	kubeconform	its authors suggest kubeconform
+retired	hub	gh	replaced by GitHub's own tool
+retired	nose	pytest	stopped in 2015
+retired	nose2	pytest	its authors suggest pytest
+retired	pep8	pycodestyle ruff	renamed to pycodestyle
+retired	sklearn	scikit-learn	the real name is scikit-learn
+retired	pil	pillow	pillow carries it on
+retired	pycrypto	pycryptodome cryptography	unsafe and unmaintained
+retired	pipsi	pipx uv	pipx took its place
+retired	mysql-python	mysqlclient pymysql	Python 2 only
+retired	raven	sentry-sdk	replaced by sentry-sdk
+retired	cargo-add	cargo	part of Cargo now
+retired	cargo-vendor	cargo	part of Cargo now
+retired	rls	rust-analyzer	replaced by rust-analyzer
+retired	racer	rust-analyzer	replaced by rust-analyzer
+retired	xsv	qsv xan	archived, qsv carries it on
+retired	dep	go	part of Go now
+retired	godep	go	Go modules took its place
+retired	golint	staticcheck golangci-lint revive	frozen by its authors
+retired	gometalinter	golangci-lint	its authors suggest golangci-lint
+retired	packr	statik	embedding is part of Go now
+retired	terraforming	terraformer	no longer maintained
+retired	atom	zed neovim	ended by GitHub
+retired	neofetch	fastfetch	archived
+retired	mongo	mongosh	replaced by mongosh
+retired	heroku-toolbelt	heroku	renamed
+retired	awless	awscli	no longer maintained
+# instead	the usual command	other tools for the same job
+instead	find	fd
+instead	grep	ripgrep ugrep
+instead	cat	bat
+instead	ls	eza lsd
+instead	cd	zoxide autojump
+instead	du	dust ncdu gdu dua
+instead	df	duf
+instead	top	btop htop bottom
+instead	ps	procs
+instead	diff	difftastic git-delta
+instead	sed	sd
+instead	curl	httpie xh curlie
+instead	man	tldr tealdeer
+instead	ping	gping
+instead	dig	dog doggo
+instead	time	hyperfine
+instead	cut	choose
+instead	make	just go-task
+instead	cron	supercronic
+instead	watch	viddy hwatch
+instead	xxd	hexyl
+instead	npm	pnpm bun yarn
+instead	pip	uv
+instead	virtualenv	uv
+instead	nvm	fnm volta mise
+instead	tmux	zellij
+instead	vim	neovim helix
+instead	docker	podman
+instead	jq	jaq gojq fx
+# same	words that mean the same thing here
+same	compress optimise optimize minify shrink reduce smaller squeeze optimizer optimiser
+same	image picture photo png jpeg jpg
+same	convert converter transform turn conversion export
+same	format formatter beautify beautifier prettify pretty reformat
+same	lint linter check checker validate validator
+same	serve server serving
+same	view viewer browse browser explore explorer pager navigate display
+same	find search finder detect discover locate
+same	secret secrets credential credentials token password
+same	record recorder capture recording
+same	benchmark benchmarking bench
+same	generate generator generation scaffold create
+same	terminal tui console cli shell ncurses
+same	directory directories folder folders
+same	kubernetes k8s kubectl kube
+same	vulnerability vulnerabilities cve advisories insecure
+same	audit scan scanner auditing
+same	manage manager management
+same	upgrade update bump updater
+same	transcribe transcription speech whisper
+same	audio sound music speech
+same	colour colours color colors colored coloured
+same	highlight highlighting syntax
+same	replace replacement substitute alternative
+same	jump jumper navigate smarter
+same	interactive interactively tui
+same	bundle bundler packer
+same	encrypt encryption decrypt
+same	spell spelling spellcheck spellchecker typo typos misspelled
+same	dependency dependencies package packages
+same	monitor monitoring watch
+same	delete remove clean cleanup
+same	resize scale crop
+same	extract parse parser
+same	translate translation
+same	documentation docs doc
+same	diagram diagrams chart graph
+same	merge combine join concatenate
+same	split divide
+same	deploy deployment release
+same	database db
+same	fast faster quick speed
+same	repository repo repositories
+same	changelog changelogs
+same	screenshot screenshots
+same	download downloader fetch
+same	mock fake stub
+same	http https web
+same	commit commits
+same	test tests testing tester
+same	debug debugger debugging
+same	profile profiler profiling flamegraph
+same	log logs logging
+same	sync synchronise synchronize mirror
+same	backup backups snapshot
+same	task tasks job jobs
+same	run runner execute
+same	load stress
+same	container containers docker oci
+same	duplicate duplicates dedupe
+same	rename renamer
+same	unused dead unnecessary
