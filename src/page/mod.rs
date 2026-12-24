@@ -264,8 +264,8 @@ async fn act(State(page): State<Arc<Page>>, Form(form): Form<Act>) -> Redirect {
     if let Ok(mut last) = page.message.lock() {
         *last = Some((section, message.0, message.1));
     }
-    // the keyboard goes on from the section named here
-    Redirect::to(&format!("/{}/#{section}", page.secret))
+    // the keyboard and a screen reader go on from the answer
+    Redirect::to(&format!("/{}/#answer", page.secret))
 }
 
 fn perform(act: &Act) -> Result<String> {
