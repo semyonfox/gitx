@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use aws_lc_rs::{digest, hmac};
-use axum::body::Body;
+use axum::body::{Body, Bytes};
+use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
@@ -11,7 +12,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     error::{GitxError, Result},
     time,
-    tool::home,
+    tool::{Hasher, home},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,10 +139,8 @@ impl Files {
                 match tokio::fs::File::open(&path).await {
                     Ok(file) => {
                         let size = file.metadata().await.ok().map(|metadata| metadata.len());
-                        Ok(Some((
-                            Body::from_stream(ReaderStream::with_capacity(file, 256 * 1024)),
-                            size,
-                        )))
+                        let pieces = ReaderStream::with_capacity(file, 256 * 1024);
+                        Ok(Some((proven(digest, pieces)?, size)))
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                     Err(error) => Err(home::io(&path, "opening")(error)),
@@ -155,7 +154,7 @@ impl Files {
                 }
                 let answer = answer.error_for_status().map_err(bucket_error)?;
                 let size = answer.content_length();
-                Ok(Some((Body::from_stream(answer.bytes_stream()), size)))
+                Ok(Some((proven(digest, answer.bytes_stream())?, size)))
             }
         }
     }
@@ -250,6 +249,51 @@ impl Files {
                 ),
             )
     }
+}
+
+/// The file as it is read, with the last piece held back until the whole of it
+/// matches its hash. Otherwise the answer breaks off, so no client takes it for
+/// complete and no cache in front keeps it.
+fn proven<E>(
+    digest: &str,
+    pieces: impl Stream<Item = std::result::Result<Bytes, E>> + Send + 'static,
+) -> Result<Body>
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
+{
+    struct Reading<S> {
+        pieces: S,
+        hasher: Option<Hasher>,
+        held: Option<Bytes>,
+        digest: String,
+    }
+    let start = Reading {
+        pieces: Box::pin(pieces),
+        hasher: Some(Hasher::for_digest(digest)?),
+        held: None,
+        digest: digest.to_string(),
+    };
+    Ok(Body::from_stream(futures_util::stream::try_unfold(
+        start,
+        async |mut now| {
+            while let Some(hasher) = &mut now.hasher {
+                if let Some(piece) = now.pieces.next().await {
+                    let piece = piece.map_err(std::io::Error::other)?;
+                    hasher.update(&piece);
+                    if let Some(ready) = now.held.replace(piece) {
+                        return Ok(Some((ready, now)));
+                    }
+                } else if now.hasher.take().map(Hasher::finish).as_ref() != Some(&now.digest) {
+                    eprintln!(
+                        "a stored file no longer matches its hash, {}. Run gitx registry check",
+                        now.digest
+                    );
+                    return Err(std::io::Error::other("the stored file is damaged"));
+                }
+            }
+            Ok(now.held.take().map(|last| (last, now)))
+        },
+    )))
 }
 
 fn hex(bytes: &[u8]) -> String {

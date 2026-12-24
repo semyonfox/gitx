@@ -322,6 +322,30 @@ fn uv() -> Result<Command> {
     Ok(command)
 }
 
+/// Older ones could unpack other files from a wheel than the ones we list
+/// (CVE-2025-54368).
+fn uv_is_recent() -> Result<()> {
+    let output = uv()?
+        .arg("--version")
+        .output()
+        .map_err(home::io(Path::new("uv"), "running"))?;
+    let shown = String::from_utf8_lossy(&output.stdout);
+    let version = shown.split_whitespace().nth(1).unwrap_or_default();
+    let oldest = semver::Version::new(0, 8, 6);
+    if semver::Version::parse(version).is_ok_and(|version| version >= oldest) {
+        return Ok(());
+    }
+    Err(Stop::new(
+        StopCode::CannotRunHere,
+        format!(
+            "Python tools need uv {oldest} or newer, and this is `{}`",
+            shown.trim()
+        ),
+    )
+    .next("uv self update")
+    .into())
+}
+
 /// Pythons already here, the default first.
 fn pythons() -> Result<Vec<Python>> {
     let find = |wanted: Option<&str>| -> Result<Option<Python>> {
@@ -502,6 +526,7 @@ pub fn prepare(
         }
         paths.push(to);
     }
+    uv_is_recent()?;
     let environment = root.join("venv");
     let mut create = uv()?;
     create

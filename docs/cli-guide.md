@@ -19,10 +19,10 @@ A tool's name starts with where it comes from.
 | `brew:jq`, `apt:jq`, `dnf:jq`, `pacman:jq`, `winget:jqlang.jq` | A system package | That package manager |
 | `./folder` | A folder of yours with a `gitx.toml` | What the tool is written in |
 
-Without a version you get the newest one that is at least a day old. Many bad
-releases are found and removed within hours, so waiting avoids them. Add
-`@latest` or a version to skip the wait, or change it with
-`gitx rules set wait-hours 0`.
+Without a version you get the newest one that is at least a day old. Hijacked
+releases of popular packages are often removed within a day, so waiting avoids
+many of them. It does not catch every bad release. Add `@latest` or a version
+to skip the wait, or change it with `gitx rules set wait-hours 0`.
 
 ## Find a tool
 

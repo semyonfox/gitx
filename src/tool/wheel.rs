@@ -181,7 +181,11 @@ pub fn read(path: &Path) -> Result<WheelInfo> {
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|error| bad(format!("is not a wheel: {error}")))?;
     let mut info = WheelInfo::default();
-    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+    let names = archive
+        .file_names()
+        .map(|name| name.map(|name| name.to_string()))
+        .collect::<std::result::Result<Vec<String>, _>>()
+        .map_err(|error| bad(format!("is damaged: {error}")))?;
     for name in names {
         if [".so", ".pyd", ".dylib", ".dll"]
             .iter()

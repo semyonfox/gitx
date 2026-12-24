@@ -286,7 +286,26 @@ fn the_cache_keeps_npm_files_and_refuses_swapped_ones() {
     let url = served.url.clone();
     drop(served);
     let restored = serve(&copy, &url, String::new());
-    assert_eq!(restored.status("/holler/-/holler-1.0.0.tgz"), 200);
+    let file = || {
+        let address = format!("{}/holler/-/holler-1.0.0.tgz", restored.url);
+        reqwest::blocking::get(address).and_then(|answer| answer.bytes())
+    };
+    let mut body = file().unwrap().to_vec();
+
+    // damage on the disk never arrives as a complete download
+    let mut folder = copy.join("files/sha512");
+    while folder.is_dir() {
+        folder = std::fs::read_dir(&folder)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+    }
+    body[20] ^= 1;
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::write(&folder, body).unwrap();
+    assert!(file().is_err());
 }
 
 #[test]

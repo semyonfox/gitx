@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::error::{GitxError, Result};
 
@@ -21,26 +21,30 @@ pub fn failed(error: rusqlite::Error) -> GitxError {
     GitxError::Message(format!("the registry's database: {error}"))
 }
 
+fn connect(path: &Path, flags: OpenFlags) -> Result<(Connection, usize)> {
+    let connection = Connection::open_with_flags(path, flags).map_err(failed)?;
+    connection
+        .busy_timeout(Duration::from_secs(10))
+        .and_then(|()| connection.pragma_update(None, "journal_mode", "WAL"))
+        // an accepted release must survive a power cut
+        .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
+        .and_then(|()| connection.pragma_update(None, "foreign_keys", "ON"))
+        .map_err(failed)?;
+    let done: usize = connection
+        .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        .map(|version| usize::try_from(version).unwrap_or(0))
+        .map_err(failed)?;
+    if done > STEPS.len() {
+        return Err(GitxError::Message(
+            "this data was written by a newer GitX. Use that one, or restore a backup".to_string(),
+        ));
+    }
+    Ok((connection, done))
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = Connection::open(path).map_err(failed)?;
-        connection
-            .busy_timeout(Duration::from_secs(10))
-            .and_then(|()| connection.pragma_update(None, "journal_mode", "WAL"))
-            // an accepted release must survive a power cut
-            .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
-            .and_then(|()| connection.pragma_update(None, "foreign_keys", "ON"))
-            .map_err(failed)?;
-        let done: usize = connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .map(|version| usize::try_from(version).unwrap_or(0))
-            .map_err(failed)?;
-        if done > STEPS.len() {
-            return Err(GitxError::Message(
-                "this data was written by a newer GitX. Use that one, or restore a backup"
-                    .to_string(),
-            ));
-        }
+        let (connection, done) = connect(path, OpenFlags::default())?;
         for (index, step) in STEPS.iter().enumerate().skip(done) {
             connection
                 .execute_batch(&format!(
@@ -49,6 +53,16 @@ impl Db {
                 ))
                 .map_err(failed)?;
         }
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    /// Without bringing it up to date, so a backup taken before an upgrade
+    /// still opens in the program it came from.
+    pub fn open_as_it_is(path: &Path) -> Result<Self> {
+        let flags = OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE;
+        let (connection, _) = connect(path, flags)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })

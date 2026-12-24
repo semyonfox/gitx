@@ -172,6 +172,8 @@ pub(crate) fn is_hidden_char(character: char) -> bool {
                 | 0x202A..=0x202E
                 | 0x2060..=0x2064
                 | 0x2066..=0x206F
+                // FE0F stays, it is what makes an emoji colourful
+                | 0xFE00..=0xFE0E
                 | 0xFEFF
                 | 0xFFF9..=0xFFFB
                 | 0x110BD
@@ -181,6 +183,7 @@ pub(crate) fn is_hidden_char(character: char) -> bool {
                 | 0x1D173..=0x1D17A
                 | 0xE0001
                 | 0xE0020..=0xE007F
+                | 0xE0100..=0xE01EF
         )
 }
 

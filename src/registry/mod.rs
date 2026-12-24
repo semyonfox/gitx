@@ -193,7 +193,7 @@ pub fn read_config(dir: &Path) -> Result<Config> {
         .map_err(|error| GitxError::Message(format!("{}: {}", path.display(), error.message())))
 }
 
-pub fn open(dir: &Path) -> Result<App> {
+fn open(dir: &Path, database: fn(&Path) -> Result<Db>) -> Result<App> {
     let config = read_config(dir)?;
     let http = reqwest::Client::builder()
         .user_agent(concat!("gitx-registry/", env!("CARGO_PKG_VERSION")))
@@ -216,7 +216,7 @@ pub fn open(dir: &Path) -> Result<App> {
         ))
     });
     Ok(App {
-        db: Arc::new(Db::open(&dir.join("registry.sqlite"))?),
+        db: Arc::new(database(&dir.join("registry.sqlite"))?),
         files: Files::open(dir, config.bucket.as_ref(), http.clone())?,
         key: SigningKey::open(&dir.join("signing.key"))?,
         origin,
@@ -230,7 +230,7 @@ pub fn open(dir: &Path) -> Result<App> {
 }
 
 pub fn serve(dir: &Path) -> Result<()> {
-    let app = Arc::new(open(dir)?);
+    let app = Arc::new(open(dir, Db::open)?);
     let io = |context: &str, source| GitxError::Io {
         context: context.to_string(),
         source,
@@ -294,17 +294,17 @@ fn wait<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 pub fn check(dir: &Path) -> Result<String> {
-    let app = open(dir)?;
+    let app = open(dir, Db::open_as_it_is)?;
     wait(keep::check(&app))
 }
 
 pub fn backup(dir: &Path, to: &Path) -> Result<String> {
-    let app = open(dir)?;
+    let app = open(dir, Db::open_as_it_is)?;
     wait(keep::backup(&app, to))
 }
 
 pub fn invite(dir: &Path, name: &str, contact: &str, admin: bool) -> Result<String> {
-    let app = open(dir)?;
+    let app = open(dir, Db::open)?;
     let key = people::create_account(&app.db, name, contact, admin)?;
     let url = app.config.url;
     crate::contract::answer(
@@ -329,7 +329,7 @@ pub struct AuditRequest {
 }
 
 pub fn audit(request: &AuditRequest) -> Result<String> {
-    let app = open(&request.dir)?;
+    let app = open(&request.dir, Db::open)?;
     let Some((package, version)) = request
         .release
         .rsplit_once('@')
