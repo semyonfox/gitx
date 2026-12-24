@@ -5,4 +5,4 @@
 21081 src/cli.rs
 21760 src/npm/resolve.rs
 33871 src/search.rs
-72990 tests/cli.rs
+72934 tests/cli.rs

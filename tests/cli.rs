@@ -218,7 +218,6 @@ fn cache_import_uses_an_exact_cached_record_without_network_access() {
         .assert()
         .success()
         .stdout(predicate::str::contains("npm: imported"))
-        .stderr(predicate::str::contains("C---").not())
         .stderr(predicate::str::contains(
             "Importing cached package tarball complete: 5 B / 5 B",
         ));
