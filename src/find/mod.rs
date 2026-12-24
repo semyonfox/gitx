@@ -286,8 +286,12 @@ impl Finder {
             return Ok(Outcome {
                 status: Status::NothingGood,
                 note: Some(
-                    "Nothing matched enough of that. Fewer or more common words may find more"
-                        .to_string(),
+                    if self.request.offline {
+                        "Nothing in the list saved here matched enough of that, and the list is not complete. Leave out --offline to ask every source"
+                    } else {
+                        "Nothing matched enough of that. Fewer or more common words may find more"
+                    }
+                    .to_string(),
                 ),
                 found: picks,
             });

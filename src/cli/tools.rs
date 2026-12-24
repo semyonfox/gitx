@@ -32,9 +32,6 @@ pub(super) enum ToolCommand {
         /// The plan number, such as p_0123456789abcdef. Several are asked one by one.
         #[arg(required = true, value_name = "PLAN")]
         plans: Vec<String>,
-        /// Also cover later versions while nothing risky changes.
-        #[arg(long)]
-        safe_updates: bool,
     },
 
     /// Do exactly what an approved plan says.
@@ -415,10 +412,7 @@ impl ToolCommand {
                     std::process::exit(code)
                 }
             }
-            Self::Approve {
-                plans,
-                safe_updates,
-            } => tool::approve(&plans, safe_updates).map(Some),
+            Self::Approve { plans } => tool::approve(&plans).map(Some),
             Self::Apply { plan, report } => tool::apply(&plan, report),
             Self::Install(command) => match system::tool(&command.tool) {
                 Some(tool) => system::install(&tool, command.yes, false),

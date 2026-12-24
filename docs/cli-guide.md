@@ -198,7 +198,6 @@ answer = "allow"
 
 Add `yes_flag = true` instead if every `--yes` in the job should count.
 
-
 Rules cover what GitX fetches. `gitx task` and a folder of your own run what the
 project says, whatever the rules are.
 

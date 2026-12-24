@@ -29,9 +29,9 @@ pub fn at_terminal() -> bool {
     !json_mode() && io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
-/// A person is behind this, wherever they are.
-pub fn person_present() -> bool {
-    at_terminal() || PAGE.load(Ordering::Relaxed)
+/// The question was asked and answered on the local page.
+pub fn on_page() -> bool {
+    PAGE.load(Ordering::Relaxed)
 }
 
 /// The facts a person decides on.

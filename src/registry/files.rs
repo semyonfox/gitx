@@ -39,6 +39,8 @@ const QUIET: Duration = Duration::from_secs(20);
 /// A bucket says nothing while it receives a file, so sending gets time for
 /// its size. Slower than this many bytes a second is as good as stuck.
 const SLOWEST: u64 = 100_000;
+/// All uploads together may take less than this.
+const LARGEST: u64 = 1024 * 1024 * 1024;
 
 fn auto() -> String {
     "auto".to_string()
@@ -235,6 +237,11 @@ impl Files {
                 let mut pieces = std::pin::pin!(steady(answer));
                 while let Some(piece) = pieces.next().await {
                     body.extend_from_slice(&piece?);
+                    if body.len() as u64 > LARGEST {
+                        return Err(GitxError::Message(
+                            "the bucket sent more than any package may hold".to_string(),
+                        ));
+                    }
                 }
                 Ok(Some(body))
             }

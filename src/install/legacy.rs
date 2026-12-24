@@ -27,6 +27,7 @@ pub(crate) struct Record {
     pub(crate) runtime: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) homepage: Option<String>,
+    pub(crate) integrity: Option<String>,
     pub(crate) license: Option<String>,
     #[serde(default)]
     pub(crate) binaries: Vec<String>,
@@ -80,9 +81,13 @@ pub(crate) fn records(paths: &InstallPaths) -> Result<Vec<Record>> {
     Ok(found)
 }
 
-pub(crate) fn is_installed(pinned: &str) -> Result<bool> {
+/// The hash of the file somebody installed under this exact name and version.
+pub(crate) fn installed_file(pinned: &str) -> Result<Option<String>> {
     let records = records(&InstallPaths::discover()?)?;
-    Ok(records.iter().any(|record| record.pinned == pinned))
+    Ok(records
+        .into_iter()
+        .find(|record| record.pinned == pinned)
+        .and_then(|record| record.integrity))
 }
 
 fn is_plain(record: &Record, path: &Path) -> bool {

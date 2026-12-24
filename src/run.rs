@@ -56,10 +56,13 @@ fn run_tool(dir: &Path, request: &RunRequest) -> Result<()> {
         return Ok(());
     }
     if !warnings.is_empty() && !(request.yes && tool::yes_counts()?) {
-        prompt::confirm(Stop::new(
-            StopCode::NeedsApproval,
-            "this folder needs a person's yes at a terminal. Nothing ran",
-        ))?;
+        prompt::confirm(
+            "Run?",
+            Stop::new(
+                StopCode::NeedsApproval,
+                "this folder needs a person's yes at a terminal. Nothing ran",
+            ),
+        )?;
     }
     report::step(format!(
         "Starting {} with {}",

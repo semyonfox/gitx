@@ -3,6 +3,7 @@ use std::{
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
     process::Stdio,
+    time::Duration,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -156,6 +157,39 @@ pub fn publish(request: &Request) -> Result<String> {
     answer(&done, || lines.join("\n"))
 }
 
+/// The same request, for a person to type.
+fn again(request: &Request, private: Option<bool>) -> String {
+    let mut line = vec!["gitx publish".to_string()];
+    let mut add = |flag: &str, value: &str| {
+        line.push(format!("{flag}{}", crate::display::shell_quote(value)));
+    };
+    if let Some(path) = &request.path {
+        add("", &path.display().to_string());
+    }
+    for (flag, value) in [
+        ("--name ", &request.name),
+        ("--version ", &request.version),
+        ("--description ", &request.description),
+    ] {
+        if let Some(value) = value {
+            add(flag, value);
+        }
+    }
+    if request.tag != "latest" {
+        add("--tag ", &request.tag);
+    }
+    line.extend(
+        match request.to {
+            Where::Gitx => None,
+            Where::Npm => Some("--to npm"),
+            Where::Both => Some("--to both"),
+        }
+        .map(str::to_string),
+    );
+    line.extend(private.map(|private| if private { "--private" } else { "--public" }.to_string()));
+    line.join(" ")
+}
+
 /// Whoever sends this has seen what becomes public.
 fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value) -> Result<bool> {
     let terminal =
@@ -166,8 +200,11 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
             "say who can see it, because this is its first release",
         )
         .with("plan", document)
-        .next("gitx publish --public  # anyone can see and install it")
-        .next("gitx publish --private  # only your team")
+        .next(format!(
+            "{}  # anyone can see and install it",
+            again(request, Some(false))
+        ))
+        .next(format!("{}  # only your team", again(request, Some(true))))
         .into());
     }
     if request.yes
@@ -182,7 +219,7 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
             "a person has to agree at a terminal before this is sent",
         )
         .with("plan", document)
-        .next("gitx publish")
+        .next(again(request, private))
         .into());
     }
     eprintln!("{shown}");
@@ -383,13 +420,10 @@ fn upload(
         "_attachments": { file: { "content_type": "application/octet-stream", "data": STANDARD.encode(&built.body), "length": built.body.len() } },
     });
     let address = format!("{url}/{}", crate::npm::encode_package_name(&built.name));
-    read(
-        send(
-            signed(http::client()?.put(address).json(&body), registry),
-            url,
-        )?,
-        url,
-    )
+    // it travels twice, to the registry and from there to its storage
+    let patience = Duration::from_secs(120 + built.body.len() as u64 / 50_000);
+    let put = http::client()?.put(address).timeout(patience).json(&body);
+    read(send(signed(put, registry), url)?, url)
 }
 
 /// npm's own command does this, with the npm login you already have.

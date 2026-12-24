@@ -190,13 +190,18 @@ pub fn covering(
             .contents
             .commands
             .contains(&resolved.command);
-    // install scripts were compared above, everything else is about this release
+    let whose_scripts = |of: &Resolved| -> Vec<String> {
+        let scripts = of.facts.notices.iter().filter(|one| one.kind == "script");
+        scripts.map(|one| one.text.clone()).collect()
+    };
+    let same_scripts = whose_scripts(&standing.resolved) == whose_scripts(resolved);
+    // install scripts are compared by themselves, the rest is about this release
     let unusual = resolved
         .facts
         .notices
         .iter()
         .any(|notice| notice.weight >= Weight::Ask && notice.kind != "script");
-    if risky || unusual || !same_reach || !is_newer(resolved, &standing.resolved) {
+    if risky || unusual || !same_reach || !same_scripts || !is_newer(resolved, &standing.resolved) {
         return Ok(None);
     }
     let sentence = format!(

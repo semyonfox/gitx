@@ -390,12 +390,8 @@ fn waits(tool: &ToolRef, found: &Found, exact: &str, line: &str, root: bool) -> 
     if !json_mode() {
         eprintln!("{}\n", card(tool, found, line, root));
     }
-    // the plain command would skip the question
-    let next = if root {
-        line.to_string()
-    } else {
-        format!("gitx install {}", tool.id())
-    };
+    // the manager's own command would skip the question
+    let next = format!("gitx install {}", tool.id());
     let message = format!("{exact} was not installed: {why}");
     Stop::new(StopCode::NeedsApproval, message).next(next).with(
         "package",

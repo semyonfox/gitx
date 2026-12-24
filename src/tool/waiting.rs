@@ -88,20 +88,20 @@ pub fn waiting() -> Result<Vec<Waiting>> {
     Ok(found.into_iter().map(|(_, waiting)| waiting).collect())
 }
 
-pub fn approve(ids: &[String], safe_updates: bool) -> Result<String> {
+pub fn approve(ids: &[String]) -> Result<String> {
     let session = Session::open()?;
     if let [id] = ids {
-        return flow::approved(id, &approve_one(&session, id, safe_updates)?);
+        return flow::approved(id, &approve_one(&session, id)?);
     }
     for id in ids {
-        approve_one(&session, id, safe_updates)?;
+        approve_one(&session, id)?;
     }
     answer(&json!({"schema": "gitx.approval/1", "plans": ids}), || {
         format!("Allowed {} plans", ids.len())
     })
 }
 
-fn approve_one(session: &Session, id: &str, safe_updates: bool) -> Result<String> {
+fn approve_one(session: &Session, id: &str) -> Result<String> {
     let plan = Plan::load(&session.home, id)?;
     let judged = plan.judge(&session.home, &session.rules)?;
     match judged.standing {
@@ -119,10 +119,7 @@ fn approve_one(session: &Session, id: &str, safe_updates: bool) -> Result<String
         .with("plan", id)
         .into());
     }
-    let mut scope = ask::ask(&plan, &judged).inspect_err(|_| plan.discard(&session.home))?;
-    if safe_updates {
-        scope = Scope::SafeUpdates;
-    }
+    let scope = ask::ask(&plan, &judged).inspect_err(|_| plan.discard(&session.home))?;
     decisions::record(&session.home, &Decision::new(&plan, scope, Via::Terminal))?;
     Ok("you approved it just now".to_string())
 }

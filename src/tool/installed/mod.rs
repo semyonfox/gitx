@@ -392,6 +392,9 @@ pub fn undo(name: &str) -> Result<String> {
             format!("{name} has only ever had one version here, so there is nothing to go back to"),
         );
     };
+    session
+        .rules
+        .forbid(&super::plan::tool_of(&previous.resolved)?)?;
     // proves the old one still works before anything points at it
     let was_ready = folder::path(&session.home, &previous.tool_id).exists();
     session.folder(&previous.resolved, record.engine.as_deref())?;

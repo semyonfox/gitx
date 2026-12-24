@@ -55,10 +55,21 @@ impl Logins {
     }
 }
 
+/// A rule for a `gitx:` name means the registry it was written for.
+pub fn may_move(home: &Home, url: &str) -> Result<()> {
+    match Logins::load(home)?.default {
+        Some(now) if now != url => {
+            super::manage::needs_person("moving every `gitx:` name to another registry")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Take `gitx:` names from here, with no account.
 pub fn use_registry(url: &str) -> Result<String> {
     let home = Home::open()?;
     let url = tidy_url(url)?;
+    may_move(&home, &url)?;
     // remembers its key, and fails for an address that is no registry
     registry(&home, &url)?;
     Logins::change(&home, |logins| logins.default = Some(url.clone()))?;

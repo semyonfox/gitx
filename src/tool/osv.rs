@@ -64,7 +64,7 @@ fn address(origin: Origin) -> Option<(String, &'static str)> {
 /// Open the connection while the source is still answering, which takes most
 /// of the wait out of the question itself.
 pub fn greet(tool: &ToolRef, rules: &Rules) {
-    if rules.is_off_name(NAME) {
+    if !rules.checks_malware() {
         return;
     }
     if let Some((address, _)) = address(tool.origin) {
@@ -80,7 +80,7 @@ pub fn ask(tool: &ToolRef, resolved: &Resolved, rules: &Rules) -> Result<Option<
     let Some((address, kind)) = address(tool.origin) else {
         return Ok(None);
     };
-    if rules.is_off_name(NAME) || rules.bound_source(tool)?.is_some() {
+    if !rules.checks_malware() || rules.bound_source(tool)?.is_some() {
         return Ok(None);
     }
     let contents = &resolved.contents;
@@ -188,7 +188,7 @@ pub fn note(tool: &ToolRef, resolved: &mut Resolved, rules: &Rules) {
 
 pub fn harmful(pin: &PackagePin, id: &str) -> String {
     format!(
-        "{} {} is reported as malware, see https://osv.dev/{id}. If that is wrong, `gitx rules set off {NAME}` stops this check",
+        "{} {} is reported as malware, see https://osv.dev/{id}. If you think that is wrong, a person has to look at it",
         pin.name, pin.version
     )
 }

@@ -223,11 +223,14 @@ impl Rules {
             .as_ref()
             .and_then(|(_, file)| file.min_age_hours)
             .unwrap_or(0);
-        user.max(project) * 3_600
+        user.max(project).saturating_mul(3_600)
     }
 
     pub fn cache_limit_bytes(&self) -> u64 {
-        self.user.cache_limit_mb.unwrap_or(DEFAULT_CACHE_LIMIT_MB) * 1_000_000
+        self.user
+            .cache_limit_mb
+            .unwrap_or(DEFAULT_CACHE_LIMIT_MB)
+            .saturating_mul(1_000_000)
     }
 
     pub fn yes_flag(&self) -> bool {
@@ -235,12 +238,13 @@ impl Rules {
     }
 
     pub fn is_off(&self, origin: Origin) -> bool {
-        self.is_off_name(origin.as_str())
+        self.files()
+            .any(|file| file.off.iter().any(|name| name == origin.as_str()))
     }
 
-    pub fn is_off_name(&self, wanted: &str) -> bool {
-        self.files()
-            .any(|file| file.off.iter().any(|name| name == wanted))
+    /// A project may switch off a source, but not the check for malware.
+    pub fn checks_malware(&self) -> bool {
+        !self.user.off.iter().any(|name| name == super::osv::NAME)
     }
 
     /// Stop before anything is fetched when the name alone is refused.

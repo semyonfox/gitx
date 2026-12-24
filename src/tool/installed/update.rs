@@ -41,6 +41,8 @@ struct Outcome {
     changes: Vec<model::Change>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    next: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<String>,
 }
@@ -62,6 +64,15 @@ pub fn update(request: UpdateRequest) -> Result<String> {
             Ok(outcome) => outcomes.push(outcome),
             Err(error) => {
                 let waits = crate::contract::stop_code(&error) == Some(StopCode::NeedsApproval);
+                let (plan, next) = match &error {
+                    crate::error::GitxError::Stop(stop) => (
+                        stop.detail
+                            .get("plan")
+                            .and_then(|plan| plan.as_str().map(str::to_string)),
+                        stop.next.clone(),
+                    ),
+                    _ => (None, Vec::new()),
+                };
                 outcomes.push(Outcome {
                     name: name.clone(),
                     from: String::new(),
@@ -69,7 +80,8 @@ pub fn update(request: UpdateRequest) -> Result<String> {
                     result: if waits { "needs_approval" } else { "failed" },
                     changes: Vec::new(),
                     message: Some(crate::render_error(&error)),
-                    plan: None,
+                    plan,
+                    next,
                 });
                 first_failure.get_or_insert(crate::contract::stop_code(&error));
             }
@@ -123,6 +135,12 @@ fn outcome_text(outcome: &Outcome) -> String {
             outcome.message.as_deref().unwrap_or("was not updated")
         ),
     }];
+    lines.extend(
+        outcome
+            .next
+            .iter()
+            .map(|next| format!("  Next: {}", terminal_safe(next))),
+    );
     for change in &outcome.changes {
         let mark = if change.risky { "!" } else { "-" };
         lines.push(format!("  {mark} {}", terminal_safe(&change.text)));
@@ -185,6 +203,7 @@ fn update_one(session: &Session, name: &str, request: &UpdateRequest) -> Result<
     }
     let to = resolved.contents.version.clone();
     let outcome = |result| Outcome {
+        next: Vec::new(),
         name: name.to_string(),
         from: from.clone(),
         to: to.clone(),
@@ -288,6 +307,7 @@ fn convert(session: &Session, name: &str, request: &UpdateRequest) -> Result<Out
         Options::default(),
     )?;
     let outcome = |result| Outcome {
+        next: Vec::new(),
         name: name.to_string(),
         from: old.pinned.clone(),
         to: plan.resolved.contents.version.clone(),

@@ -7,7 +7,7 @@ use crate::{
     cache::CachePaths,
     catalog::Compatibility,
     contract::{Stop, StopCode},
-    display::terminal_safe,
+    display::{shell_quote, terminal_safe},
     error::{GitxError, Result},
     preflight::{self, Warning},
     prompt, report,
@@ -52,6 +52,8 @@ pub struct PackageRunRequest {
     pub backend: PackageBackend,
     /// somebody said yes already, or this asks
     pub agreed: bool,
+    /// or somebody agreed to the file with this hash
+    pub agreed_file: Option<String>,
     pub allow_scripts: bool,
     pub allow_dangerous_scripts: bool,
     pub preview: bool,
@@ -136,10 +138,11 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
         )));
     }
     if has_deny_findings && !request.allow_dangerous_scripts {
-        return Err(GitxError::Message(
-            "scanner produced deny-level findings; review the preflight and rerun with --allow-scripts --allow-dangerous-scripts to override"
-                .to_string(),
-        ));
+        return Err(Stop::new(
+            StopCode::Refused,
+            "the scan found something dangerous in its scripts, listed above. Nothing ran",
+        )
+        .into());
     }
     let lifecycle_packages = lifecycle_script_packages(&resolved);
     if !request.allow_scripts && !lifecycle_packages.is_empty() {
@@ -148,13 +151,28 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
             terminal_safe(&lifecycle_packages.join(", "))
         )));
     }
-    if !request.agreed {
+    let same_file = request.agreed_file.is_some()
+        && matches!(resolved.as_slice(), [only] if only.version.dist.integrity == request.agreed_file);
+    if !request.agreed && !same_file {
+        let mut again = vec!["gitx".to_string(), "exec".to_string()];
+        for package in &request.packages {
+            again.extend(["--package".to_string(), shell_quote(package)]);
+        }
+        again.push(shell_quote(&request.target));
         prompt::confirm(
+            "Run?",
             Stop::new(
                 StopCode::NeedsApproval,
-                format!("{} needs a person's yes. Nothing ran", request.target),
+                format!(
+                    "{} needs a person's yes at a terminal. Nothing ran",
+                    request.target
+                ),
             )
-            .next(format!("gitx run npm:{}", request.target)),
+            .next(if request.packages.is_empty() {
+                format!("gitx run npm:{}", request.target)
+            } else {
+                again.join(" ")
+            }),
         )?;
     }
     report::step(format!(

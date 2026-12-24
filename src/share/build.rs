@@ -11,6 +11,7 @@ use crate::{
     http,
     registry::pack::{self, Pack},
     tool::{
+        self,
         home::{self, Home},
         logins,
         npm::Registry,
@@ -47,7 +48,7 @@ pub fn build(request: &Request, me: Option<&str>, url: Option<&str>, home: &Home
     };
     if path.is_dir() || path.extension().is_some_and(|kind| kind == "tgz") {
         let body = if path.is_dir() {
-            npm_pack(&path)?
+            npm_pack(&path, request)?
         } else {
             fs::read(&path).map_err(home::io(&path, "reading"))?
         };
@@ -157,7 +158,7 @@ fn script_in(folder: &Path) -> Option<String> {
     found.into_iter().next()
 }
 
-fn npm_pack(folder: &Path) -> Result<Vec<u8>> {
+fn npm_pack(folder: &Path, request: &Request) -> Result<Vec<u8>> {
     if !folder.join("package.json").exists() {
         return Err(Stop::new(
             StopCode::NotFound,
@@ -180,6 +181,15 @@ fn npm_pack(folder: &Path) -> Result<Vec<u8>> {
             "packing a folder needs npm, which is not on PATH",
         )
     })?;
+    // `prepack` and its like are code, so they wait for somebody to agree
+    if !tool::at_terminal() && !(request.yes && tool::yes_counts()?) {
+        command.arg("--ignore-scripts");
+        if let Some(script) = pack_script(folder) {
+            eprintln!(
+                "note: the {script} script did not run, because nobody was here to agree. A person's release can hold other files"
+            );
+        }
+    }
     let output = command
         .args(["pack", "--loglevel=error", "--pack-destination"])
         .arg(work.path())
@@ -203,6 +213,14 @@ fn npm_pack(folder: &Path) -> Result<Vec<u8>> {
         .find(|entry| entry.path().extension().is_some_and(|kind| kind == "tgz"))
         .ok_or_else(|| Stop::new(StopCode::CannotRunHere, "npm made no package file"))?;
     fs::read(file.path()).map_err(home::io(&file.path(), "reading"))
+}
+
+fn pack_script(folder: &Path) -> Option<&'static str> {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
+    ["prepack", "prepare", "postpack"]
+        .into_iter()
+        .find(|name| manifest["scripts"][name].is_string())
 }
 
 /// The same package under another name. Only package.json changes.

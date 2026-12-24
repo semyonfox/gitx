@@ -1,7 +1,13 @@
 # Using GitX from an agent
 
 GitX lets an agent find and prepare a tool on its own, and leaves the decision
-to run new code with a person or their rules.
+to run a new tool with a person or their rules.
+
+Two things run without that question, because they are your project's own
+business. `gitx task` and a folder of your own run what is in the project.
+`gitx add` changes the project's dependencies with its own manager. When nobody
+is at a terminal it skips npm install scripts. Python packages without a wheel
+can still run code while they are built.
 
 ## Over MCP
 

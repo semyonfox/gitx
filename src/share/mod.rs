@@ -95,7 +95,11 @@ pub fn login(request: &LoginRequest) -> Result<String> {
         .into());
     }
     let token = match &request.key_from_input {
-        Some(name) => with_key(&url, name)?,
+        Some(name) => {
+            // signing in on the page takes a person already
+            logins::may_move(&home, &url)?;
+            with_key(&url, name)?
+        }
         None => with_browser(&url, request.no_browser)?,
     };
     let who = read(
@@ -309,7 +313,22 @@ pub fn unpublish(release: &str, reason: &str, bring_back: bool) -> Result<String
     } else {
         format!("@{name}")
     };
-    let what = if bring_back { "restore" } else { "take-back" };
+    let (what, doing) = if bring_back {
+        ("restore", "bringing a release back")
+    } else {
+        ("take-back", "taking a release back")
+    };
+    if !crate::tool::yes_counts()? {
+        crate::prompt::confirm(
+            &format!("This is {doing}, {package}@{version}, for everyone. Go ahead?"),
+            Stop::new(
+                StopCode::NeedsApproval,
+                format!(
+                    "{doing} changes what everyone gets, so a person has to do it at a terminal"
+                ),
+            ),
+        )?;
+    }
     let body = json!({ "package": package, "version": version, "reason": reason });
     let request = signed(
         http::client()?

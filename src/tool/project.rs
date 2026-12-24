@@ -244,6 +244,16 @@ fn add_line(manager: &str, dev: bool) -> Vec<&'static str> {
     }
 }
 
+/// How to keep a manager from running install scripts, where it would.
+fn without_scripts(manager: &str, project: &Path) -> Option<&'static str> {
+    match manager {
+        "npm" | "pnpm" | "bun" => Some("--ignore-scripts"),
+        "yarn" if project.join(".yarnrc.yml").exists() => Some("--mode=skip-build"),
+        "yarn" => Some("--ignore-scripts"),
+        _ => None,
+    }
+}
+
 pub fn add(request: &Add) -> Result<Option<String>> {
     let cwd = here()?;
     let rules = Rules::load()?;
@@ -263,10 +273,22 @@ pub fn add(request: &Add) -> Result<Option<String>> {
             .into());
         }
         let name = tool.npm_name().into_owned();
-        if !(request.yes && rules.yes_flag())
-            && let Some((other, why)) = find::slip(tool.origin.as_str(), &name)
-        {
-            prompt::confirm(Stop::new(
+        let agreed = request.yes && rules.yes_flag();
+        if !agreed && let Some((pattern, source)) = rules.bound_source(&tool)? {
+            let what = format!(
+                "{pattern} only comes from {}, and this project's own manager may look elsewhere",
+                source.url
+            );
+            prompt::confirm(
+                &format!("{what}. Is it set up for that?"),
+                Stop::new(
+                    StopCode::NeedsApproval,
+                    format!("{what}. A person has to say it is set up for that. Nothing was added"),
+                ),
+            )?;
+        }
+        if !agreed && let Some((other, why)) = find::slip(tool.origin.as_str(), &name) {
+            prompt::confirm(&format!("{name} is {why} from {other}. Add it?"), Stop::new(
                 StopCode::NeedsApproval,
                 format!(
                     "{name} is {why} from {other}, which far more people use. A person has to say it is the one they mean. Nothing was added"
@@ -291,6 +313,11 @@ pub fn add(request: &Add) -> Result<Option<String>> {
             .into_iter()
             .map(str::to_string),
     );
+    // nobody is here to agree to code that runs while installing
+    let quiet = !super::at_terminal() && !(request.yes && rules.yes_flag());
+    if quiet {
+        line.extend(without_scripts(manager, &project).map(str::to_string));
+    }
     line.extend(names);
     if request.preview {
         return preview(&line, &project).map(Some);

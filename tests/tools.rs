@@ -127,10 +127,22 @@ fn an_agent_cannot_approve_its_own_plan() {
         .edit("holler", |list| version = list["versions"]["1.0.0"].clone());
     pc.registry.serve("/holler/1.0.0", &version);
     assert_eq!(pc.json(&["exec", "holler@1.0.0", "--yes"]).0, 10);
+    // an older install agreed to other bytes under the same name and version
+    seed_installed_npm_tool(&pc.path("home"), "old", "npm:holler", "npm:holler@1.0.0");
+    assert_eq!(pc.json(&["exec", "holler@1.0.0", "--yes"]).0, 10);
+    // adding to the project is its own business, running new code is not
+    fs::write(pc.path("work/package.json"), "{}").unwrap();
+    let (_, add) = pc.json(&["add", "npm:howler", "--preview"]);
+    assert!(add.to_string().contains("--ignore-scripts"), "{add}");
     assert_eq!(pc.json(&["rules", "set", "yes-flag", "on"]).0, 10);
     assert_eq!(pc.json(&["rules", "allow", "npm:holler"]).0, 10);
     assert_eq!(pc.json(&["rules", "refuse", "npm:holler"]).0, 0);
     assert_eq!(pc.json(&["rules", "forget", "npm:holler"]).0, 10);
+    pc.gitx(&["rules", "set", "default", "refuse"])
+        .assert()
+        .success();
+    assert_eq!(pc.json(&["rules", "set", "default", "ask"]).0, 10);
+    assert_eq!(pc.json(&["rules", "ask", "npm:other"]).0, 10);
     // the older command hands over to npm, and has to ask the same rules
     assert_eq!(pc.json(&["exec", "holler", "--yes"]).0, 11);
 }
@@ -216,6 +228,10 @@ fn malware_found_after_a_yes_stops_the_tool() {
     assert!(osv(&["run", "npm:holler", "--yes"]).status.success());
     let found = json!({"results": [{"vulns": [{"id": "MAL-2026-1"}]}]});
     pc.registry.serve("/v1/querybatch", &found);
+    // only the person can switch the check off, never the project
+    let project = pc.path("work/.gitx");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("rules.toml"), "off = [\"osv\"]\n").unwrap();
     // what a run starts by itself once a day
     assert!(osv(&["refresh-recall", id]).status.success());
     for tool in ["npm:holler", "npm:holler@latest"] {

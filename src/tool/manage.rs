@@ -6,7 +6,7 @@ use crate::{
     contract::{Stop, StopCode, answer, json_mode, say, stop},
     display::terminal_safe,
     error::Result,
-    toolchain,
+    prompt, toolchain,
 };
 
 use super::{
@@ -21,17 +21,17 @@ use super::{
 };
 
 /// Loosening a rule is an approval in advance, so it needs the same person.
-fn needs_person(what: &str) -> Result<()> {
-    if ask::person_present() {
+pub(crate) fn needs_person(what: &str) -> Result<()> {
+    if ask::on_page() {
         return Ok(());
     }
-    Err(Stop::new(
+    let otherwise = Stop::new(
         StopCode::NeedsApproval,
         format!(
             "{what} changes what may run without asking, so a person has to do it at a terminal or on `gitx page`"
         ),
-    )
-    .into())
+    );
+    prompt::confirm(&format!("This is {what}. Go ahead?"), otherwise)
 }
 
 pub fn add_rule(tools: Vec<String>, verdict: Answer, reason: Option<String>) -> Result<String> {
@@ -44,6 +44,9 @@ pub fn add_rule(tools: Vec<String>, verdict: Answer, reason: Option<String>) -> 
     }
     let path = rules::user_path()?;
     let mut file = rules::read_file(&path)?.unwrap_or_default();
+    if verdict == Answer::Ask && file.default == Some(Answer::Deny) {
+        needs_person("a rule that loosens your default of refusing")?;
+    }
     let list = tools.join(", ");
     file.rules.push(Rule {
         tools,
@@ -198,7 +201,12 @@ pub fn set_rule(key: &str, value: &str) -> Result<String> {
     match key {
         "default" => {
             file.default = Some(match value {
-                "ask" => Answer::Ask,
+                "ask" => {
+                    if file.default == Some(Answer::Deny) {
+                        needs_person("no longer refusing by default")?;
+                    }
+                    Answer::Ask
+                }
                 "refuse" | "deny" => Answer::Deny,
                 "allow" => {
                     needs_person("allowing everything")?;
@@ -466,6 +474,7 @@ pub fn repair(input: &str) -> Result<String> {
             format!("{input} is running, so it was left alone"),
         );
     }
+    session.rules.forbid(&tool_of(&resolved)?)?;
     session.build(&resolved, engine.as_deref())?;
     say(format!(
         "{} is back to the files you approved",

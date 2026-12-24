@@ -64,7 +64,19 @@ pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
     let package = package.strip_prefix("npm:").unwrap_or(package);
     let tool =
         npm_name(package).unwrap_or_else(|_| spec::ToolRef::new(spec::Origin::Npm, package, None));
-    Rules::load()?.forbid(&tool)
+    let rules = Rules::load()?;
+    if let Some((pattern, source)) = rules.bound_source(&tool)? {
+        return Err(crate::contract::Stop::new(
+            crate::contract::StopCode::Refused,
+            format!(
+                "{pattern} only comes from {}, and `gitx exec` cannot ask there",
+                source.url
+            ),
+        )
+        .next(format!("gitx run {}", tool.id()))
+        .into());
+    }
+    rules.forbid(&tool)
 }
 
 pub(crate) fn yes_counts() -> crate::error::Result<bool> {
