@@ -10,3 +10,6 @@ for (const form of document.querySelectorAll("form")) {
     setTimeout(() => (button.disabled = true));
   });
 }
+// a screen reader talks about the new page first, so say the answer after that
+const answer = document.getElementById("answer");
+if (answer) setTimeout(() => (answer.textContent = answer.textContent), 1000);
