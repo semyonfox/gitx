@@ -69,12 +69,6 @@ pub async fn check(app: &App) -> Result<String> {
 /// A copy with the same layout, so restoring it means serving it. Only files
 /// that are not in the copy yet are written.
 pub async fn backup(app: &App, to: &Path) -> Result<String> {
-    if to.join(CONFIG).exists() && read_config(to)?.url != app.config.url {
-        return stop(
-            StopCode::Refused,
-            format!("{} is a copy of another registry", to.display()),
-        );
-    }
     fs::create_dir_all(to).map_err(home::io(to, "creating"))?;
     // a new file seen from both sides also finds a second mount of one folder
     let probe = tempfile::NamedTempFile::new_in(to).map_err(home::io(to, "writing in"))?;
@@ -86,11 +80,25 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         );
     }
     let lock = to.join("backup.lock");
-    let writing = fs::File::create(&lock).map_err(home::io(&lock, "creating"))?;
-    if writing.try_lock().is_err() {
+    let writing = home::open_lock(&lock)?;
+    match writing.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return stop(
+                StopCode::Busy,
+                format!("another backup is writing to {}", to.display()),
+            );
+        }
+        Err(fs::TryLockError::Error(error)) => return Err(home::io(&lock, "locking")(error)),
+    }
+    let settings = to.join(CONFIG);
+    let had = settings
+        .try_exists()
+        .map_err(home::io(&settings, "looking for"))?;
+    if had && read_config(to)?.url != app.config.url {
         return stop(
-            StopCode::Busy,
-            format!("another backup is writing to {}", to.display()),
+            StopCode::Refused,
+            format!("{} is a copy of another registry", to.display()),
         );
     }
     let database = to.join("registry.sqlite");
@@ -141,9 +149,16 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
     for suffix in ["-wal", "-shm"] {
         gone(&to.join(format!("registry.sqlite{suffix}")))?;
     }
-    home::write_atomic(&to.join(CONFIG), body.as_bytes(), false)?;
-    // last, because everything else also fits the database that was there
+    // new settings beside the old database could show what neither did. a
+    // folder without settings is no registry, so nothing serves it halfway
+    let same = had && fs::read(&settings).is_ok_and(|saved| saved == body.as_bytes());
+    if !same {
+        gone(&settings)?;
+    }
     fs::rename(&fresh, &database).map_err(home::io(&database, "saving"))?;
+    if !same {
+        home::write_atomic(&settings, body.as_bytes(), false)?;
+    }
     answer(
         &json!({ "schema": "gitx.registry-backup/1", "to": to, "files": files.len(), "added": added }),
         || {

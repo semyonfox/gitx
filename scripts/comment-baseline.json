@@ -64,7 +64,7 @@
   "src/registry/files.rs": 21,
   "src/registry/follow.rs": 4,
   "src/registry/fresh.rs": 22,
-  "src/registry/keep.rs": 11,
+  "src/registry/keep.rs": 12,
   "src/registry/keys.rs": 8,
   "src/registry/lists.rs": 10,
   "src/registry/login.rs": 7,

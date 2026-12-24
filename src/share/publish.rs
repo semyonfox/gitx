@@ -206,7 +206,8 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
         !json_mode() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     // what GitX shows says nothing about the package on npm, and npm would
     // change that one to match
-    if private.is_some() && request.private.is_none() && request.to == Where::Both && !terminal {
+    let unsaid = private.is_some() && request.private.is_none() && request.to == Where::Both;
+    if unsaid && !terminal {
         return Err(Stop::new(
             StopCode::NeedsApproval,
             "say who can see it on npm too, with --public or --private",
@@ -229,6 +230,7 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
         .into());
     }
     if request.yes
+        && !unsaid
         && crate::tool::yes_counts()?
         && let Some(private) = private
     {

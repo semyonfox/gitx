@@ -30,7 +30,7 @@ pub(super) enum ShareCommand {
 
     /// Share a package or a single script.
     #[command(
-        after_help = "Examples:\n  gitx publish --dry-run\n  gitx publish --public\n  gitx publish ./tidy-logs.sh --private\n  gitx publish --to both\n\nShows the files, anything that looks like a secret and what changed since the last release, then asks. Without a terminal it needs --yes, `yes-flag` on in your rules, and --public or --private for a first release."
+        after_help = "Examples:\n  gitx publish --dry-run\n  gitx publish --public\n  gitx publish ./tidy-logs.sh --private\n  gitx publish --to both\n\nShows the files, anything that looks like a secret and what changed since the last release, then asks. Without a terminal it needs --yes, `yes-flag` on in your rules, and --public or --private for a first release and for --to both."
     )]
     Publish(PublishArgs),
 
