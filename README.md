@@ -85,8 +85,10 @@ has the exit codes and a short skill to copy.
 - **It does not contain a running tool** unless you ask with `--sandbox`. That
   works on Linux only, and the tool can still change the folder you start it in.
 - **It does not replace your project's package manager** or its lockfile.
-- **`--yes` is an approval.** Give it to a script or agent only for tools you
-  would approve yourself, or switch it off with `gitx rules set yes-flag off`.
+- **It does not take `--yes` for an answer.** Approval comes from a person or a
+  rule. A build server can [opt in](docs/cli-guide.md#build-servers).
+- **It cannot stop a program that runs as you** from editing GitX's own files.
+  See [what an agent could still do](docs/agents.md#what-this-does-not-stop).
 
 ## Work on GitX
 

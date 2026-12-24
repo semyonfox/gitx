@@ -80,6 +80,11 @@ pub(crate) fn records(paths: &InstallPaths) -> Result<Vec<Record>> {
     Ok(found)
 }
 
+pub(crate) fn is_installed(pinned: &str) -> Result<bool> {
+    let records = records(&InstallPaths::discover()?)?;
+    Ok(records.iter().any(|record| record.pinned == pinned))
+}
+
 fn is_plain(record: &Record, path: &Path) -> bool {
     validate_tool_name(&record.name).is_ok()
         && path.file_stem().and_then(|stem| stem.to_str()) == Some(record.name.as_str())

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dev-only scoring of tool search on a fixed task list
 
-usage: run.py run --engine gitx|gitx-old|mise|npm --bin PATH --output FILE [--split tune|held|all] [--pace SECONDS] [-- EXTRA...]
+usage: run.py run --engine gitx|gitx-old|mise|npm --bin PATH --output FILE [--split tune|held|all] [--only ID] [--pace SECONDS] [-- EXTRA...]
        run.py score FILE...
 
 `run` keeps every raw answer, so scoring can change without searching again.
@@ -58,7 +58,7 @@ def parse(engine, output):
 def run(options, extra):
     rows = []
     for task, kind, split, query, expected in tasks():
-        if options.split not in ("all", split):
+        if options.split not in ("all", split) or not task.startswith(options.only):
             continue
         started = time.monotonic()
         done = subprocess.run(
@@ -141,6 +141,7 @@ def main():
     runner.add_argument("--output", required=True)
     runner.add_argument("--split", choices=("tune", "held", "all"), default="all")
     runner.add_argument("--pace", type=float, default=0)
+    runner.add_argument("--only", default="", help="start of the ids to ask, such as nothing")
     scorer = commands.add_parser("score")
     scorer.add_argument("files", nargs="+")
     arguments = sys.argv[1:]

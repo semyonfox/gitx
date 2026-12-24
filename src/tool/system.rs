@@ -365,7 +365,7 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
         false
     };
     if !go {
-        return Err(waits(tool, &found, &exact, line, root).into());
+        return Err(waits(tool, &found, &exact, &line, root).into());
     }
     run(&command)?;
     match look(tool)?.and_then(|found| found.installed) {
@@ -381,17 +381,23 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
     }
 }
 
-fn waits(tool: &ToolRef, found: &Found, exact: &str, line: String, root: bool) -> Stop {
+fn waits(tool: &ToolRef, found: &Found, exact: &str, line: &str, root: bool) -> Stop {
     let why = if root {
         "it needs your system password, which only you should type"
     } else {
         "a person has to agree first"
     };
     if !json_mode() {
-        eprintln!("{}\n", card(tool, found, &line, root));
+        eprintln!("{}\n", card(tool, found, line, root));
     }
+    // the plain command would skip the question
+    let next = if root {
+        line.to_string()
+    } else {
+        format!("gitx install {}", tool.id())
+    };
     let message = format!("{exact} was not installed: {why}");
-    Stop::new(StopCode::NeedsApproval, message).next(line).with(
+    Stop::new(StopCode::NeedsApproval, message).next(next).with(
         "package",
         json!({
             "tool": tool.id(), "version": found.version, "about": found.about, "from": found.from,

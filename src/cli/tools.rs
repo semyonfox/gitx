@@ -136,7 +136,7 @@ pub(super) enum ToolCommand {
         /// Include npm install scripts in what is approved.
         #[arg(long, requires = "add")]
         allow_scripts: bool,
-        /// You have already decided. Counts as your approval.
+        /// Approve it without asking. Needs `yes-flag` on in your rules.
         #[arg(short = 'y', long)]
         yes: bool,
     },
@@ -196,7 +196,7 @@ pub(super) struct RunArgs {
     /// Such as npm:prettier, pypi:ruff, github:owner/repo or ./folder.
     tool: String,
 
-    /// You have already decided. Counts as your approval.
+    /// Approve it without asking. Needs `yes-flag` on in your rules.
     #[arg(short = 'y', long)]
     yes: bool,
 
@@ -286,7 +286,7 @@ pub(super) struct AddArgs {
     #[arg(short = 'n', long)]
     preview: bool,
 
-    /// The name is right, however close it is to a better known one.
+    /// Accept a name close to a better known one. Needs `yes-flag` on in your rules.
     #[arg(short = 'y', long)]
     yes: bool,
 }
@@ -300,7 +300,7 @@ pub(super) struct InstallArgs {
     #[arg(long = "as", value_name = "NAME")]
     name: Option<String>,
 
-    /// You have already decided. Counts as your approval, of its routine updates too.
+    /// Approve it and its routine updates without asking. Needs `yes-flag` on in your rules.
     #[arg(short = 'y', long)]
     yes: bool,
 
@@ -322,7 +322,7 @@ pub(super) struct UpdateArgs {
     #[arg(long)]
     check: bool,
 
-    /// You have already decided. Counts as your approval.
+    /// Approve it without asking. Needs `yes-flag` on in your rules.
     #[arg(short = 'y', long)]
     yes: bool,
 }
@@ -506,15 +506,15 @@ impl RunArgs {
     fn execute(self) -> Result<Option<String>> {
         // a folder you own is run as it is, so there is nothing to fix or fetch
         let limits = self.sandbox.limits();
-        if let Ok(Source::Local { .. }) = Source::parse(&self.tool) {
+        if let Ok(source @ Source::Local { .. }) = Source::parse(&self.tool) {
             if limits.is_some() {
                 return crate::contract::stop(
                     StopCode::CannotRunHere,
                     "--sandbox is for tools GitX fetched. A folder of yours runs as it is",
                 );
             }
-            return run::run_source(RunRequest {
-                source: self.tool,
+            return run::run_folder(&RunRequest {
+                source,
                 args: self.args,
                 yes: self.yes,
                 preview: self.preview,

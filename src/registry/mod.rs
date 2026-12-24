@@ -193,17 +193,24 @@ pub fn read_config(dir: &Path) -> Result<Config> {
         .map_err(|error| GitxError::Message(format!("{}: {}", path.display(), error.message())))
 }
 
+fn client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(concat!("gitx-registry/", env!("CARGO_PKG_VERSION")))
+}
+
+fn no_client(source: reqwest::Error) -> GitxError {
+    GitxError::Http {
+        context: "starting the HTTP client, which needs the system's list of trusted certificates (often a package called ca-certificates)".to_string(),
+        source,
+    }
+}
+
 fn open(dir: &Path, database: fn(&Path) -> Result<Db>) -> Result<App> {
     let config = read_config(dir)?;
-    let http = reqwest::Client::builder()
-        .user_agent(concat!("gitx-registry/", env!("CARGO_PKG_VERSION")))
+    let http = client()
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(60))
         .build()
-        .map_err(|source| GitxError::Http {
-            context: "starting the HTTP client, which needs the system's list of trusted certificates (often a package called ca-certificates)".to_string(),
-            source,
-        })?;
+        .map_err(no_client)?;
     let origin = config.npm.as_ref().map(|npm| {
         Arc::new(Origin::new(
             npm.trim_end_matches('/').to_string(),
@@ -217,7 +224,7 @@ fn open(dir: &Path, database: fn(&Path) -> Result<Db>) -> Result<App> {
     });
     Ok(App {
         db: Arc::new(database(&dir.join("registry.sqlite"))?),
-        files: Files::open(dir, config.bucket.as_ref(), http.clone())?,
+        files: Files::open(dir, config.bucket.as_ref())?,
         key: SigningKey::open(&dir.join("signing.key"))?,
         origin,
         http,

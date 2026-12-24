@@ -1,22 +1,14 @@
 use std::io::{self, IsTerminal, Write};
 
 use crate::{
+    contract::Stop,
     error::{GitxError, Result},
-    preflight::Warning,
 };
 
-/// Ask for confirmation when a preflight produced warnings.
-/// Non-interactive sessions must opt in with --yes instead.
-pub fn confirm_if_needed(warnings: &[Warning], yes: bool) -> Result<()> {
-    if warnings.is_empty() || yes {
-        return Ok(());
-    }
-
+/// Ask whoever is at the terminal, or stop with `otherwise`.
+pub fn confirm(otherwise: Stop) -> Result<()> {
     if crate::contract::json_mode() || !io::stdin().is_terminal() {
-        return crate::contract::stop(
-            crate::contract::StopCode::NeedsApproval,
-            "refusing to run without confirmation; pass --yes to run non-interactively",
-        );
+        return Err(otherwise.into());
     }
 
     eprint!("Run? [y/N] ");

@@ -29,6 +29,8 @@ pub fn gitx() -> Command {
                 .status();
             std::fs::remove_dir_all(&home).unwrap();
         }
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("rules.toml"), "yes_flag = true\n").unwrap();
         home
     });
     let mut command = Command::cargo_bin("gitx").unwrap();

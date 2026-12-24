@@ -384,7 +384,7 @@ fn preview_with_warnings_does_not_require_confirmation() {
 }
 
 #[test]
-fn warned_run_requires_yes_when_stdin_is_not_interactive() {
+fn a_folder_with_warnings_needs_a_person() {
     let mut command = gitx();
 
     command
@@ -392,7 +392,7 @@ fn warned_run_requires_yes_when_stdin_is_not_interactive() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "refusing to run without confirmation; pass --yes",
+            "needs a person's yes at a terminal",
         ));
 }
 

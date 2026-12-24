@@ -217,7 +217,7 @@ fn settings(rules: &Value) -> Markup {
     html! {
         div.grid {
             (choice("default", "A tool you have not approved", text(rules, "default"), &[("ask", "Ask me"), ("deny", "Refuse it"), ("allow", "Allow it")]))
-            (choice("yes-flag", "Scripts may approve with --yes", on(rules["yes_flag"].as_bool().unwrap_or(true)), &[("on", "Yes"), ("off", "No, only people")]))
+            (choice("yes-flag", "Scripts may approve with --yes", on(rules["yes_flag"].as_bool().unwrap_or(false)), &[("on", "Yes"), ("off", "No, only people")]))
             (choice("engine", "What unpacks npm tools", rules["engine"].as_str().unwrap_or("auto"), &[("auto", "The fastest here"), ("npm", "npm"), ("bun", "Bun"), ("pnpm", "pnpm")]))
             (number("wait-hours", "Hours to wait before using a new release", rules["min_age_hours"].as_u64().unwrap_or(24)))
             (number("cache-limit-mb", "Most space for unused files, in MB", rules["cache_limit_mb"].as_u64().unwrap_or(5000)))

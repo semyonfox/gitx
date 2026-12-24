@@ -6,6 +6,7 @@ use crate::{
     artifact,
     cache::CachePaths,
     catalog::Compatibility,
+    contract::{Stop, StopCode},
     display::terminal_safe,
     error::{GitxError, Result},
     preflight::{self, Warning},
@@ -49,7 +50,8 @@ pub struct PackageRunRequest {
     pub packages: Vec<String>,
     pub args: Vec<String>,
     pub backend: PackageBackend,
-    pub yes: bool,
+    /// somebody said yes already, or this asks
+    pub agreed: bool,
     pub allow_scripts: bool,
     pub allow_dangerous_scripts: bool,
     pub preview: bool,
@@ -146,7 +148,15 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
             terminal_safe(&lifecycle_packages.join(", "))
         )));
     }
-    prompt::confirm_if_needed(&warnings, request.yes)?;
+    if !request.agreed {
+        prompt::confirm(
+            Stop::new(
+                StopCode::NeedsApproval,
+                format!("{} needs a person's yes. Nothing ran", request.target),
+            )
+            .next(format!("gitx run npm:{}", request.target)),
+        )?;
+    }
     report::step(format!(
         "Handing off download and execution to {}",
         backend.label()

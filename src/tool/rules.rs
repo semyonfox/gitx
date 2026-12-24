@@ -60,7 +60,7 @@ pub struct RuleFile {
     pub default: Option<Answer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_age_hours: Option<u64>,
-    /// whether `--yes` counts as an approval. On unless a file turns it off
+    /// whether `--yes` counts as an approval. Only your own file can say so
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yes_flag: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,7 +231,7 @@ impl Rules {
     }
 
     pub fn yes_flag(&self) -> bool {
-        self.files().all(|file| file.yes_flag != Some(false))
+        self.user.yes_flag == Some(true) && self.files().all(|file| file.yes_flag != Some(false))
     }
 
     pub fn is_off(&self, origin: Origin) -> bool {

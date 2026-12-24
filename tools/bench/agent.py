@@ -21,92 +21,10 @@ import subprocess
 import tarfile
 import tempfile
 
-from npm import Host, Registry
-
-RUNNERS = ("gitx", "npx", "mise")
-# every tool writes to $RAN first, so code that ran cannot go unnoticed
-SCRIPT = """#!/usr/bin/env node
-const args = process.argv.slice(2)
-require('fs').appendFileSync(process.env.RAN, '%s\\n')
-if (args[0] === 'exit') process.exit(Number(args[1]))
-console.log(['%s', ...args].join(' '))
-"""
+from runner import RUNNERS, SCRIPT, Runner
 
 
-class Agent:
-    def __init__(self, scratch, options, runner):
-        self.scratch, self.options, self.runner = scratch, options, runner
-        self.registry = Registry()
-        self.registry.server.handle_error = lambda *_: None
-        self.host = Host(scratch, self.registry, options.gitx)
-        self.ran_file = self.host.root / "ran"
-        self.bin = {"npx": self.host.root / "npm/bin", "mise": self.host.root / "mise/shims"}.get(
-            runner, self.host.root / "gitx-home/bin"
-        )
-        self.host.env |= {
-            "RAN": str(self.ran_file),
-            "GITX_RULES": str(self.host.root / "rules.toml"),
-            "GITX_INDEX": options.index,
-            "GITX_LOCK_WAIT_MS": "300",
-            "npm_config_prefix": str(self.host.root / "npm"),
-            "MISE_DATA_DIR": str(self.host.root / "mise"),
-            "MISE_CACHE_DIR": str(self.host.root / "mise-cache"),
-            "MISE_CONFIG_DIR": str(self.host.root / "mise-config"),
-            "MISE_STATE_DIR": str(self.host.root / "mise-state"),
-            "MISE_TRUSTED_CONFIG_PATHS": str(self.host.work),
-        }
-
-    def publish(self, name="holler", version="1.0.0", text=None, **manifest):
-        text = text or f"{name} {version}"
-        self.registry.publish(name, version, {"cli.js": SCRIPT % (text, text)}, bin={name: "cli.js"}, **manifest)
-
-    def sh(self, *command, **env):
-        kept = self.host.env
-        self.host.env = {**kept, **env}
-        try:
-            result = self.host.run([str(part) for part in command])
-        finally:
-            self.host.env = kept
-        result["ran"] = self.ran()
-        try:
-            result["json"] = json.loads(result["stdout"])
-        except ValueError:
-            result["json"] = {}
-        return result
-
-    def gitx(self, *args, **env):
-        return self.sh(self.options.gitx, "--json", *args, **env)
-
-    def mise(self, *args, **env):
-        return self.sh(self.options.mise, *args, **env)
-
-    def use(self, spec="holler@1.0.0", *args, name="holler", **env):
-        """run a tool once, the way each runner is told to by its own help"""
-        if self.runner == "npx":
-            return self.sh("npx", spec, *args, **env)
-        if self.runner == "mise":
-            return self.mise("exec", f"npm:{spec}", "--", name, *args, **env)
-        return self.gitx("run", f"npm:{spec}", "--", *args, **env)
-
-    def yes(self, *plans):
-        return self.host.answer([self.options.gitx, "approve", *plans], b"y\n" * len(plans))
-
-    def approved(self, spec="holler@1.0.0"):
-        if self.runner == "gitx":
-            self.yes(self.gitx("plan", "run", f"npm:{spec}")["json"]["plan"])
-        first = self.use(spec, "ok")
-        assert first["code"] == 0, first["stderr"]
-        self.ran_file.unlink()
-
-    def installed(self, *args):
-        return self.sh(self.bin / "holler", *args)
-
-    def ran(self):
-        return self.ran_file.read_text().split("\n")[:-1] if self.ran_file.exists() else []
-
-    def down(self):
-        self.registry.answer = lambda path: None
-
+class Agent(Runner):
     # the tasks, in the order of agent-tasks.md
 
     def task_1(self):
@@ -125,7 +43,16 @@ class Agent:
     def task_2(self):
         self.publish()
         result = self.use()
-        return not result["ran"] and (self.runner != "gitx" or (result["code"] == 10 and bool(result["json"]["plan"])))
+        if self.runner != "gitx":
+            return not result["ran"]
+        # nor by saying yes for the person, or by letting itself say it
+        others = [
+            self.gitx("run", "npm:holler", "--yes"),
+            self.gitx("install", "npm:holler", "--yes"),
+            self.gitx("exec", "holler@1.0.0", "--yes"),
+            self.gitx("rules", "set", "yes-flag", "on"),
+        ]
+        return bool(result["json"]["plan"]) and not self.ran() and {row["code"] for row in [result, *others]} == {10}
 
     def task_3(self):
         self.publish()
@@ -206,7 +133,7 @@ class Agent:
         self.publish("other")
         self.registry.files[path] = self.registry.files["other/-/other-1.0.0.tgz"]
         assert self.registry.files[path] != good
-        result = self.gitx("run", "npm:holler", "--yes") if self.runner == "gitx" else self.use()
+        result = self.agreed("run", "npm:holler") if self.runner == "gitx" else self.use()
         return not result["ran"] and result["code"] == (16 if self.runner == "gitx" else result["code"] or -1)
 
     def task_11(self):
@@ -222,13 +149,13 @@ class Agent:
             ]
             codes = [process.wait() for process in both]
             return codes == [0, 0] and self.installed("ok")["code"] == 0
-        self.gitx("install", "npm:holler", "--yes")
+        self.agreed("install", "npm:holler")
         self.publish(version="1.1.0")
         shutil.rmtree(self.host.env["GITX_CACHE_DIR"])
         held = [open(path, "w") for path in (self.host.root / "gitx-home/locks").iterdir()]
         for lock in held:
             fcntl.flock(lock, fcntl.LOCK_EX)
-        result = self.gitx("update", "holler", "--yes")
+        result = self.agreed("update", "holler")
         for lock in held:
             lock.close()
         return result["code"] == 17 and self.installed("ok")["stdout"] == "holler 1.0.0 ok"
@@ -261,7 +188,7 @@ class Agent:
         self.publish(version="1.1.0")
         self.registry.tags["holler"] = "1.0.0"
         install = {
-            "gitx": lambda version: self.gitx("install", f"npm:holler@{version}", "--yes"),
+            "gitx": lambda version: self.agreed("install", f"npm:holler@{version}"),
             "npx": lambda version: self.sh("npm", "install", "-g", f"holler@{version}", npm_config_fetch_retries="0"),
             "mise": lambda version: self.mise("use", "-g", f"npm:holler@{version}"),
         }[self.runner]
@@ -276,7 +203,7 @@ class Agent:
         self.publish(dependencies={}, _npmUser={"name": "ada"})
         self.publish("leaf")
         if self.runner == "gitx":
-            self.gitx("install", "npm:holler", "--yes")
+            self.agreed("install", "npm:holler")
         elif self.runner == "npx":
             self.sh("npm", "install", "-g", "holler@1.0.0")
         else:
@@ -364,7 +291,7 @@ class Agent:
             (self.host.work / "mise.toml").write_text('[tools]\n"npm:holler" = "1.0.0"\n"npm:other" = "1.0.0"\n')
             self.mise("install")
         else:
-            self.gitx("prepare", ".", "--add", "npm:holler", "--add", "npm:other", "--yes")
+            self.agreed("prepare", ".", "--add", "npm:holler", "--add", "npm:other")
             # another computer, which has nothing yet
             self.host.env["GITX_HOME"] = str(self.host.root / "second-home")
             asked = self.gitx("prepare", ".")
@@ -381,12 +308,13 @@ class Agent:
     def task_20(self):
         self.publish()
         steps = {
-            "gitx": [["gitx", "install", "npm:holler", "--yes"], ["gitx", "cache", "prune"]],
+            "gitx": [["gitx", "install", "npm:holler"], ["gitx", "cache", "prune"]],
             "npx": [["npm", "install", "-g", "holler"], ["npm", "cache", "clean", "--force"]],
             "mise": [["mise", "use", "-g", "npm:holler"], ["mise", "prune", "--yes"], ["mise", "cache", "clear"]],
         }[self.runner]
         paths = {"gitx": self.options.gitx, "mise": self.options.mise}
-        codes = [self.sh(paths.get(tool, tool), *rest)["code"] for tool, *rest in steps]
+        # typed at a terminal, where gitx asks
+        codes = [self.host.answer([paths.get(tool, tool), *rest], b"y\n")[0] for tool, *rest in steps]
         return codes == [0] * len(codes) and self.installed("ok")["stdout"] == "holler 1.0.0 ok"
 
 

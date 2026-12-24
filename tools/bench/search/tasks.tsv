@@ -150,3 +150,72 @@ exact-12	exact	held	cowsay	cowsay
 exact-13	exact	tune	typescript	typescript
 exact-14	exact	held	golangci-lint	golangci-lint
 exact-15	exact	tune	cargo-nextest	cargo-nextest
+# fixed set search-2, written on 24 December 2026 before a run on it. nothing fits the first group, and something ordinary fits the second
+nothing-01	unclear	tune	remind the postman to feed my tortoise	none:
+nothing-02	unclear	held	convert knitting patterns into submarine sonar commands	none:
+nothing-03	unclear	tune	calibrate a church organ from a spreadsheet of tides	none:
+nothing-04	unclear	held	count the freckles on scanned passports	none:
+nothing-05	unclear	tune	schedule sheep shearing by lunar eclipse	none:
+nothing-06	unclear	held	turn my handwriting into volcano alerts	none:
+nothing-07	unclear	tune	negotiate rent with my landlord by fax	none:
+nothing-08	unclear	held	detect ghosts in postgres backups	none:
+nothing-09	unclear	tune	bake sourdough from git commit history	none:
+nothing-10	unclear	held	sort jigsaw pieces by smell	none:
+nothing-11	unclear	tune	steer a hot air balloon with kubernetes labels	none:
+nothing-12	unclear	held	translate crossword clues into plumbing diagrams	none:
+nothing-13	unclear	tune	find lost socks using terraform state	none:
+nothing-14	unclear	held	grade the ripeness of avocados over ssh	none:
+nothing-15	unclear	tune	write haiku about my electricity meter in welsh	none:
+nothing-16	unclear	held	polish antique silver with a webhook	none:
+nothing-17	unclear	tune	referee a chess boxing match from cron	none:
+nothing-18	unclear	held	estimate how many bees live in a jpeg of a tree	none:
+nothing-19	unclear	tune	rotate the tyres on my tractor	none:
+nothing-20	unclear	held	apologise to my neighbour in morse code by drone	none:
+nothing-21	unclear	tune	choose curtains that match a yaml file	none:
+nothing-22	unclear	held	measure the loneliness of unused css classes for a poet	none:
+nothing-23	unclear	tune	make a cat file its own taxes	none:
+nothing-24	unclear	held	train pigeons to deliver docker images	none:
+nothing-25	unclear	tune	repair a cracked violin bridge from the terminal	none:
+nothing-26	unclear	held	reserve a seat on a ferry in 1912	none:
+nothing-27	unclear	tune	tell me which of my houseplants is lying	none:
+nothing-28	unclear	held	play the bodhran through a printer queue	none:
+nothing-29	unclear	tune	stop my toaster joining the parish council	none:
+nothing-30	unclear	held	forecast hurling results from tea leaves	none:
+nothing-31	unclear	tune	iron shirts according to semantic versioning	none:
+nothing-32	unclear	held	find a dentist for a stone gargoyle	none:
+nothing-33	unclear	tune	umpire village cricket using log levels	none:
+nothing-34	unclear	held	dye wool the colour of a failing build	none:
+nothing-35	unclear	tune	mend a leaking roof with regular expressions	none:
+nothing-36	unclear	held	teach a parrot the periodic table in cobol	none:
+nothing-37	unclear	tune	pair socks with integration tests	none:
+nothing-38	unclear	held	locate buried treasure from an old invoice	none:
+nothing-39	unclear	tune	steam vegetables with a load balancer	none:
+nothing-40	unclear	held	harvest turnips by graphql subscription	none:
+nothing-41	unclear	tune	write a letter to santa in assembly for my aunt	none:
+nothing-42	unclear	held	decide which hedgehog should be mayor	none:
+nothing-43	unclear	tune	wax a surfboard over websocket	none:
+nothing-44	unclear	held	hire a lighthouse keeper from a csv of storms	none:
+nothing-45	unclear	tune	breed racing snails with feature flags	none:
+nothing-46	unclear	held	descale my kettle through a reverse proxy	none:
+nothing-47	unclear	tune	arrange a wedding between two printers	none:
+nothing-48	unclear	held	untangle fishing nets using a dependency graph of cousins	none:
+niche-01	niche	tune	draw a sequence diagram from plain text	mermaid|@mermaid-js/mermaid-cli|mermaid-cli|plantuml|mscgen|d2|seqdiag|js-sequence-diagrams|sequence-diagram-cli|websequencediagrams
+niche-02	niche	held	convert a heic photo to jpeg	heic-convert|libheif|imagemagick|heic2any|heic-cli|pillow-heif|heif-convert|heic-to|heic-jpg-exif|heic2jpg|heictojpg|heic-to-jpg
+niche-03	niche	tune	show the weather forecast in the terminal	wego|wttr|weather-cli|wthrr|wttrbar|stormy|girouette|rustormy|outside|weathr|weather
+niche-04	niche	held	check a sitemap for broken links	linkinator|broken-link-checker|lychee|muffet|linkchecker|hyperlink|sitemap-checker|blc
+niche-05	niche	tune	generate a qr code from text	qrencode|qrcode|qrcode-terminal|qr|segno|qrterminal|qrc|qrrs|qrcode-cli|qr-code-generator
+niche-06	niche	held	split a pdf into single pages	pdfcpu|qpdf|pdftk|pdftk-java|pdfly|poppler|pypdf|stapler|pdfseparate|pdf-split
+niche-07	niche	tune	find duplicate photos	czkawka|czkawka_cli|imagededup|dupeguru|findimagedupes|fclones|jdupes|fdupes|rmlint|difpy|dedupe
+niche-08	niche	held	rip audio from a video file	ffmpeg|ffmpeg-static|yt-dlp|moviepy|audio-extract|extract-audio|video-to-audio
+niche-09	niche	tune	print a calendar for the month	cal|calcurse|gcal|khal|calcure|cal-cli|calendar-cli|ccal|when|calendar
+niche-10	niche	held	turn a csv file into a markdown table	csv2md|csvtomd|csv-to-markdown-table|csvkit|miller|csv-to-markdown|markdown-table-cli|csv2md-cli|mdtable|tabulate|csv2markdown|csv-to-md
+niche-11	niche	tune	speak text aloud	say|espeak|espeak-ng|gtts|gtts-cli|piper-tts|pyttsx3|edge-tts|festival|flite|say-cli|tts
+niche-12	niche	held	simulate a slow network connection	toxiproxy|comcast|throttle|@sitespeed.io/throttle|tc|slow-network|tcconfig|trickle|wondershaper|toxiproxy-cli
+niche-13	niche	tune	count words in a latex document	texcount|texlive|latexcount|texwordcount|detex|opendetex
+niche-14	niche	held	watch a folder and sync it to a server	lsyncd|watchexec|rsync|mutagen|unison|syncthing|fswatch|watch-rsync|rsyncy|sshfs|live-sync|remote-sync|file-sync
+niche-15	niche	tune	make an animated gif of a terminal session	asciinema|agg|vhs|terminalizer|t-rec|ttygif|termtosvg|svg-term-cli|svg-term|menyoki|asciicast2gif
+niche-16	niche	held	encrypt a file with a password	age|gnupg|gpg|picocrypt|openssl|rage|ccrypt|sops|aescrypt|encrypt-cli|kryptor|hat-cli|pyaescrypt|scrypt|magic-wormhole
+niche-17	niche	tune	print a file with syntax colours	bat|cli-highlight|pygments|highlight|ccat|chroma|glow|source-highlight|vimcat|syncat
+niche-18	niche	held	find which process holds a port	lsof|fkill-cli|port-who|killport|kill-port|whoisonport|portless|fkill|pid-port|find-process|somo|snitch|witr|rustnet|what-port|portkill
+niche-19	niche	tune	draw a flame graph of a python program	py-spy|flameprof|pyflame|austin|austin-python|flamegraph|pyinstrument|scalene|speedscope|snakeviz|flameprofile
+niche-20	niche	held	turn a web page into an epub book	percollate|epub-gen|pandoc|web2epub|webtoepub|calibre|readability-cli|papeer|epubify|url2epub|html2epub|pypub|monolith|web-to-epub

@@ -218,8 +218,8 @@ pub fn set_rule(key: &str, value: &str) -> Result<String> {
         }
         "yes-flag" => {
             let on = switch()?;
-            if on && file.yes_flag == Some(false) {
-                needs_person("turning --yes back on")?;
+            if on && file.yes_flag != Some(true) {
+                needs_person("letting --yes approve")?;
             }
             file.yes_flag = Some(on);
         }

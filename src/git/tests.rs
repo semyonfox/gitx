@@ -34,6 +34,12 @@ fn rejects_remote_helpers_that_can_execute_during_resolution() {
     assert!(validate_remote("git@example.test:owner/tool.git").is_ok());
 }
 
+/// The same number after another checkout means nothing was fetched again.
+#[cfg(unix)]
+fn folder_number(checkout: &super::GitCheckout) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(&fs::metadata(&checkout.dir).unwrap())
+}
+
 #[test]
 #[cfg(unix)]
 fn resolves_named_refs_and_reuses_commit_cache() {
@@ -43,12 +49,12 @@ fn resolves_named_refs_and_reuses_commit_cache() {
     let source = Source::parse(&format!("{}@main", fixture.remote_url)).unwrap();
 
     let first = checkout_source(&paths, &source).unwrap();
+    let fetched = folder_number(&first);
     let second = checkout_source(&paths, &source).unwrap();
 
     assert_eq!(first.commit, fixture.first_commit);
-    assert!(!first.cache_hit);
     assert_eq!(second.commit, first.commit);
-    assert!(second.cache_hit);
+    assert_eq!(folder_number(&second), fetched);
     assert_eq!(
         fs::read_to_string(second.dir.join("index.js")).unwrap(),
         "v1\n"
@@ -100,6 +106,7 @@ fn refreshes_a_moved_named_ref_without_losing_the_old_snapshot() {
     let paths = CachePaths::from_root_for_tests(cache.path());
     let source = Source::parse(&format!("{}@main", fixture.remote_url)).unwrap();
     let first = checkout_source(&paths, &source).unwrap();
+    let fetched = folder_number(&first);
 
     let second_commit = fixture.push_change("v2\n");
     let second = checkout_source(&paths, &source).unwrap();
@@ -112,7 +119,7 @@ fn refreshes_a_moved_named_ref_without_losing_the_old_snapshot() {
         fs::read_to_string(second.dir.join("index.js")).unwrap(),
         "v2\n"
     );
-    assert!(old.cache_hit);
+    assert_eq!(folder_number(&old), fetched);
     assert_eq!(
         fs::read_to_string(old.dir.join("index.js")).unwrap(),
         "v1\n"
@@ -135,7 +142,6 @@ fn replaces_an_incomplete_or_corrupt_snapshot_instead_of_blessing_it() {
 
     let repaired = checkout_source(&paths, &source).unwrap();
 
-    assert!(!repaired.cache_hit);
     assert_eq!(
         fs::read_to_string(repaired.dir.join("index.js")).unwrap(),
         "v1\n"

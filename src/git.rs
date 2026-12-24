@@ -28,7 +28,6 @@ pub struct GitCheckout {
     pub requested_ref: Option<String>,
     pub commit: String,
     pub dir: PathBuf,
-    pub cache_hit: bool,
     /// clean-up leaves the snapshot alone until this is gone
     _in_use: Arc<fs::File>,
 }
@@ -246,7 +245,6 @@ fn checkout_commit(
         requested_ref: requested_ref.map(str::to_string),
         dir: remote_dir.join(&commit),
         commit,
-        cache_hit,
         _in_use: Arc::new(in_use),
     })
 }

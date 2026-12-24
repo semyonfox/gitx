@@ -118,12 +118,14 @@ class Host:
         self.work, self.bin = self.root / "work", self.root / "bin"
         for directory in (self.work, self.bin, self.root / "tmp"):
             directory.mkdir()
+        (self.root / "agreed.toml").write_text("yes_flag = true\n")
         self.env = {
             "HOME": str(self.root),
             "TMPDIR": str(self.root / "tmp"),
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "GITX_CACHE_DIR": str(self.root / "gitx"),
             "GITX_HOME": str(self.root / "gitx-home"),
+            "GITX_RULES": str(self.root / "agreed.toml"),
             "GITX_NPM_REGISTRY": registry.url,
             "npm_config_registry": f"{registry.url}/",
             "npm_config_update_notifier": "false",

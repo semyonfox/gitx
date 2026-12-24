@@ -91,6 +91,11 @@ def line(origin, name, **fields):
     return {"o": origin, "n": name, **{key: value for key, value in fields.items() if value not in (None, "", [], {})}}
 
 
+def retired(notice):
+    # some old packages have true or an empty text there
+    return (text(notice, 200) or "deprecated by its author") if notice else None
+
+
 def repository(url):
     if isinstance(url, dict):
         url = url.get("url")
@@ -142,6 +147,7 @@ def npm(state):
         found.setdefault(name, line("npm", name))
     ranked = sorted(found, key=lambda name: (order.get(name, len(order)), -found[name].get("q", 0)))
 
+    # npm's search leaves retired packages out, so only a name's own page says it
     def described(name):
         entry = found[name]
         if "d" in entry or name.startswith("@types/"):
@@ -155,12 +161,12 @@ def npm(state):
         return line(
             "npm", name, d=text(about if isinstance(about, str) else ""), k=words[:15], r=link,
             c=sorted(commands)[:8] if isinstance(commands, dict) else [name.split("/")[-1]] if commands else [],
-            w=(latest.get("_npmUser") or {}).get("name"),
+            w=(latest.get("_npmUser") or {}).get("name"), x=retired(latest.get("deprecated")),
         )
 
     registry = Site(state, 0.12)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for place, entry in enumerate(pool.map(described, ranked[:8000])):
+        for place, entry in enumerate(pool.map(described, ranked[:len(popular)])):
             if place % 1000 == 0:
                 print(f"npm details {place}", flush=True)
             found[ranked[place]] = entry
@@ -191,6 +197,7 @@ def pypi(state, count):
             k=[word for word in [*words, *topics, "command-line" if console else ""] if word][:20],
             w=repo.split("/")[3] if repo.count("/") >= 4 else person(info.get("author")),
             r=repo, u=max(uploads, default=""), p=place + 1,
+            x="its author marks it as inactive" if any("7 - Inactive" in part for part in info.get("classifiers") or []) else None,
         )
 
     with concurrent.futures.ThreadPoolExecutor(4) as pool:

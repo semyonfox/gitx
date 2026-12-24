@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""makes data/seed.jsonl.gz, the well-known tools GitX can find with no network,
+"""makes data/seed.jsonl.gz, the well-known tools GitX can find with no network
+and the widely used packages their authors retired,
 and data/names.gz, the most used names of each source in order
 
 usage: mise registry --json > registry.json && seed.py registry.json index.jsonl.gz
@@ -50,6 +51,9 @@ def main():
             words = {word.lower() for word in entry.get("k", [])}
             command = entry.get("c") or words & {"cli", "cli-app", "command-line", "command-line-utilities"}
             tool = f"{entry['o']}:{entry['n']}"
+            if entry.get("x") and entry["o"] != "brew":
+                found[tool] = {**found.get(tool, {}), **{key: entry[key] for key in ("o", "n", "p", "x")}}
+                continue
             if not command or not entry.get("d") or entry.get("p", 1e9) > DEEP.get(entry["o"], 0):
                 continue
             kept = found.get(tool, {"a": [], "c": [], "s": []})

@@ -93,6 +93,10 @@ key_env = "BUCKET_KEY"
 secret_env = "BUCKET_SECRET"
 ```
 
+It gets ten seconds to begin an answer and may then go quiet for twenty. A slow
+download that keeps moving has no limit. An upload needs 100 KB a second or
+better. Past that the registry answers 502 and writes it to its log.
+
 `docker compose --profile bucket up -d` starts a local one to try it with. It
 reads its keys from `s3.json`.
 

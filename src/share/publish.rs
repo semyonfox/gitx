@@ -166,11 +166,12 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
             "say who can see it, because this is its first release",
         )
         .with("plan", document)
-        .next("gitx publish --public --yes  # anyone can see and install it")
-        .next("gitx publish --private --yes  # only your team")
+        .next("gitx publish --public  # anyone can see and install it")
+        .next("gitx publish --private  # only your team")
         .into());
     }
     if request.yes
+        && crate::tool::yes_counts()?
         && let Some(private) = private
     {
         return Ok(private);
@@ -178,10 +179,10 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
     if !terminal {
         return Err(Stop::new(
             StopCode::NeedsApproval,
-            "a person has to agree before this is sent",
+            "a person has to agree at a terminal before this is sent",
         )
         .with("plan", document)
-        .next("gitx publish --yes")
+        .next("gitx publish")
         .into());
     }
     eprintln!("{shown}");

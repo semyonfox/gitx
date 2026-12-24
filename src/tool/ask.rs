@@ -187,10 +187,17 @@ pub fn ask(plan: &Plan, judged: &Judged) -> Result<Scope> {
     }
 }
 
-pub fn needs_approval(plan: &Plan, judged: &Judged) -> GitxError {
+/// What `--yes` gets where it does not count.
+pub const YES_IS_NOT_ENOUGH: &str = "--yes is not an approval here. ";
+
+pub fn needs_approval(plan: &Plan, judged: &Judged, said_yes: bool) -> GitxError {
     let mut stop = Stop::new(
         StopCode::NeedsApproval,
-        format!("{} needs a person's approval. Nothing ran", plan.pinned()),
+        format!(
+            "{}{} needs a person's approval. Nothing ran",
+            if said_yes { YES_IS_NOT_ENOUGH } else { "" },
+            plan.pinned()
+        ),
     )
     .next(format!("gitx approve {}", plan.id));
     if let serde_json::Value::Object(fields) = plan.document(judged) {

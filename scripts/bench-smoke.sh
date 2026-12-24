@@ -39,6 +39,7 @@ if [[ "$BENCH_ROOT" == "/" || "$BENCH_ROOT" == "$ROOT_DIR" ]]; then
   printf 'Refusing unsafe benchmark root: %s\n' "$BENCH_ROOT" >&2
   exit 2
 fi
+printf 'yes_flag = true\n' > "$BENCH_ROOT/rules.toml"
 
 dispose_benchmark_root() {
   if [[ "$BENCH_ROOT_CREATED" != "1" || "${KEEP_BENCH_DIR:-0}" == "1" ]]; then
@@ -193,7 +194,7 @@ gitx_npm() {
   local cache_dir="$1"
   local -a args=()
   read -r -a args <<< "$PACKAGE_RUN_ARGS"
-  env GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
+  env GITX_RULES="$BENCH_ROOT/rules.toml" GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
     "$GITX_BIN" exec "$PACKAGE" --backend npm --yes -- "${args[@]}"
 }
 
@@ -215,7 +216,7 @@ gitx_pnpm() {
   local cache_dir="$1"
   local -a args=()
   read -r -a args <<< "$PACKAGE_RUN_ARGS"
-  env GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
+  env GITX_RULES="$BENCH_ROOT/rules.toml" GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
     "$GITX_BIN" exec "$PACKAGE" --backend pnpm --yes -- "${args[@]}"
 }
 

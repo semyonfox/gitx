@@ -21,7 +21,7 @@ use crate::{
     contract::{Stop, StopCode, answer, json_mode},
     display::shell_quote,
     error::Result,
-    find, toolchain,
+    find, prompt, toolchain,
 };
 
 /// A kind of project: its manifest, and the managers with their lockfiles.
@@ -263,18 +263,16 @@ pub fn add(request: &Add) -> Result<Option<String>> {
             .into());
         }
         let name = tool.npm_name().into_owned();
-        if !request.yes
+        if !(request.yes && rules.yes_flag())
             && let Some((other, why)) = find::slip(tool.origin.as_str(), &name)
         {
-            return Err(Stop::new(
+            prompt::confirm(Stop::new(
                 StopCode::NeedsApproval,
                 format!(
-                    "{name} is {why} from {other}, which far more people use. Nothing was added"
+                    "{name} is {why} from {other}, which far more people use. A person has to say it is the one they mean. Nothing was added"
                 ),
             )
-            .next(format!("gitx add {}:{other}", tool.origin))
-            .next(format!("gitx add --yes {}", shell_quote(input)))
-            .into());
+            .next(format!("gitx add {}:{other}", tool.origin)))?;
         }
         names.push(match (&tool.requested, kind.origin) {
             (Some(version), Origin::Pypi) => format!("{name}=={version}"),

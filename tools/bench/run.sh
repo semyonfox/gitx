@@ -255,7 +255,11 @@ try:
     os.makedirs(base_bin, exist_ok=True)
     os.makedirs(base_home, exist_ok=True)
 
+    rules = os.path.join(tmp_root, "rules.toml")
+    with open(rules, "w") as file:
+        file.write("yes_flag = true\n")
     base_env = {
+        "GITX_RULES": rules,
         "GITX_CACHE_DIR": base_cache,
         "GITX_BIN_DIR": base_bin,
         "HOME": base_home,

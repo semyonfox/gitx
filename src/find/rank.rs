@@ -14,6 +14,8 @@ const OTHER_FORM: f64 = 0.6;
 const LENGTH: f64 = 0.45;
 const NOT_A_COMMAND: f64 = 0.7;
 const USE: f64 = 0.8;
+/// what is left of the score when its author retired it everywhere
+const RETIRED: f64 = 0.3;
 /// how many different words a usual project says about itself
 const USUAL_LENGTH: f64 = 9.7;
 
@@ -180,7 +182,12 @@ pub fn rank(
             let short = 0.6 + 0.4 * said.shortness().min(1.4);
             found.matched = matched;
             found.covers = relevance;
-            Some((relevance * short * runs * (1.0 + USE * used), found))
+            let alive = if found.all().all(|entry| entry.retired.is_some()) {
+                RETIRED
+            } else {
+                1.0
+            };
+            Some((relevance * short * runs * alive * (1.0 + USE * used), found))
         })
         .collect();
     found.sort_by(|left, right| {

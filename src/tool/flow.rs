@@ -238,16 +238,7 @@ impl Session {
             }
             Standing::Refused => Err(self.refusal(plan, &judged)),
             Standing::NeedsApproval => {
-                let (scope, via) = if yes {
-                    if !self.rules.yes_flag() {
-                        return Err(Stop::new(
-                            StopCode::NeedsApproval,
-                            "your rules say --yes is not enough. A person has to approve this",
-                        )
-                        .with("plan", &plan.id)
-                        .next(format!("gitx approve {}", plan.id))
-                        .into());
-                    }
+                let (scope, via) = if yes && self.rules.yes_flag() {
                     if !json_mode() {
                         eprintln!("{}", ask::card(plan, &judged));
                     }
@@ -255,7 +246,7 @@ impl Session {
                 } else if ask::at_terminal() {
                     (ask::ask(plan, &judged)?, Via::Terminal)
                 } else {
-                    return Err(ask::needs_approval(plan, &judged));
+                    return Err(ask::needs_approval(plan, &judged, yes));
                 };
                 let decision = Decision::new(plan, scope, via);
                 decisions::record(&self.home, &decision)?;
@@ -494,7 +485,7 @@ fn apply_inner(id: &str, report: Option<&PathBuf>) -> Result<Option<String>> {
     let judged = plan.judge(&session.home, &session.rules)?;
     match judged.standing {
         Standing::Allowed => {}
-        Standing::NeedsApproval => return Err(ask::needs_approval(&plan, &judged)),
+        Standing::NeedsApproval => return Err(ask::needs_approval(&plan, &judged, false)),
         Standing::Refused => return Err(session.refusal(&plan, &judged)),
     }
     if plan.action == Action::Install {

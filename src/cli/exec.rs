@@ -2,6 +2,7 @@ use clap::{Args, ValueEnum};
 
 use crate::{
     error::{GitxError, Result},
+    install::legacy,
     npm::{self, PackageBackend, PackageRunRequest},
     report, tool,
 };
@@ -27,7 +28,7 @@ pub(super) struct ExecCommand {
     #[arg(last = true)]
     args: Vec<String>,
 
-    /// Run without an interactive confirmation prompt.
+    /// Run it without asking. Needs `yes-flag` on in your rules.
     #[arg(short = 'y', long)]
     yes: bool,
 
@@ -80,13 +81,17 @@ impl ExecCommand {
         for package in first.chain(&self.packages) {
             tool::forbid_npm(package)?;
         }
+        // a command installed by an older GitX starts itself this way
+        let agreed = self.yes
+            && (tool::yes_counts()?
+                || self.packages.is_empty() && legacy::is_installed(&format!("npm:{target}"))?);
         report::step(format!("Preparing package command {target}"));
         npm::run_package(PackageRunRequest {
             target,
             packages: self.packages,
             args: self.args,
             backend: self.backend.into(),
-            yes: self.yes,
+            agreed,
             allow_scripts: self.allow_scripts,
             allow_dangerous_scripts: self.allow_dangerous_scripts,
             preview: self.preview,

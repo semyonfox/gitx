@@ -170,7 +170,7 @@ gitx rules set wait-hours 72
 | --- | --- | --- |
 | `default` | `allow`, `ask` or `refuse` when no rule fits | `ask` |
 | `wait-hours` | How old a release has to be | 24 |
-| `yes-flag` | Whether `--yes` counts as an approval | on |
+| `yes-flag` | Whether `--yes` counts as an approval. Only your own file can switch it on | off |
 | `cache-limit-mb` | Space for files no installed tool needs | 5000 |
 | `engine` | `npm`, `bun` or `pnpm` for npm tools, or `auto` | `auto` |
 | `shared-cache` | Address of a GitX registry to get npm files from, or `off` | off |
@@ -183,6 +183,21 @@ or installed.
 Refuse beats ask, and ask beats allow. A project can add `.gitx/rules.toml`,
 which can only make things stricter. A rule that loosens something needs a
 person at a terminal.
+
+### Build servers
+
+Nobody is there to ask, so give the job a rules file of its own. Allowing only
+the tools it needs is safest:
+
+```toml
+# ci/gitx-rules.toml, used with GITX_RULES=ci/gitx-rules.toml
+[[rule]]
+tools = ["npm:prettier"]
+answer = "allow"
+```
+
+Add `yes_flag = true` instead if every `--yes` in the job should count.
+
 
 Rules cover what GitX fetches. `gitx task` and a folder of your own run what the
 project says, whatever the rules are.

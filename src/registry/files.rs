@@ -1,6 +1,9 @@
 //! Package files, stored once under their hash and never overwritten.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use aws_lc_rs::{digest, hmac};
 use axum::body::{Body, Bytes};
@@ -10,6 +13,7 @@ use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
 use crate::{
+    contract::{Stop, StopCode},
     error::{GitxError, Result},
     time,
     tool::{Hasher, home},
@@ -27,6 +31,14 @@ pub struct Bucket {
     pub key_env: String,
     pub secret_env: String,
 }
+
+/// How long a bucket may take to begin its answer, and to go quiet during one.
+/// Neither limits the whole file, however slow the line is.
+const FIRST_WORD: Duration = Duration::from_secs(10);
+const QUIET: Duration = Duration::from_secs(20);
+/// A bucket says nothing while it receives a file, so sending gets time for
+/// its size. Slower than this many bytes a second is as good as stuck.
+const SLOWEST: u64 = 100_000;
 
 fn auto() -> String {
     "auto".to_string()
@@ -51,11 +63,51 @@ fn bucket_error(source: reqwest::Error) -> GitxError {
     }
 }
 
+fn silent(limit: Duration) -> GitxError {
+    eprintln!(
+        "the storage bucket did not answer within {} seconds",
+        limit.as_secs()
+    );
+    Stop::new(
+        StopCode::SourceUnreachable,
+        format!(
+            "the registry's file storage did not answer within {} seconds. Try again later",
+            limit.as_secs()
+        ),
+    )
+    .into()
+}
+
+/// Send it, and wait only so long for the answer to begin.
+async fn answer(request: reqwest::RequestBuilder, limit: Duration) -> Result<reqwest::Response> {
+    tokio::time::timeout(limit, request.send())
+        .await
+        .map_err(|_| silent(limit))?
+        .map_err(bucket_error)
+}
+
+/// The body in pieces, given up on when it goes quiet.
+fn steady(answer: reqwest::Response) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
+    futures_util::stream::try_unfold(answer, async |mut answer| {
+        let piece = tokio::time::timeout(QUIET, answer.chunk())
+            .await
+            .map_err(|_| silent(QUIET))?
+            .map_err(bucket_error)?;
+        Ok(piece.map(|piece| (piece, answer)))
+    })
+}
+
 impl Files {
-    pub fn open(data: &Path, bucket: Option<&Bucket>, http: reqwest::Client) -> Result<Self> {
+    pub fn open(data: &Path, bucket: Option<&Bucket>) -> Result<Self> {
         let Some(bucket) = bucket else {
             return Ok(Self::Folder(data.join("files")));
         };
+        // the limits above take the place of one that would also cut off a
+        // long upload
+        let http = super::client()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .map_err(super::no_client)?;
         let read = |name: &str| {
             std::env::var(name)
                 .map_err(|_| GitxError::Message(format!("the storage key ${name} is not set")))
@@ -81,7 +133,7 @@ impl Files {
                 .unwrap_or(false)),
             Self::Bucket { http, .. } => {
                 let request = self.signed(http, "HEAD", &Self::place(digest), b"");
-                let answer = request.send().await.map_err(bucket_error)?;
+                let answer = answer(request, FIRST_WORD).await?;
                 if answer.status() == reqwest::StatusCode::NOT_FOUND {
                     return Ok(false);
                 }
@@ -121,11 +173,11 @@ impl Files {
                 let body = tokio::fs::read(from.path())
                     .await
                     .map_err(home::io(from.path(), "reading"))?;
-                self.signed(http, "PUT", &Self::place(digest), &body)
-                    .body(body)
-                    .send()
-                    .await
-                    .and_then(reqwest::Response::error_for_status)
+                let limit = QUIET + Duration::from_secs(body.len() as u64 / SLOWEST);
+                let request = self.signed(http, "PUT", &Self::place(digest), &body);
+                answer(request.body(body), limit)
+                    .await?
+                    .error_for_status()
                     .map(drop)
                     .map_err(bucket_error)
             }
@@ -148,13 +200,13 @@ impl Files {
             }
             Self::Bucket { http, .. } => {
                 let request = self.signed(http, "GET", &Self::place(digest), b"");
-                let answer = request.send().await.map_err(bucket_error)?;
+                let answer = answer(request, FIRST_WORD).await?;
                 if answer.status() == reqwest::StatusCode::NOT_FOUND {
                     return Ok(None);
                 }
                 let answer = answer.error_for_status().map_err(bucket_error)?;
                 let size = answer.content_length();
-                Ok(Some((proven(digest, answer.bytes_stream())?, size)))
+                Ok(Some((proven(digest, steady(answer))?, size)))
             }
         }
     }
@@ -174,12 +226,17 @@ impl Files {
             }
             Self::Bucket { http, .. } => {
                 let request = self.signed(http, "GET", &Self::place(digest), b"");
-                let answer = request.send().await.map_err(bucket_error)?;
+                let answer = answer(request, FIRST_WORD).await?;
                 if answer.status() == reqwest::StatusCode::NOT_FOUND {
                     return Ok(None);
                 }
                 let answer = answer.error_for_status().map_err(bucket_error)?;
-                Ok(Some(answer.bytes().await.map_err(bucket_error)?.to_vec()))
+                let mut body = Vec::new();
+                let mut pieces = std::pin::pin!(steady(answer));
+                while let Some(piece) = pieces.next().await {
+                    body.extend_from_slice(&piece?);
+                }
+                Ok(Some(body))
             }
         }
     }

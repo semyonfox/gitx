@@ -66,3 +66,7 @@ pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
         npm_name(package).unwrap_or_else(|_| spec::ToolRef::new(spec::Origin::Npm, package, None));
     Rules::load()?.forbid(&tool)
 }
+
+pub(crate) fn yes_counts() -> crate::error::Result<bool> {
+    Rules::load().map(|rules| rules.yes_flag())
+}

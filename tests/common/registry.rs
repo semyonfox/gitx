@@ -221,10 +221,13 @@ pub struct Computer {
 
 impl Computer {
     pub fn new() -> Self {
-        Self {
+        let pc = Self {
             dir: tempfile::tempdir().unwrap(),
             registry: Registry::start(),
-        }
+        };
+        // most tests are not about who said yes
+        std::fs::write(pc.path("rules.toml"), "yes_flag = true\n").unwrap();
+        pc
     }
 
     pub fn path(&self, name: &str) -> std::path::PathBuf {

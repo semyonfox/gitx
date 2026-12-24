@@ -466,11 +466,11 @@ impl Finder {
                 (Status::NoSuchName, Some(note))
             } else {
                 let why = if self.request.offline {
-                    "was not checked online. Leave out --offline to check it"
+                    "That list is not complete, so offline GitX cannot tell whether it exists. Leave out --offline to find out"
                 } else {
-                    "could not be checked everywhere"
+                    "Not every source answered, so GitX cannot tell whether it exists"
                 };
-                let note = format!("{name} is not in the list saved here and {why}{more}");
+                let note = format!("{name} is not in the list saved here. {why}{more}");
                 (Status::NotFoundHere, Some(note))
             }
         };

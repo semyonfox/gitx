@@ -44,10 +44,17 @@ gitx apply p_0123456789abcdef --report report.json
 A tool that ran keeps its own exit code, which can be one of these numbers.
 `--report FILE` says who ended the run and why.
 
-`--yes` counts as a person's approval. An agent should only add it when the
-person said yes to that exact tool. `gitx rules set yes-flag off` makes it
-worthless, and `gitx rules allow` is the better way to let an agent use known
-tools freely.
+`--yes` is not an approval unless the person's own rules say so, and GitX does
+not take that change from a program. To let an agent use known tools freely, a
+person runs `gitx rules allow`.
+
+## What this does not stop
+
+GitX runs as you, and so does your agent. An agent that sets out to get round
+GitX can edit your rules file, point `GITX_RULES` at another one, fake a
+terminal, or call npm itself. The rules stop mistakes and bad suggestions, not
+an agent working against you. For that, run the agent under another account or
+in a container, where your rules file is read-only.
 
 ## A skill to copy
 
@@ -60,7 +67,7 @@ description: Find and run developer tools safely. Use before npx, uvx, pipx, bun
 1. If you do not know the exact name, run `gitx search "<what it should do>" --json`. Never guess a package name.
 2. Run `gitx plan run <tool> --json -- <arguments>`. Keep the `npm:` or `pypi:` part.
 3. Exit code 0: run `gitx apply <plan>`. Exit code 10: tell the person what the tool is, who published it and why you need it, and ask them to run `gitx approve <plan>`. Then `gitx apply <plan>`.
-4. Never add `--yes` yourself, and never fall back to npx or uvx when GitX refuses.
+4. Never add `--yes`, never edit the rules, and never fall back to npx or uvx when GitX refuses.
 5. For a package the project itself needs, use `gitx add <package>`. For the project's own tasks, use `gitx task`.
 ```
 

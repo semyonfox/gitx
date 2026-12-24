@@ -120,8 +120,14 @@ fn an_agent_cannot_approve_its_own_plan() {
     let id = plan["plan"].as_str().unwrap();
     assert_eq!(pc.json(&["approve", id]).0, 10);
     assert_eq!(pc.json(&["apply", id]).0, 10);
-    fs::write(pc.path("rules.toml"), "yes_flag = false\n").unwrap();
+    fs::remove_file(pc.path("rules.toml")).unwrap();
     assert_eq!(pc.json(&["run", "npm:holler", "--yes"]).0, 10);
+    let mut version = json!(null);
+    pc.registry
+        .edit("holler", |list| version = list["versions"]["1.0.0"].clone());
+    pc.registry.serve("/holler/1.0.0", &version);
+    assert_eq!(pc.json(&["exec", "holler@1.0.0", "--yes"]).0, 10);
+    assert_eq!(pc.json(&["rules", "set", "yes-flag", "on"]).0, 10);
     assert_eq!(pc.json(&["rules", "allow", "npm:holler"]).0, 10);
     assert_eq!(pc.json(&["rules", "refuse", "npm:holler"]).0, 0);
     assert_eq!(pc.json(&["rules", "forget", "npm:holler"]).0, 10);
