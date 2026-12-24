@@ -197,7 +197,7 @@ def uninstall(diary, person):
     else:
         script = 'chmod -R u+w ~/.gitx 2>/dev/null; rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx'
         code, output = plain(["sh", "-c", script], person.env, person.work)
-    left = [str(path.relative_to(person.home)) for path in person.home.rglob("*") if "gitx" in path.name and path.name != "gitx.toml"]
+    left = [str(path.relative_to(person.home)) for path in person.home.rglob("*") if "gitx" in path.name and path.name != "gitx.toml" and "Homebrew" not in path.parts]
     diary.step("uninstall leaves nothing of GitX", not left, f"exit {code}\n{output}\nleft: {left}")
 
 

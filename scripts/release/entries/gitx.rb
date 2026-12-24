@@ -1,7 +1,6 @@
 class Gitx < Formula
   desc "Find, check and run developer tools from many package sources"
   homepage "https://github.com/semyonfox/gitx"
-  version "{{version}}"
   license "MIT"
 
   on_macos do

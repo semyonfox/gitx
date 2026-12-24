@@ -250,9 +250,19 @@ fn winget(name: &str, asked: Option<&str>) -> Result<Option<Found>> {
     if let Some(version) = version {
         command.extend(owned(&["--version", version]));
     }
+    // without a source it also asks the Microsoft Store, which fails until
+    // somebody has accepted the store's terms
     let listed = read(
         "winget",
-        &["list", "--id", name, "--exact", "--disable-interactivity"],
+        &[
+            "list",
+            "--id",
+            name,
+            "--exact",
+            "--source",
+            "winget",
+            "--disable-interactivity",
+        ],
     )?;
     Ok(Some(Found {
         version: version.unwrap_or("the newest").to_string(),
