@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::json;
 
-use super::{App, CONFIG, INDEX, read_config};
+use super::{App, CONFIG, INDEX, keys::SigningKey, read_config};
 use crate::{
     contract::{StopCode, answer, stop},
     error::Result,
@@ -95,7 +95,11 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
     let had = settings
         .try_exists()
         .map_err(home::io(&settings, "looking for"))?;
-    if had && read_config(to)?.url != app.config.url {
+    let key = to.join("signing.key");
+    // the key also tells for a copy that was cut short and has no settings
+    let keyed = key.try_exists().map_err(home::io(&key, "looking for"))?;
+    let other = keyed && SigningKey::open(&key)?.public.keyid != app.key.public.keyid;
+    if other || had && read_config(to)?.url != app.config.url {
         return stop(
             StopCode::Refused,
             format!("{} is a copy of another registry", to.display()),
@@ -128,7 +132,7 @@ pub async fn backup(app: &App, to: &Path) -> Result<String> {
         added += 1;
     }
     // the key in use, because the file could have changed since it was opened
-    app.key.save(&to.join("signing.key"))?;
+    app.key.save(&key)?;
     let gone = |path: &Path| match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(home::io(path, "removing")(error)),
         _ => Ok(()),
