@@ -59,7 +59,6 @@ repositories. `gitx doctor` says which are there.
 | Say what may run without asking | `gitx rules allow "npm:@acme/*"` |
 | Manage it all in a browser | `gitx page` |
 | Share a package or a script | `gitx publish ./tidy.sh --public` |
-| Run your own registry | [Hosting guide](deploy/registry/README.md) |
 
 Names carry their source: `npm:prettier@3.6.2`, `pypi:ruff`, `cargo:ripgrep`,
 `go:github.com/air-verse/air`, `github:owner/repo@v1.0.0`,
@@ -115,6 +114,5 @@ read for people and agents. Older files that are still too big are listed in
 | [Using GitX from an agent](docs/agents.md) | JSON, exit codes, MCP and a skill |
 | [Architecture](docs/architecture.md) | How a name becomes files that run, and where things are |
 | [Product scope](docs/product-scope.md) | What GitX promises and leaves alone |
-| [Host a registry](deploy/registry/README.md) | Set up, upgrade, back up and restore |
 | [Catalogs](docs/catalogs.md) | Searching this computer, your own lists and Git hosts |
 | [Decisions](docs/adr) | Why some things are the way they are |

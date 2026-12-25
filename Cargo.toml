@@ -14,15 +14,13 @@ publish = false
 
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "form", "json"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "form"] }
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
 flate2 = "1.1.11"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
 maud = "0.27"
-pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "gzip", "json", "rustls", "stream"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "gzip", "json", "rustls"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -31,8 +29,7 @@ sha2 = "0.11.3"
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "macros", "sync", "time", "fs", "io-util", "process"] }
-tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "macros", "sync", "time"] }
 toml = "1.2.3"
 urlencoding = "2.1.3"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

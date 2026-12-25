@@ -4,7 +4,6 @@ use clap::{Args, Subcommand, ValueEnum};
 
 use crate::{
     error::Result,
-    registry::{self, AuditRequest, Init},
     share::{self, LoginRequest, PublishRequest, Where},
 };
 
@@ -48,10 +47,6 @@ pub(super) enum ShareCommand {
         #[arg(long)]
         yes: bool,
     },
-
-    /// Run a registry of your own.
-    #[command(subcommand)]
-    Registry(RegistryCommand),
 }
 
 #[derive(Debug, Args)]
@@ -97,69 +92,6 @@ enum To {
     Both,
 }
 
-#[derive(Debug, Subcommand)]
-pub(super) enum RegistryCommand {
-    /// Set up a registry in a folder.
-    Init {
-        dir: PathBuf,
-        /// Name of the first account, which runs the registry.
-        #[arg(long)]
-        owner: String,
-        /// The address people will use, when it is not the one below.
-        #[arg(long)]
-        url: Option<String>,
-        /// Address and port to listen on.
-        #[arg(long, default_value = "127.0.0.1:4873")]
-        listen: std::net::SocketAddr,
-        /// Hold only your own packages, and nothing from npm.
-        #[arg(long)]
-        without_npm: bool,
-        /// Ask for an account before showing anything.
-        #[arg(long)]
-        private: bool,
-        /// Let anyone make an account.
-        #[arg(long, conflicts_with = "private")]
-        open: bool,
-    },
-    /// Run it until it is stopped.
-    Serve { dir: PathBuf },
-    /// Make an account for someone and print its key.
-    Invite {
-        dir: PathBuf,
-        name: String,
-        #[arg(long, default_value = "")]
-        contact: String,
-        /// They can also answer reports and block packages.
-        #[arg(long)]
-        admin: bool,
-    },
-    /// Copy everything to another folder, which can be served as it is.
-    Backup { dir: PathBuf, to: PathBuf },
-    /// Read every stored file and compare it with its hash.
-    Check { dir: PathBuf },
-    /// Check one release and sign the result.
-    #[command(
-        after_help = "Examples:\n  gitx registry audit ./registry @mira/shipit@1.0.0 --by \"Ada Byron\" --what \"read the code\" --result clear --summary \"No network or file access\"\n  gitx registry audit ./registry chalk@5.6.2 --by \"Ada Byron\" --what semgrep -- semgrep scan --error\n\nA command runs inside the unpacked package. Exit code 0 means clear and 1 means concerns."
-    )]
-    Audit {
-        dir: PathBuf,
-        release: String,
-        /// Who stands behind the result.
-        #[arg(long)]
-        by: String,
-        /// What was checked.
-        #[arg(long)]
-        what: String,
-        /// clear, concerns or bad.
-        #[arg(long, required_unless_present = "command")]
-        result: Option<String>,
-        #[arg(long, default_value = "")]
-        summary: String,
-        #[arg(last = true)]
-        command: Vec<String>,
-    },
-}
-
 impl ShareCommand {
     pub(super) fn execute(self) -> Result<Option<String>> {
         match self {
@@ -195,58 +127,6 @@ impl ShareCommand {
                 undo,
                 yes,
             } => share::unpublish(&release, &reason, undo, yes),
-            Self::Registry(command) => return command.execute(),
-        }
-        .map(Some)
-    }
-}
-
-impl RegistryCommand {
-    fn execute(self) -> Result<Option<String>> {
-        match self {
-            Self::Init {
-                dir,
-                owner,
-                url,
-                listen,
-                without_npm,
-                private,
-                open,
-            } => registry::init(Init {
-                dir,
-                url,
-                listen,
-                without_npm,
-                private,
-                open,
-                owner,
-            }),
-            Self::Serve { dir } => return registry::serve(&dir).map(|()| None),
-            Self::Invite {
-                dir,
-                name,
-                contact,
-                admin,
-            } => registry::invite(&dir, &name, &contact, admin),
-            Self::Backup { dir, to } => registry::backup(&dir, &to),
-            Self::Check { dir } => registry::check(&dir),
-            Self::Audit {
-                dir,
-                release,
-                by,
-                what,
-                result,
-                summary,
-                command,
-            } => registry::audit(&AuditRequest {
-                dir,
-                release,
-                by,
-                what,
-                result,
-                summary,
-                command,
-            }),
         }
         .map(Some)
     }

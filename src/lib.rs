@@ -29,7 +29,6 @@ mod pack;
 mod page;
 mod preflight;
 mod prompt;
-pub mod registry;
 mod report;
 mod run;
 mod scanner;

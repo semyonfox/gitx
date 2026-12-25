@@ -42,53 +42,10 @@ pub struct Pack {
     pub files: BTreeMap<String, Entry>,
     pub unpacked: u64,
     pub secrets: Vec<Secret>,
-    pub readme: String,
 }
 
 fn refused(why: impl Into<String>) -> GitxError {
     Stop::new(StopCode::Refused, why).into()
-}
-
-/// The start of one file is enough to judge it on a page.
-pub const MOST_SHOWN: u64 = 200_000;
-
-/// The files with their sizes, and the start of the one asked for.
-pub struct Look {
-    pub names: Vec<(String, u64)>,
-    pub content: Option<Vec<u8>>,
-}
-
-/// Open a package that `read` accepted before.
-pub fn look(body: &[u8], wanted: &str) -> Result<Look> {
-    let bad = |error: std::io::Error| refused(format!("this is not a package file: {error}"));
-    let mut archive =
-        tar::Archive::new(flate2::read::MultiGzDecoder::new(body).take(MOST_BYTES + MOST_AROUND));
-    let (mut names, mut content) = (Vec::new(), None);
-    for entry in archive.entries().map_err(bad)? {
-        let mut entry = entry.map_err(bad)?;
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let full = entry
-            .path()
-            .map_err(bad)?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let Some((_, path)) = full.split_once('/') else {
-            continue;
-        };
-        if path == wanted {
-            let mut start = Vec::new();
-            (&mut entry)
-                .take(MOST_SHOWN)
-                .read_to_end(&mut start)
-                .map_err(bad)?;
-            content = Some(start);
-        }
-        names.push((path.to_string(), entry.size()));
-    }
-    names.sort();
-    Ok(Look { names, content })
 }
 
 /// Package managers do not agree on where an odd archive ends or what a file
@@ -168,7 +125,6 @@ pub fn read(body: &[u8]) -> Result<Pack> {
         tar::Archive::new(flate2::read::MultiGzDecoder::new(body).take(MOST_BYTES + MOST_AROUND));
     let mut files = BTreeMap::new();
     let mut manifest = None;
-    let mut readme = String::new();
     let mut secrets = Vec::new();
     let mut unpacked = 0;
     let mut chunk = vec![0; 64 * 1024];
@@ -238,12 +194,6 @@ pub fn read(body: &[u8]) -> Result<Pack> {
             }
             manifest = serde_json::from_slice(&content).ok();
         }
-        if readme.is_empty()
-            && !path.contains('/')
-            && path.to_ascii_lowercase().starts_with("readme")
-        {
-            readme = String::from_utf8_lossy(&content[..content.len().min(64 * 1024)]).into_owned();
-        }
         let hash: String = hasher
             .finalize()
             .iter()
@@ -264,7 +214,6 @@ pub fn read(body: &[u8]) -> Result<Pack> {
         files,
         unpacked,
         secrets,
-        readme,
     })
 }
 

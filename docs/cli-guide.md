@@ -40,8 +40,8 @@ away from a much more used one is marked. A retired tool comes with the
 replacement its author named. Search never runs anything.
 
 GitX ships with a small list of tools and reads Homebrew's list once a day in
-the background. With a [registry](../deploy/registry/README.md) as shared cache
-it reads that registry's larger list instead.
+the background. With a GitX registry as shared cache it reads that registry's
+larger list instead.
 
 `--device` searches only what is installed on this computer.
 `--catalog` searches a list of your own. Both are in [Catalogs](catalogs.md).

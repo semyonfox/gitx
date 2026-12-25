@@ -307,19 +307,3 @@ pub fn owner(repository: &str) -> String {
         _ => String::new(),
     }
 }
-
-/// Widely used names from an index file, or none without one.
-pub fn names_in(path: &std::path::Path, most: u32) -> Vec<(String, String, u32)> {
-    let Ok(file) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    lines_of(GzDecoder::new(file).take(MOST_BYTES))
-        .filter_map(|entry| {
-            Some((
-                entry.name,
-                entry.origin,
-                entry.place.filter(|place| *place <= most)?,
-            ))
-        })
-        .collect()
-}

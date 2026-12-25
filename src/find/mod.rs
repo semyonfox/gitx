@@ -47,11 +47,6 @@ const WELL_KNOWN: u32 = 12_000;
 
 pub(crate) use feeds::popular;
 
-/// Names worth protecting from lookalikes, for a registry.
-pub(crate) fn names_in(path: &std::path::Path) -> Vec<(String, String, u32)> {
-    feeds::names_in(path, WELL_KNOWN)
-}
-
 /// The far more used name this one is easily mistaken for, and why. Reads
 /// only what ships with GitX.
 pub(crate) fn slip(origin: &str, name: &str) -> Option<(String, String)> {

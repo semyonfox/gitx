@@ -5,10 +5,9 @@ see [Architecture](architecture.md).
 
 ## What it is
 
-One place to find, check, run and manage developer tools from any ecosystem,
-with a registry of its own for public and private packages. It started as a
-safer `npx` for Git repositories. That still works, and is now one source among
-several.
+One place to find, check, run and manage developer tools from any ecosystem.
+It started as a safer `npx` for Git repositories. That still works, and is now
+one source among several.
 
 It is built for coding agents that need a tool in the middle of a job, and for
 the people who own the computer and the decision.
@@ -29,16 +28,6 @@ the people who own the computer and the decision.
    from strangers, and GitX says how far each fact was checked.
 7. **Search finds by need,** and says so when a name does not exist instead of
    offering the nearest spelling as if it were meant.
-
-## The registry
-
-- An npm file comes from the registry only when it has npm's hash and
-  signature. Once anyone has used it, it stays available while npm is down.
-- A name belongs to its owner for good. A published version never changes.
-- A private name comes from one source. A public package with the same name is
-  not even asked for.
-- Anything published can be exported in npm's own format, and the whole
-  registry can run on your own server.
 
 ## What it leaves alone
 

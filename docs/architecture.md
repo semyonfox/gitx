@@ -1,7 +1,7 @@
 # Architecture
 
-GitX is one Rust program. It is the command line tool, the MCP server, the
-local page and the registry.
+GitX is one Rust program. It is the command line tool, the MCP server and
+the local page.
 
 ## From a name to a running tool
 
@@ -65,28 +65,6 @@ the larger list, and `tools/bench/search` measures the ranking.
 
 `src/catalog*.rs` and `src/search.rs` are the older search over this computer,
 Git hosts and user catalogs. See [Catalogs](catalogs.md).
-
-## Registry
-
-`src/registry` is an npm registry with a website. It uses SQLite for accounts
-and releases, a folder or S3 storage for files, and Axum to answer.
-
-- **npm cache** (`origin`, `lists`, `files`, `follow`): a package nobody asked
-  for before is fetched, checked against npm's signature and hash, stored, and
-  sent. A hundred people asking at once cause one request to npm. `follow`
-  reads npm's list of changes so saved lists stay right, and `fresh` uses a
-  saved list when npm is slow.
-- **Own packages** (`receive`, `pack`, `publish`, `release`, `names`, `ours`,
-  `trust`): uploads share a fixed amount of memory. An archive that npm, Bun and
-  GitX could read in different ways is refused. A release is stored before the
-  publisher hears it is done. Names, once used, are never given to someone
-  else, and a version can never have other contents. CI can publish with a
-  short-lived identity token instead of a saved one. Somebody without access
-  gets the same answer for a private name as for one nobody has.
-- **People** (`people`, `login`, `desk`, `audits`): accounts and teams, reports
-  and appeals, and signed audits.
-
-[Hosting](../deploy/registry/README.md) has the running of it.
 
 ## What an agent sees
 
