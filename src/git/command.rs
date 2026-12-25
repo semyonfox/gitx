@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, toolchain,
 };
 
@@ -89,7 +89,7 @@ fn run_git_command(
     }
 
     let activity = report::activity(git_activity_label(args));
-    let output = command.output().map_err(|source| GitxError::Io {
+    let output = command.output().map_err(|source| NodgetError::Io {
         context: format!("running git while {context}"),
         source,
     })?;
@@ -100,7 +100,7 @@ fn run_git_command(
         if let Some(stop) = known_failure(&stderr) {
             return Err(stop.with("git", &stderr).into());
         }
-        return Err(GitxError::Git {
+        return Err(NodgetError::Git {
             context: context.to_string(),
             stderr: if stderr.is_empty() {
                 format!("exited with {}", output.status)

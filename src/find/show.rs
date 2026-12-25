@@ -139,12 +139,15 @@ fn shown(pick: Pick, installed: &BTreeMap<String, String>) -> Shown {
 fn next_step(tool: &str) -> String {
     match tool.split_once(':') {
         Some(("brew", name)) => {
-            format!("gitx plan install {}", shell_quote(&format!("brew:{name}")))
+            format!(
+                "nodget plan install {}",
+                shell_quote(&format!("brew:{name}"))
+            )
         }
         Some(("github", name)) => {
-            format!("gitx inspect {}", shell_quote(&format!("github:{name}")))
+            format!("nodget inspect {}", shell_quote(&format!("github:{name}")))
         }
-        _ => format!("gitx plan run {}", shell_quote(tool)),
+        _ => format!("nodget plan run {}", shell_quote(tool)),
     }
 }
 
@@ -174,7 +177,7 @@ pub fn show(question: &Question, finder: &Finder, mut outcome: Outcome) -> Resul
         )?;
         let picked: Vec<&Shown> = chosen.into_iter().map(|index| &results[index]).collect();
         return answer(
-            &json!({"schema": "gitx.search/1", "query": question.text, "results": picked}),
+            &json!({"schema": "nodget.search/1", "query": question.text, "results": picked}),
             || {
                 let more = |result: &&Shown| {
                     if finder.request.details {
@@ -193,7 +196,7 @@ pub fn show(question: &Question, finder: &Finder, mut outcome: Outcome) -> Resul
         .map(|(source, reason)| json!({"source": source, "reason": reason}))
         .collect();
     let document = json!({
-        "schema": "gitx.search/1",
+        "schema": "nodget.search/1",
         "query": question.text,
         "understood_as": match question.kind {
             Kind::Name(_) => "name",

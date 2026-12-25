@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     cache::{CachePaths, hex_encode},
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, toolchain,
 };
 
@@ -39,8 +39,8 @@ pub(super) fn choose_backend(request: &PackageRunRequest) -> Result<PackageBacke
         // run whatever registry filled it, and `~/.bunfig.toml` scopes beat
         // BUN_CONFIG_REGISTRY, so nothing pins it to the inspected bytes
         PackageBackend::Bun => {
-            return Err(GitxError::NpmResolution(
-                "bunx cannot be pinned to the registry GitX inspected: it reuses earlier `bunx-*` installs in TMPDIR and lets ~/.bunfig.toml scopes override the registry; use --backend npm or --backend pnpm"
+            return Err(NodgetError::NpmResolution(
+                "bunx cannot be pinned to the registry Nodget inspected: it reuses earlier `bunx-*` installs in TMPDIR and lets ~/.bunfig.toml scopes override the registry; use --backend npm or --backend pnpm"
                     .to_string(),
             ));
         }
@@ -57,7 +57,7 @@ pub(super) fn choose_backend(request: &PackageRunRequest) -> Result<PackageBacke
         .map(|(name, _)| *name)
         .collect::<Vec<_>>()
         .join(", ");
-    Err(GitxError::MissingToolchain(names))
+    Err(NodgetError::MissingToolchain(names))
 }
 
 pub(super) fn run_with_npm(
@@ -66,7 +66,7 @@ pub(super) fn run_with_npm(
     command_name: &str,
     request: &PackageRunRequest,
 ) -> Result<()> {
-    let cwd = env::current_dir().map_err(|source| GitxError::Io {
+    let cwd = env::current_dir().map_err(|source| NodgetError::Io {
         context: "reading the current directory".to_string(),
         source,
     })?;
@@ -88,7 +88,7 @@ pub(super) fn run_with_npm(
     if let Some(has_allow_git) = has_allow_git
         && !has_allow_git?
     {
-        return Err(GitxError::NpmResolution(
+        return Err(NodgetError::NpmResolution(
             "npm before 11.9.0 has no --allow-git, so a git dependency could run its prepare script despite --ignore-scripts; upgrade npm or pass --allow-scripts"
                 .to_string(),
         ));
@@ -103,7 +103,7 @@ pub(super) fn run_with_npm(
     let mut prefix_arg = OsString::from("--prefix=");
     prefix_arg.push(&prefix);
 
-    // pin what npm downloads to the registry GitX inspected, including any
+    // pin what npm downloads to the registry Nodget inspected, including any
     // scoped registry the user config sets for these packages
     let registry = format!("{}/", resolution_registry()?);
     let mut command = toolchain::command("npm")?;
@@ -118,7 +118,7 @@ pub(super) fn run_with_npm(
     // npm counts `prepare` in a local tarball as an install script, so
     // --strict-allow-scripts would refuse ordinary packages. Every npm knows
     // --ignore-scripts, and the flag beats any config that turns scripts on.
-    // GitX has already refused a package whose own install scripts it would
+    // Nodget has already refused a package whose own install scripts it would
     // skip, so only dependency scripts are dropped here
     if request.allow_scripts {
         command.arg("--dangerously-allow-all-scripts");
@@ -177,7 +177,7 @@ fn refuse_shadowed_runtimes(cwd: &Path) -> Result<()> {
                 None
             };
             if let Some(path) = shadow {
-                return Err(GitxError::NpmResolution(format!(
+                return Err(NodgetError::NpmResolution(format!(
                     "refusing to run npm exec here: {} would replace `{name}` for the tool, because npm puts node_modules/.bin of this directory and every parent first on PATH; run from another directory or remove it",
                     terminal_safe(&path.display().to_string())
                 )));
@@ -194,7 +194,7 @@ fn npm_query(dir: &Path, args: &[&str]) -> Result<Option<String>> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: "asking npm for its configuration".to_string(),
             source,
         })?;
@@ -204,7 +204,7 @@ fn npm_query(dir: &Path, args: &[&str]) -> Result<Option<String>> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
 }
 
-/// asked inside the GitX cache, so a project `.npmrc` in the caller's
+/// asked inside the Nodget cache, so a project `.npmrc` in the caller's
 /// directory cannot steer the answer
 fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
     let probe_dir = paths.npm_backend_cache_dir();
@@ -213,7 +213,7 @@ fn npm_global_prefix(paths: &CachePaths) -> Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|prefix| prefix.is_absolute())
         .ok_or_else(|| {
-            GitxError::NpmResolution(
+            NodgetError::NpmResolution(
                 "could not read npm's global prefix with `npm config get prefix`".to_string(),
             )
         })
@@ -250,9 +250,9 @@ pub(super) fn run_with_pnpm(
     request: &PackageRunRequest,
 ) -> Result<()> {
     // pnpm reads `.npmrc` and `pnpm-workspace.yaml` from the project it
-    // starts in. `--dir` points it at an empty GitX-owned directory instead
+    // starts in. `--dir` points it at an empty Nodget-owned directory instead
     // while the tool still runs in the caller's directory, and the registry
-    // flags pin every package GitX inspected.
+    // flags pin every package Nodget inspected.
     let backend_cache = paths.npm_backend_cache_dir();
     let project = backend_cache.join("pnpm-project");
     paths.ensure_managed_dir(&project)?;
@@ -319,7 +319,7 @@ pub(super) fn run_command(mut command: Command, display_name: &str) -> Result<()
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("running {display_name}"),
             source,
         })?;
@@ -327,7 +327,7 @@ pub(super) fn run_command(mut command: Command, display_name: &str) -> Result<()
     if status.success() {
         Ok(())
     } else {
-        Err(GitxError::ToolExit {
+        Err(NodgetError::ToolExit {
             command: display_name.to_string(),
             code: status.code().unwrap_or(1),
         })

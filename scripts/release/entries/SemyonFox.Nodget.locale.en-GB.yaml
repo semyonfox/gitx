@@ -1,22 +1,22 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
-PackageIdentifier: SemyonFox.GitX
+PackageIdentifier: SemyonFox.Nodget
 PackageVersion: {{version}}
 PackageLocale: en-GB
 Publisher: Semyon Fox
 PublisherUrl: https://github.com/semyonfox
-PublisherSupportUrl: https://github.com/semyonfox/gitx/issues
-PackageName: GitX
-PackageUrl: https://github.com/semyonfox/gitx
+PublisherSupportUrl: https://github.com/semyonfox/nodget/issues
+PackageName: Nodget
+PackageUrl: https://github.com/semyonfox/nodget
 License: MIT
-LicenseUrl: https://github.com/semyonfox/gitx/blob/v{{version}}/LICENSE
+LicenseUrl: https://github.com/semyonfox/nodget/blob/v{{version}}/LICENSE
 ShortDescription: Find, check and run developer tools from npm, PyPI, crates.io, Go, Git and GitHub releases with one command.
-Moniker: gitx
+Moniker: nodget
 Tags:
   - cli
   - developer-tools
   - npm
   - package-manager
   - pypi
-ReleaseNotesUrl: https://github.com/semyonfox/gitx/releases/tag/v{{version}}
+ReleaseNotesUrl: https://github.com/semyonfox/nodget/releases/tag/v{{version}}
 ManifestType: defaultLocale
 ManifestVersion: 1.10.0

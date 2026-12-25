@@ -1,4 +1,4 @@
-/// a closed stderr, as in `gitx run x 2>&1 | head -1`, must not stop the work
+/// a closed stderr, as in `nodget run x 2>&1 | head -1`, must not stop the work
 macro_rules! eprintln {
     ($($text:tt)*) => {{
         use std::io::Write as _;
@@ -43,10 +43,10 @@ mod toolchain;
 
 /// Render an error without allowing untrusted source, path, or subprocess text
 /// to inject terminal control sequences into the CLI's stderr output.
-pub fn render_error(error: &error::GitxError) -> String {
+pub fn render_error(error: &error::NodgetError) -> String {
     display::terminal_safe(&error.to_string())
 }
 
-pub fn report_error(error: &error::GitxError) -> i32 {
+pub fn report_error(error: &error::NodgetError) -> i32 {
     contract::report_error(error)
 }

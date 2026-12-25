@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use crate::error::{GitxError, Result};
+use crate::error::{NodgetError, Result};
 
 use super::model::libc_name;
 
@@ -176,7 +176,7 @@ pub struct WheelInfo {
 }
 
 pub fn read(path: &Path) -> Result<WheelInfo> {
-    let bad = |what: String| GitxError::Message(format!("{} {what}", path.display()));
+    let bad = |what: String| NodgetError::Message(format!("{} {what}", path.display()));
     let file = File::open(path).map_err(super::home::io(path, "opening"))?;
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|error| bad(format!("is not a wheel: {error}")))?;

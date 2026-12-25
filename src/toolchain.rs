@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,7 +156,8 @@ pub(crate) fn command_on_path(name: &str) -> Option<Command> {
 
 pub(crate) fn command(name: &str) -> Result<Command> {
     if cfg!(windows) {
-        return command_on_path(name).ok_or_else(|| GitxError::MissingToolchain(name.to_string()));
+        return command_on_path(name)
+            .ok_or_else(|| NodgetError::MissingToolchain(name.to_string()));
     }
     Ok(Command::new(name))
 }
@@ -219,7 +220,7 @@ pub fn how_to_get(name: &str) -> String {
         "bun" => ("bun", "https://bun.sh"),
         "deno" => ("deno", "https://deno.com"),
         "node" | "npm" => ("node@lts", "https://nodejs.org/en/download"),
-        _ => return format!("gitx doctor  # looks for {name}"),
+        _ => return format!("nodget doctor  # looks for {name}"),
     };
     if exists_on_path("mise") {
         format!("mise use -g {package}")
@@ -229,7 +230,7 @@ pub fn how_to_get(name: &str) -> String {
 }
 
 pub fn render_doctor() -> String {
-    let mut output = vec!["GitX doctor:".to_string()];
+    let mut output = vec!["Nodget doctor:".to_string()];
 
     for toolchain in detect_all() {
         output.push(format!(

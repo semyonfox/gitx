@@ -8,7 +8,7 @@ use std::{
 use crate::{
     catalog::CompatibilityStatus,
     display::{Style, colorize, terminal_safe, terminal_width, truncate, visible_width},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,7 +441,7 @@ fn push_selection(
 /// Take the numbers given, or show a list and ask for them.
 pub fn choose(given: Option<&str>, ask_below: Option<&str>, count: usize) -> Result<Vec<usize>> {
     let parse = |numbers: &str| {
-        parse_selection(numbers, count).map_err(|error| GitxError::Message(error.to_string()))
+        parse_selection(numbers, count).map_err(|error| NodgetError::Message(error.to_string()))
     };
     if let Some(given) = given {
         return parse(given);
@@ -450,11 +450,11 @@ pub fn choose(given: Option<&str>, ask_below: Option<&str>, count: usize) -> Res
         return Ok(Vec::new());
     };
     if crate::contract::json_mode() || !io::stdin().is_terminal() {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--interactive requires a terminal; use --select <selection> in scripts".to_string(),
         ));
     }
-    let prompt = |source| GitxError::Io {
+    let prompt = |source| NodgetError::Io {
         context: "asking which result".to_string(),
         source,
     };

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{Where, publish::Request, read, script, send, signed};
 use crate::{
     contract::{Stop, StopCode, stop},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http,
     pack::{self, Pack},
     tool::{
@@ -41,8 +41,8 @@ pub fn build(request: &Request, me: Option<&str>, url: Option<&str>, home: &Home
                 StopCode::NeedsApproval,
                 "sign in first, so the package gets your name",
             )
-            .next(format!("gitx login {}", url.unwrap_or_default()))
-            .next(format!("gitx publish --name @you/{name}"))
+            .next(format!("nodget login {}", url.unwrap_or_default()))
+            .next(format!("nodget publish --name @you/{name}"))
             .into()),
         }
     };
@@ -111,7 +111,7 @@ pub fn build(request: &Request, me: Option<&str>, url: Option<&str>, home: &Home
 
 pub fn about(registry: &Registry, name: &str) -> Result<Option<Value>> {
     let address = format!(
-        "{}/-/gitx/about/{}",
+        "{}/-/nodget/about/{}",
         registry.url,
         urlencoding::encode(name)
     );
@@ -168,7 +168,7 @@ fn npm_pack(folder: &Path, request: &Request) -> Result<Vec<u8>> {
             ),
         )
         .next(format!(
-            "gitx publish ./{}  # one script needs no project",
+            "nodget publish ./{}  # one script needs no project",
             crate::display::shell_quote(&script_in(folder).unwrap_or("script.sh".to_string()))
         ))
         .next("npm init")
@@ -239,7 +239,7 @@ fn rename(body: &[u8], name: &str, version: &str) -> Result<Vec<u8>> {
         entry.read_to_end(&mut content).map_err(bad)?;
         if path.components().count() == 2 && path.ends_with("package.json") {
             let mut manifest: Value =
-                serde_json::from_slice(&content).map_err(|source| GitxError::Json {
+                serde_json::from_slice(&content).map_err(|source| NodgetError::Json {
                     context: "reading package.json".to_string(),
                     source,
                 })?;

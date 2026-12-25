@@ -5,12 +5,12 @@ use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     tool::{self, manage, waiting},
 };
 
 pub fn read(answer: Result<String>) -> Result<Value> {
-    serde_json::from_str(&answer?).map_err(|source| GitxError::Json {
+    serde_json::from_str(&answer?).map_err(|source| NodgetError::Json {
         context: "reading an answer".to_string(),
         source,
     })
@@ -36,7 +36,7 @@ pub fn shell(body: &Markup, open: bool) -> Html<String> {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="color-scheme" content="light dark";
-                title { "GitX on this computer" }
+                title { "Nodget on this computer" }
                 link rel="stylesheet" href="site.css";
                 @if open { script src="page.js" defer {} }
             }
@@ -44,7 +44,7 @@ pub fn shell(body: &Markup, open: bool) -> Html<String> {
                 a.skip href="#main" { "Skip to the page" }
                 @if open {
                     header {
-                        a.brand href="./" { "GitX on this computer" }
+                        a.brand href="./" { "Nodget on this computer" }
                         nav aria-label="Sections" {
                             a href="#waiting" { "Waiting" } a href="#tools" { "Tools" } a href="#approvals" { "Approvals" }
                             a href="#space" { "Space" } a href="#settings" { "Settings" }
@@ -84,7 +84,7 @@ pub fn everything(message: Option<&(&str, bool, String)>) -> Result<Markup> {
         } }
     };
     Ok(html! {
-        h1 { "GitX on this computer" }
+        h1 { "Nodget on this computer" }
         section aria-labelledby="waiting" {
             h2 #waiting { "Waiting for your answer" }
             (said("waiting"))
@@ -108,9 +108,9 @@ pub fn everything(message: Option<&(&str, bool, String)>) -> Result<Markup> {
         section aria-labelledby="space" {
             h2 #space { "Space" }
             (said("space"))
-            p { "Installed tools use " strong { (bytes(&space["kept_bytes"])) } ". Another " strong { (bytes(&space["bytes"])) } " is saved but unused. GitX cleans up by itself above " (bytes(&space["limit_bytes"])) "." }
+            p { "Installed tools use " strong { (bytes(&space["kept_bytes"])) } ". Another " strong { (bytes(&space["bytes"])) } " is saved but unused. Nodget cleans up by itself above " (bytes(&space["limit_bytes"])) "." }
             @if space["bytes"].as_u64() > Some(0) { (button("prune", "", "", "Free the unused space", "plain")) }
-            p.quiet { "Same as " code { "gitx cache prune" } }
+            p.quiet { "Same as " code { "nodget cache prune" } }
         }
         section aria-labelledby="settings" {
             h2 #settings { "Settings" }
@@ -136,7 +136,7 @@ fn question(plan: &waiting::Waiting) -> Markup {
                 (button("yes-updates", &plan.id, &plan.title, "Yes, and routine updates", "plain"))
                 (button("no", &plan.id, &plan.title, "No", "danger"))
             }
-            p.quiet { "Same as " code { "gitx approve " (plan.id) } }
+            p.quiet { "Same as " code { "nodget approve " (plan.id) } }
         }
     }
 }
@@ -144,7 +144,7 @@ fn question(plan: &waiting::Waiting) -> Markup {
 fn tools_table(tools: &Value) -> Markup {
     html! {
         @if list(&tools["tools"]).next().is_none() {
-            p.quiet { "Nothing installed. Find a tool with " code { "gitx search" } " and keep it with " code { "gitx install" } "." }
+            p.quiet { "Nothing installed. Find a tool with " code { "nodget search" } " and keep it with " code { "nodget install" } "." }
         } @else {
             div.table.stacks { table {
                 thead { tr { th scope="col" { "Command" } th scope="col" { "Tool" } th scope="col" { "Version" } th scope="col" { "Do" } } }
@@ -163,7 +163,7 @@ fn tools_table(tools: &Value) -> Markup {
                     }
                 } }
             } }
-            p.quiet { "Same as " code { "gitx update" } ", " code { "gitx undo" } " and " code { "gitx remove" } }
+            p.quiet { "Same as " code { "nodget update" } ", " code { "nodget undo" } " and " code { "nodget remove" } }
         }
     }
 }
@@ -185,7 +185,7 @@ fn approvals_table(approvals: &Value) -> Markup {
                     }
                 } }
             } }
-            p.quiet { "Same as " code { "gitx approvals --forget" } }
+            p.quiet { "Same as " code { "nodget approvals --forget" } }
         }
     }
 }
@@ -239,6 +239,6 @@ fn settings(rules: &Value) -> Markup {
             }
             button.plain { "Add rule" }
         }
-        p.quiet { "Saved in " code { (text(rules, "path")) } ". Same as " code { "gitx rules" } }
+        p.quiet { "Saved in " code { (text(rules, "path")) } ". Same as " code { "nodget rules" } }
     }
 }

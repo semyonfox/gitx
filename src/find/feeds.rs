@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::{entry::Entry, store::Store};
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report,
 };
 
@@ -19,7 +19,7 @@ const BREW: &str = "https://formulae.brew.sh/api";
 /// More than this is not a list of packages.
 const MOST_BYTES: u64 = 400 * 1024 * 1024;
 
-/// The tools that ship with GitX, for the first search with no network.
+/// The tools that ship with Nodget, for the first search with no network.
 pub fn seed(store: &mut Store) -> Result<()> {
     const LIST: &[u8] = include_bytes!("../../data/seed.jsonl.gz");
     // gzip ends in a checksum and a length, so a new list replaces the old
@@ -130,7 +130,7 @@ fn is_fresh(store: &Store, name: &str) -> Result<(bool, Option<String>)> {
     })
 }
 
-/// An index someone else built: a GitX registry, or a file.
+/// An index someone else built: a Nodget registry, or a file.
 fn pack(store: &mut Store, address: &str) -> Result<()> {
     if !address.contains("://") {
         let path = std::path::Path::new(address);
@@ -170,7 +170,7 @@ fn get(
     url: &str,
     tag: Option<&str>,
 ) -> Result<Option<(reqwest::blocking::Response, Option<String>)>> {
-    let failed = |source| GitxError::Http {
+    let failed = |source| NodgetError::Http {
         context: format!("reading {url}"),
         source,
     };
@@ -228,7 +228,7 @@ fn brew(store: &mut Store) -> Result<()> {
     let Some((answer, tag)) = get(&format!("{BREW}/formula.json"), tag.as_deref())? else {
         return store.touch("brew", tag.as_deref());
     };
-    let formulas: Vec<Formula> = answer.json().map_err(|source| GitxError::Http {
+    let formulas: Vec<Formula> = answer.json().map_err(|source| NodgetError::Http {
         context: "reading Homebrew's list".to_string(),
         source,
     })?;

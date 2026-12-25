@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cache::{CachePaths, unix_now},
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report,
     source::{RefSpec, Source},
     tool::home::{io, open_lock},
@@ -105,11 +105,11 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
     report::step("Resolving a Git source");
     let remote = source
         .resolved_remote()
-        .ok_or_else(|| GitxError::Message(format!("`{}` is not a git source", source.raw())))?;
+        .ok_or_else(|| NodgetError::Message(format!("`{}` is not a git source", source.raw())))?;
     validate_remote(remote)?;
 
     if !toolchain::exists_on_path("git") {
-        return Err(GitxError::MissingToolchain("git".to_string()));
+        return Err(NodgetError::MissingToolchain("git".to_string()));
     }
 
     let name = match source.reference() {
@@ -118,7 +118,7 @@ pub fn checkout_source(paths: &CachePaths, source: &Source) -> Result<GitCheckou
         None => "HEAD",
     };
     // ls-remote reads the config of any repo around its cwd, so run it
-    // somewhere gitx owns
+    // somewhere nodget owns
     let remote_dir = paths.git_remote_dir(remote);
     paths.ensure_managed_dir(&remote_dir)?;
     let resolved = resolve_ref(&remote_dir, remote, name)?;
@@ -173,7 +173,7 @@ fn resolve_ref(dir: &Path, remote: &str, name: &str) -> Result<ResolvedRef> {
         let branch = format!("refs/heads/{name}");
         match (peeled(&tag), lookup(&branch)) {
             (Some(_), Some(_)) => {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "`{name}` is both a tag and a branch on {remote}; use `refs/tags/{name}` or `refs/heads/{name}`"
                 )));
             }
@@ -184,7 +184,7 @@ fn resolve_ref(dir: &Path, remote: &str, name: &str) -> Result<ResolvedRef> {
     };
 
     let (refname, commit) = found.ok_or_else(|| {
-        GitxError::from(Stop::new(
+        NodgetError::from(Stop::new(
             StopCode::NotFound,
             format!("{remote} has no tag or branch called `{name}`"),
         ))
@@ -217,7 +217,7 @@ fn checkout_commit(
 
     // the commit becomes a cache path, so check it even when git produced it
     if !is_commit_dir_name(&commit) {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "`{commit}` is not a full commit hash; expected 40 hex characters"
         )));
     }
@@ -261,7 +261,7 @@ fn fetch_snapshot(
     let work = tempfile::Builder::new()
         .prefix(&work_prefix())
         .tempdir_in(remote_dir)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("creating fetch workspace in {}", remote_dir.display()),
             source,
         })?;
@@ -308,7 +308,7 @@ fn publish_snapshot(
             file.lock()?;
             Ok(file)
         })
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("locking snapshot {}", lock_path.display()),
             source,
         })?;
@@ -325,7 +325,7 @@ fn publish_snapshot(
             std::process::id(),
             unix_now()
         ));
-        fs::rename(&final_dir, &stale).map_err(|source| GitxError::Io {
+        fs::rename(&final_dir, &stale).map_err(|source| NodgetError::Io {
             context: format!("moving aside stale snapshot {}", final_dir.display()),
             source,
         })?;
@@ -342,7 +342,7 @@ fn publish_snapshot(
         },
     )?;
 
-    fs::rename(work.path(), &final_dir).map_err(|source| GitxError::Io {
+    fs::rename(work.path(), &final_dir).map_err(|source| NodgetError::Io {
         context: format!("moving snapshot into {}", final_dir.display()),
         source,
     })?;
@@ -352,22 +352,22 @@ fn publish_snapshot(
 
 fn write_snapshot_record(remote_dir: &Path, record: &SnapshotRecord) -> Result<()> {
     let marker = snapshot_marker_path(remote_dir, &record.commit);
-    let body = serde_json::to_vec_pretty(record).map_err(|source| GitxError::Json {
+    let body = serde_json::to_vec_pretty(record).map_err(|source| NodgetError::Json {
         context: format!("encoding snapshot record {}", marker.display()),
         source,
     })?;
     let mut temp = tempfile::Builder::new()
         .prefix(&work_prefix())
         .tempfile_in(remote_dir)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("creating snapshot record in {}", remote_dir.display()),
             source,
         })?;
-    temp.write_all(&body).map_err(|source| GitxError::Io {
+    temp.write_all(&body).map_err(|source| NodgetError::Io {
         context: format!("writing snapshot record {}", marker.display()),
         source,
     })?;
-    temp.persist(&marker).map_err(|error| GitxError::Io {
+    temp.persist(&marker).map_err(|error| NodgetError::Io {
         context: format!("writing snapshot record {}", marker.display()),
         source: error.error,
     })?;
@@ -489,14 +489,14 @@ fn fetch_into(work: &Path, remote: &str, commit: &str, fetch_ref: Option<&str>) 
         .trim()
         .to_string();
         if fetched != commit {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "remote ref `{name}` moved while fetching: expected {commit}, got {fetched}"
             )));
         }
     }
 
-    let isolated_config = work.join(".git").join("gitx-empty-global-config");
-    fs::write(&isolated_config, []).map_err(|source| GitxError::Io {
+    let isolated_config = work.join(".git").join("nodget-empty-global-config");
+    fs::write(&isolated_config, []).map_err(|source| NodgetError::Io {
         context: format!(
             "creating isolated checkout config {}",
             isolated_config.display()
@@ -546,7 +546,7 @@ fn remove_dir(path: &Path) -> Result<()> {
         return Ok(());
     }
 
-    fs::remove_dir_all(path).map_err(|source| GitxError::Io {
+    fs::remove_dir_all(path).map_err(|source| NodgetError::Io {
         context: format!("removing {}", path.display()),
         source,
     })
@@ -564,7 +564,7 @@ fn validate_remote(remote: &str) -> Result<()> {
         || remote.chars().any(char::is_control)
         || !supported_transport
     {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "invalid or unsupported git remote `{remote}`; expected HTTPS, HTTP, SSH, git, file, git@host:path, or a local .git path"
         )));
     }
@@ -590,7 +590,7 @@ fn validate_ref_name(name: &str) -> Result<()> {
             .split('/')
             .any(|component| component.starts_with('.') || component.ends_with(".lock"));
     if invalid {
-        return Err(GitxError::Message(format!("invalid git ref `{name}`")));
+        return Err(NodgetError::Message(format!("invalid git ref `{name}`")));
     }
     Ok(())
 }

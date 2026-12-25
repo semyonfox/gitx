@@ -9,7 +9,7 @@ use sha2::Digest;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 /// The files in a package add up to at most this much.
@@ -44,7 +44,7 @@ pub struct Pack {
     pub secrets: Vec<Secret>,
 }
 
-fn refused(why: impl Into<String>) -> GitxError {
+fn refused(why: impl Into<String>) -> NodgetError {
     Stop::new(StopCode::Refused, why).into()
 }
 
@@ -257,8 +257,8 @@ const PREFIXES: [(&str, usize, &str); 13] = [
     ("sk_live_", 24, "a Stripe key"),
     ("sk-ant-", 40, "an Anthropic key"),
     ("xoxb-", 40, "a Slack token"),
-    ("gxt_", 40, "a GitX token"),
-    ("gxk_", 40, "a GitX account key"),
+    ("gxt_", 40, "a Nodget token"),
+    ("gxk_", 40, "a Nodget account key"),
 ];
 
 fn secret_in(path: &str, content: &[u8]) -> Option<String> {

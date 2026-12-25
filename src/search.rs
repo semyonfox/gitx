@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     thread,
@@ -14,7 +14,7 @@ use crate::{
     catalog_providers::{self, Forge, RegistryProfile},
     contract::{Stop, StopCode},
     display::{shell_quote, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     npm, report, selector, tool,
 };
 
@@ -182,25 +182,25 @@ pub(crate) const MAX_LIMIT: usize = 20;
 pub fn search(mut request: SearchRequest) -> Result<String> {
     let query = request.query.trim().to_string();
     if query.is_empty() || query.chars().any(char::is_control) {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "search query cannot be empty or contain control characters".to_string(),
         ));
     }
     if !(1..=MAX_LIMIT).contains(&request.limit) {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "search limit must be a whole number from 1 to 20".to_string(),
         ));
     }
     if request.format == SearchFormat::Json
         && (request.select.is_some() || request.interactive || request.details.is_some())
     {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--format json cannot be combined with --select, --interactive, or --details; JSON already includes complete result data"
                 .to_string(),
         ));
     }
     if request.details.is_some() && (request.select.is_some() || request.interactive) {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--details cannot be combined with --select or --interactive".to_string(),
         ));
     }
@@ -232,7 +232,7 @@ pub fn search(mut request: SearchRequest) -> Result<String> {
     candidates = diversify_candidates(candidates, request.limit);
 
     let response = SearchResponse {
-        schema: "gitx.device-search/2",
+        schema: "nodget.device-search/2",
         schema_version: SEARCH_SCHEMA_VERSION,
         query,
         host,
@@ -255,14 +255,14 @@ fn expand_sources(
     device_only: bool,
 ) -> Result<(Vec<SearchSource>, bool, bool)> {
     if device_only && !requested.is_empty() {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--device cannot be combined with --source; use --source device for a local source alongside another source"
                 .to_string(),
         ));
     }
     let uses_default = requested.is_empty() || requested.contains(&SearchSource::All);
     if uses_default && requested.len() > 1 {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--source all cannot be combined with another source".to_string(),
         ));
     }
@@ -349,7 +349,7 @@ fn collect_candidates(
 
     let mut candidates = Vec::new();
     if sources.contains(&SearchSource::Installed) {
-        report::detail("Searching GitX managed installs");
+        report::detail("Searching Nodget managed installs");
         candidates.extend(installed_candidates(&request.query)?);
     }
     if sources.contains(&SearchSource::Project) {
@@ -362,7 +362,7 @@ fn collect_candidates(
         )?);
     }
     if sources.contains(&SearchSource::Cache) {
-        report::detail("Searching the GitX exact-version cache");
+        report::detail("Searching the Nodget exact-version cache");
         candidates.extend(cache_candidates(&request.query)?);
     }
     let device_providers: Vec<_> = sources
@@ -431,7 +431,7 @@ fn start_remote_providers(
                 .map(|source| source.label())
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "--offline cannot search remote source(s): {names}; choose device, installed, project, cache, or another local source"
             )));
         }
@@ -486,7 +486,7 @@ fn join_remote_providers(
                 terminal_safe(&error.to_string())
             )),
             Err(_) if explicit => {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "{} search worker stopped unexpectedly",
                     source.label()
                 )));
@@ -540,7 +540,7 @@ fn query_device_providers(
                 terminal_safe(&error.to_string())
             )),
             Err(_) if explicit => {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "{} local catalog worker stopped unexpectedly",
                     source.label()
                 )));
@@ -625,16 +625,16 @@ fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                     information.insert(format!("Metadata.{key}"), value.clone());
                 }
                 CatalogCandidate {
-                    source: "GitX install".to_string(),
-                    origin: "GitX managed install record on this device".to_string(),
+                    source: "Nodget install".to_string(),
+                    origin: "Nodget managed install record on this device".to_string(),
                     action: CatalogAction::new(
                         "Run",
-                        format!("gitx run {} -- <args>", shell_quote(&tool.name)),
+                        format!("nodget run {} -- <args>", shell_quote(&tool.name)),
                     ),
                     version: None,
                     description: tool
                         .description
-                        .or_else(|| Some(format!("{}, installed by GitX", tool.tool))),
+                        .or_else(|| Some(format!("{}, installed by Nodget", tool.tool))),
                     name: tool.name,
                     homepage: tool.homepage,
                     updated_at: None,
@@ -654,7 +654,7 @@ fn cache_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                 let mut information = BTreeMap::new();
                 information.insert(
                     "Cache".to_string(),
-                    "GitX exact-version metadata".to_string(),
+                    "Nodget exact-version metadata".to_string(),
                 );
                 if let Some(license) = &package.license {
                     information.insert("License".to_string(), license.clone());
@@ -663,8 +663,9 @@ fn cache_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                     information.insert("Binaries".to_string(), package.bins.join(", "));
                 }
                 CatalogCandidate {
-                    source: "GitX package cache".to_string(),
-                    origin: "GitX exact-version package metadata cache on this device".to_string(),
+                    source: "Nodget package cache".to_string(),
+                    origin: "Nodget exact-version package metadata cache on this device"
+                        .to_string(),
                     name: package.name.clone(),
                     version: Some(package.version.clone()),
                     description: package.description,
@@ -675,7 +676,7 @@ fn cache_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                     action: CatalogAction::new(
                         "Inspect",
                         format!(
-                            "gitx inspect {}",
+                            "nodget inspect {}",
                             shell_quote(&format!("npm:{}@{}", package.name, package.version))
                         ),
                     ),
@@ -693,7 +694,7 @@ fn project_candidates(
 ) -> Result<Vec<CatalogCandidate>> {
     if !project.is_dir() {
         if required {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "project directory {} does not exist or is not a directory",
                 project.display()
             )));
@@ -705,13 +706,13 @@ fn project_candidates(
     if !bin_dir.exists() {
         return Ok(Vec::new());
     }
-    let metadata = fs::symlink_metadata(&bin_dir).map_err(|source| GitxError::Io {
+    let metadata = fs::symlink_metadata(&bin_dir).map_err(|source| NodgetError::Io {
         context: format!("inspecting project bin directory {}", bin_dir.display()),
         source,
     })?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         if required {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "refusing unsafe project bin directory {}",
                 bin_dir.display()
             )));
@@ -725,11 +726,11 @@ fn project_candidates(
 
     let normalized = query.trim().to_ascii_lowercase();
     let mut candidates = Vec::new();
-    for entry in fs::read_dir(&bin_dir).map_err(|source| GitxError::Io {
+    for entry in fs::read_dir(&bin_dir).map_err(|source| NodgetError::Io {
         context: format!("reading project bin directory {}", bin_dir.display()),
         source,
     })? {
-        let entry = entry.map_err(|source| GitxError::Io {
+        let entry = entry.map_err(|source| NodgetError::Io {
             context: format!("reading project bin entry in {}", bin_dir.display()),
             source,
         })?;
@@ -766,88 +767,11 @@ fn project_candidates(
     Ok(candidates)
 }
 
-/// ADR-0001
-fn deduplicate_candidates(candidates: Vec<CatalogCandidate>) -> Vec<CatalogCandidate> {
-    let mut seen = HashSet::new();
-    candidates
-        .into_iter()
-        .filter(|candidate| {
-            seen.insert((
-                candidate.action.verb.clone(),
-                candidate.action.command.clone(),
-            ))
-        })
-        .collect()
-}
-
-/// Stable sorting preserves the collection order among equally relevant results.
-fn rank_candidates(candidates: Vec<CatalogCandidate>, query: &str) -> Vec<CatalogCandidate> {
-    if query.is_empty() {
-        return candidates;
-    }
-
-    let mut ranked: Vec<_> = candidates
-        .into_iter()
-        .map(|candidate| (relevance(&candidate.name, query), candidate))
-        .collect();
-    ranked.sort_by_key(|(score, _)| *score);
-    ranked.into_iter().map(|(_, candidate)| candidate).collect()
-}
-
-/// `query` must already be lowercase.
-pub(crate) fn relevance(name: &str, query: &str) -> u8 {
-    let name = name.to_ascii_lowercase();
-    if name == query {
-        0
-    } else if name.starts_with(query) {
-        1
-    } else if name
-        .split(['-', '_', '/', '@', '.'])
-        .any(|part| part == query)
-    {
-        2
-    } else {
-        3
-    }
-}
-
-/// ADR-0001
-fn diversify_candidates(candidates: Vec<CatalogCandidate>, limit: usize) -> Vec<CatalogCandidate> {
-    let cap = limit.div_ceil(2).max(1);
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut selected = Vec::new();
-    let mut overflow = Vec::new();
-
-    for candidate in candidates {
-        let count = counts.entry(candidate.source.clone()).or_default();
-        if *count < cap && selected.len() < limit {
-            *count += 1;
-            selected.push(candidate);
-        } else {
-            overflow.push(candidate);
-        }
-    }
-    selected.extend(
-        overflow
-            .into_iter()
-            .take(limit.saturating_sub(selected.len())),
-    );
-
-    selected
-}
-
-fn recommended_index(candidates: &[CatalogCandidate], query: &str) -> usize {
-    candidates
-        .iter()
-        .position(|candidate| candidate.name.eq_ignore_ascii_case(query.trim()))
-        .unwrap_or(0)
-}
-
 fn one_detail_index(selection: &str, candidate_count: usize) -> Result<usize> {
     let indices = selector::parse_selection(selection, candidate_count)
-        .map_err(|error| GitxError::Message(error.to_string()))?;
+        .map_err(|error| NodgetError::Message(error.to_string()))?;
     if indices.len() != 1 {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--details accepts exactly one result number".to_string(),
         ));
     }
@@ -865,6 +789,9 @@ fn selection_for_request(request: &SearchRequest, candidate_count: usize) -> Res
     )
 }
 
+mod rank;
+pub(crate) use rank::relevance;
+use rank::{deduplicate_candidates, diversify_candidates, rank_candidates, recommended_index};
 mod show;
 #[cfg(test)]
 mod tests;

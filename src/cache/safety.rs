@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::error::{GitxError, Result};
+use crate::error::{NodgetError, Result};
 
 use super::{CACHE_MARKER, CACHE_MARKER_CONTENTS, CACHE_MARKER_TEMP_PREFIX};
 
@@ -15,7 +15,7 @@ pub(super) fn ensure_cache_marker(root: &Path) -> Result<()> {
     }
 
     let claimable = fs::read_dir(root)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("reading cache root {}", root.display()),
             source,
         })?
@@ -30,8 +30,8 @@ pub(super) fn ensure_cache_marker(root: &Path) -> Result<()> {
             })
         });
     if !claimable {
-        return Err(GitxError::Message(format!(
-            "refusing to claim non-GitX directory as cache root {}",
+        return Err(NodgetError::Message(format!(
+            "refusing to claim non-Nodget directory as cache root {}",
             root.display()
         )));
     }
@@ -39,14 +39,14 @@ pub(super) fn ensure_cache_marker(root: &Path) -> Result<()> {
     let mut temporary = tempfile::Builder::new()
         .prefix(CACHE_MARKER_TEMP_PREFIX)
         .tempfile_in(root)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("creating cache marker in {}", root.display()),
             source,
         })?;
     temporary
         .write_all(CACHE_MARKER_CONTENTS.as_bytes())
         .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("writing cache marker in {}", root.display()),
             source,
         })?;
@@ -55,7 +55,7 @@ pub(super) fn ensure_cache_marker(root: &Path) -> Result<()> {
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
             validate_cache_marker(root)
         }
-        Err(error) => Err(GitxError::Io {
+        Err(error) => Err(NodgetError::Io {
             context: format!("persisting cache marker {}", marker.display()),
             source: error.error,
         }),
@@ -70,8 +70,8 @@ pub(super) fn validate_cache_marker(root: &Path) -> Result<()> {
         .and_then(|_| fs::read_to_string(&marker).ok())
         .is_some_and(|contents| contents == CACHE_MARKER_CONTENTS);
     if !valid {
-        return Err(GitxError::Message(format!(
-            "refusing cache operation without a valid GitX marker in {}",
+        return Err(NodgetError::Message(format!(
+            "refusing cache operation without a valid Nodget marker in {}",
             root.display()
         )));
     }
@@ -82,17 +82,17 @@ pub(super) fn validate_cache_marker(root: &Path) -> Result<()> {
 pub(super) fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
     validate_managed_root(root, "cache root")?;
 
-    let canonical = root.canonicalize().map_err(|source| GitxError::Io {
+    let canonical = root.canonicalize().map_err(|source| NodgetError::Io {
         context: format!("resolving cache root {}", root.display()),
         source,
     })?;
-    let metadata = fs::symlink_metadata(root).map_err(|source| GitxError::Io {
+    let metadata = fs::symlink_metadata(root).map_err(|source| NodgetError::Io {
         context: format!("inspecting cache root before removal {}", root.display()),
         source,
     })?;
     let current = env::current_dir()
         .and_then(|path| path.canonicalize())
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: "resolving current directory before clearing cache".to_string(),
             source,
         })?;
@@ -108,7 +108,7 @@ pub(super) fn validate_cache_root_for_removal(root: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|home| home.starts_with(&canonical));
     if unsafe_root {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "refusing to clear unsafe cache root {}",
             canonical.display()
         )));
@@ -125,7 +125,7 @@ pub(crate) fn home_dir(override_variable: &str) -> Result<PathBuf> {
     env::home_dir()
         .filter(|home| home.is_absolute())
         .ok_or_else(|| {
-            GitxError::Message(format!(
+            NodgetError::Message(format!(
                 "cannot find your home directory; set HOME or {override_variable}"
             ))
         })
@@ -133,10 +133,10 @@ pub(crate) fn home_dir(override_variable: &str) -> Result<PathBuf> {
 
 /// Refuse a managed root that is empty, has control characters or `..`, or
 /// resolves to the filesystem root, the current directory or the home
-/// directory. `name` is how the error names the root, such as `GITX_HOME`.
+/// directory. `name` is how the error names the root, such as `NODGET_HOME`.
 pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
     let refuse = |reason: &str| {
-        GitxError::Message(format!(
+        NodgetError::Message(format!(
             "refusing unsafe {name} {}: {reason}",
             root.display()
         ))
@@ -155,7 +155,7 @@ pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
     }
 
     let current_dir = || {
-        env::current_dir().map_err(|source| GitxError::Io {
+        env::current_dir().map_err(|source| NodgetError::Io {
             context: format!("resolving current directory for {name}"),
             source,
         })
@@ -168,7 +168,7 @@ pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
     let resolved = resolve_with_existing_ancestor(&absolute)?;
     let current = current_dir()?
         .canonicalize()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("resolving current directory for {name}"),
             source,
         })?;
@@ -191,13 +191,13 @@ pub(crate) fn validate_managed_root(root: &Path, name: &str) -> Result<()> {
 /// Canonicalise the deepest existing ancestor and append the rest, so a path
 /// that does not exist yet still resolves through symlinks above it.
 pub(super) fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf> {
-    let unresolvable = || GitxError::Message(format!("cannot resolve path {}", path.display()));
+    let unresolvable = || NodgetError::Message(format!("cannot resolve path {}", path.display()));
     let mut ancestor = path;
     while !ancestor.exists() {
         ancestor = ancestor.parent().ok_or_else(unresolvable)?;
     }
 
-    let canonical_ancestor = ancestor.canonicalize().map_err(|source| GitxError::Io {
+    let canonical_ancestor = ancestor.canonicalize().map_err(|source| NodgetError::Io {
         context: format!("resolving path ancestor {}", ancestor.display()),
         source,
     })?;

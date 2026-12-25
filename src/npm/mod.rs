@@ -8,12 +8,13 @@ use crate::{
     catalog::Compatibility,
     contract::{Stop, StopCode},
     display::{shell_quote, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     preflight::{self, Warning},
     prompt, report,
 };
 
 mod backend;
+mod platform;
 mod policy;
 mod registry;
 mod resolve;
@@ -24,14 +25,14 @@ pub(crate) use resolve::looks_like_exact_version;
 pub(crate) use version_cache::search_cached;
 
 use backend::{backend_name, choose_backend, run_with_npm, run_with_pnpm};
+use platform::{engine_requirements, platform_constraints};
 use policy::{
     has_deny_scan_findings, incompatible_package_names, lifecycle_script_packages,
     metadata_warnings, package_warnings,
 };
 use registry::BinField;
 use resolve::{
-    ResolvedPackage, bin_names, engine_requirements, infer_bin_name, metadata_text,
-    platform_constraints, resolve_package, unscoped_name,
+    ResolvedPackage, bin_names, infer_bin_name, metadata_text, resolve_package, unscoped_name,
 };
 
 pub const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
@@ -76,7 +77,7 @@ pub enum PackageSpec {
     },
 }
 
-/// A package candidate available from the public registry or GitX's local
+/// A package candidate available from the public registry or Nodget's local
 /// exact-version cache. Search never materializes or executes this package.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageSearchMatch {
@@ -132,7 +133,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     }
 
     if !incompatible_packages.is_empty() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "refusing to run package(s) that exclude this host: {}",
             incompatible_packages.join(", ")
         )));
@@ -146,7 +147,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     }
     let lifecycle_packages = lifecycle_script_packages(&resolved);
     if !request.allow_scripts && !lifecycle_packages.is_empty() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "refusing to run {} without its install scripts; read them in the preflight and rerun with --allow-scripts to run them",
             terminal_safe(&lifecycle_packages.join(", "))
         )));
@@ -156,7 +157,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
     if !request.agreed && !same_file {
         let mut again = if request.packages.is_empty() {
             vec![format!(
-                "gitx run {}",
+                "nodget run {}",
                 shell_quote(&format!(
                     "npm:{}",
                     request
@@ -166,7 +167,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
                 ))
             )]
         } else {
-            let mut exec = vec!["gitx exec".to_string()];
+            let mut exec = vec!["nodget exec".to_string()];
             exec.extend(match request.backend {
                 PackageBackend::Auto => None,
                 PackageBackend::Bun => Some("--backend bun".to_string()),
@@ -312,7 +313,7 @@ pub(crate) fn review_package(paths: &CachePaths, input: &str) -> Result<PackageR
         integrity: version
             .dist
             .integrity
-            .ok_or_else(|| GitxError::NpmResolution("missing tarball integrity".to_string()))?,
+            .ok_or_else(|| NodgetError::NpmResolution("missing tarball integrity".to_string()))?,
         integrity_source,
         registry_publisher: publisher,
         bin,
@@ -327,7 +328,7 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
     let input = input.strip_prefix("npm:").unwrap_or(input);
 
     if input.is_empty() || input.chars().any(char::is_control) {
-        return Err(GitxError::NpmResolution(
+        return Err(NodgetError::NpmResolution(
             "package spec cannot be empty or contain control characters".to_string(),
         ));
     }
@@ -350,7 +351,7 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
             let (name, requested_with_at) = input.split_at(index);
             let requested = requested_with_at.trim_start_matches('@');
             if requested.is_empty() {
-                return Err(GitxError::NpmResolution(format!(
+                return Err(NodgetError::NpmResolution(format!(
                     "package spec `{input}` has an empty version"
                 )));
             }
@@ -360,25 +361,25 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
     };
 
     if name.is_empty() {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "package spec `{input}` has an empty name"
         )));
     }
 
     if name.starts_with('-') {
-        return Err(GitxError::NpmResolution(
+        return Err(NodgetError::NpmResolution(
             "package names cannot start with `-`".to_string(),
         ));
     }
 
     if name.starts_with('@') {
         let Some((scope, package)) = name.split_once('/') else {
-            return Err(GitxError::NpmResolution(format!(
+            return Err(NodgetError::NpmResolution(format!(
                 "scoped package spec `{input}` must look like @scope/name"
             )));
         };
         if scope.len() <= 1 || package.is_empty() {
-            return Err(GitxError::NpmResolution(format!(
+            return Err(NodgetError::NpmResolution(format!(
                 "scoped package spec `{input}` must look like @scope/name"
             )));
         }
@@ -389,7 +390,7 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
             .as_deref()
             .is_some_and(resolve::looks_like_exact_version)
     {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "package spec `{input}` has an integrity pin, which needs an exact version like `name@1.2.3#sha512-...`"
         )));
     }
@@ -403,7 +404,7 @@ pub fn parse_package_spec(input: &str) -> Result<PackageSpec> {
 
 fn validate_sha512_pin(pin: &str) -> Result<()> {
     if !pin.starts_with("sha512-") {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "package pin `#{pin}` must be a sha512 integrity like `#sha512-...`"
         )));
     }
@@ -418,10 +419,10 @@ fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
     };
 
     let parsed = reqwest::Url::parse(url).map_err(|error| {
-        GitxError::NpmResolution(format!("tarball URL `{url}` is invalid: {error}"))
+        NodgetError::NpmResolution(format!("tarball URL `{url}` is invalid: {error}"))
     })?;
     if parsed.scheme() != "https" {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "tarball URL `{url}` must use https"
         )));
     }
@@ -438,7 +439,7 @@ fn parse_tarball_spec(input: &str) -> Result<PackageSpec> {
 
 fn package_specs_for_request(request: &PackageRunRequest) -> Result<Vec<PackageSpec>> {
     if request.target.trim().is_empty() {
-        return Err(GitxError::NpmResolution(
+        return Err(NodgetError::NpmResolution(
             "missing package or command target".to_string(),
         ));
     }
@@ -465,7 +466,7 @@ fn command_name_for_request(
             .iter()
             .any(|package| bin_names(&package.version).contains(&request.target))
         {
-            return Err(GitxError::NpmResolution(format!(
+            return Err(NodgetError::NpmResolution(format!(
                 "none of the requested packages provides a bin named `{}`",
                 request.target
             )));
@@ -484,7 +485,7 @@ fn validate_command_name(name: &str) -> Result<()> {
             .chars()
             .any(|character| character.is_control() || matches!(character, '/' | '\\' | ':'))
     {
-        return Err(GitxError::NpmResolution(
+        return Err(NodgetError::NpmResolution(
             "package binary names cannot be empty, start with `-`, or contain `/`, `\\`, `:` or control characters"
                 .to_string(),
         ));
@@ -501,7 +502,7 @@ fn print_preflight(
     request: &PackageRunRequest,
     warnings: &[Warning],
 ) {
-    eprintln!("GitX package preflight");
+    eprintln!("Nodget package preflight");
     eprintln!("Backend: {}", backend_name(backend));
     eprintln!(
         "Cache: {}",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""uses a packed GitX the way somebody new to it would
+"""uses a packed Nodget the way somebody new to it would
 
 usage: rehearse.py TARGET DIST PACKAGING
 
@@ -27,39 +27,39 @@ from terminal import plain, typed
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 OLD = "0.4.2"
-OLD_SUMS = f"https://github.com/semyonfox/gitx/releases/download/v{OLD}"
+OLD_SUMS = f"https://github.com/semyonfox/nodget/releases/download/v{OLD}"
 
 
 class Person:
-    """a new home folder, and gitx in it"""
+    """a new home folder, and nodget in it"""
 
     def __init__(self, name, target):
         self.target = target
-        self.home = Path(tempfile.mkdtemp(prefix="gitx try ")).resolve() / name
+        self.home = Path(tempfile.mkdtemp(prefix="nodget try ")).resolve() / name
         self.work = self.home / "work"
         self.work.mkdir(parents=True)
         self.bin = self.home / ".local" / "bin"
         self.bin.mkdir(parents=True)
-        self.gitx = self.bin / ("gitx.exe" if WINDOWS else "gitx")
+        self.nodget = self.bin / ("nodget.exe" if WINDOWS else "nodget")
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("GITX_", "GITHUB_", "RUNNER_", "XDG_")) and key != "CI"}
+                    if not key.startswith(("NODGET_", "GITHUB_", "RUNNER_", "XDG_")) and key != "CI"}
         self.env |= {"HOME": str(self.home), "USERPROFILE": str(self.home), "TERM": "xterm-256color"}
-        self.env["PATH"] = os.pathsep.join([str(self.home / ".gitx" / "bin"), str(self.bin), self.env["PATH"]])
+        self.env["PATH"] = os.pathsep.join([str(self.home / ".nodget" / "bin"), str(self.bin), self.env["PATH"]])
 
     def unpack(self, archive):
         opened = zipfile.ZipFile(archive) if archive.suffix == ".zip" else tarfile.open(archive)
         with opened as files:
             files.extractall(self.home / "unpacked")
-        found = [path for path in (self.home / "unpacked").rglob(self.gitx.name)]
-        self.gitx.unlink(missing_ok=True)
-        shutil.copy(found[0], self.gitx)
+        found = [path for path in (self.home / "unpacked").rglob(self.nodget.name)]
+        self.nodget.unlink(missing_ok=True)
+        shutil.copy(found[0], self.nodget)
         shutil.rmtree(self.home / "unpacked")
 
     def alone(self, *args):
-        return plain([str(self.gitx), *args], self.env, self.work)
+        return plain([str(self.nodget), *args], self.env, self.work)
 
     def says(self, answers, *args):
-        return typed([str(self.gitx), *args], self.env, self.work, answers)
+        return typed([str(self.nodget), *args], self.env, self.work, answers)
 
     def command(self, name, *args):
         """an installed command, started as a shell would"""
@@ -135,7 +135,7 @@ def other_sources(diary, person):
         diary.expect("run it again without asking", lambda: person.alone(*release), 0, "ripgrep ")
     source = person.home / "greet.git"
     source.mkdir()
-    (source / "gitx.toml").write_text('schema = 1\nname = "greet"\nruntime = "node"\nentry = "greet.js"\n')
+    (source / "nodget.toml").write_text('schema = 1\nname = "greet"\nruntime = "node"\nentry = "greet.js"\n')
     (source / "greet.js").write_text('console.log("greetings " + process.argv.slice(2).join("+"))\n')
     for command in (["init", "--quiet", "--initial-branch=main"], ["add", "."], ["commit", "--quiet", "-m", "first"]):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *command], cwd=source, check=True)
@@ -146,7 +146,7 @@ def other_sources(diary, person):
 
 
 def fetch_old(person):
-    name = f"gitx-v{OLD}-{person.target}" + (".zip" if WINDOWS else ".tar.gz")
+    name = f"nodget-v{OLD}-{person.target}" + (".zip" if WINDOWS else ".tar.gz")
     wanted = {}
     for file in ("SHA256SUMS", name):
         with urllib.request.urlopen(f"{OLD_SUMS}/{file}", timeout=60) as answer:
@@ -171,8 +171,8 @@ def from_the_old_one(diary, person, archive):
         diary.expect("the new one starts in its place", lambda: person.alone("list"), 0)
         return
     diary.expect(f"{OLD} installs a tool", lambda: person.alone("install", "npm:semver@7.6.0", "--as", "sv", "--yes"), 0)
-    old = person.home / "gitx-old"
-    shutil.copy(person.gitx, old)
+    old = person.home / "nodget-old"
+    shutil.copy(person.nodget, old)
     person.unpack(archive)
     diary.expect("the new one lists it", lambda: person.alone("list"), 0, "sv")
     started = time.monotonic()
@@ -182,8 +182,8 @@ def from_the_old_one(diary, person, archive):
     diary.expect("update moves it over", lambda: person.says(["y"], "update", "sv"), 0)
     diary.expect("its command works", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
     diary.expect("remove it before going back", lambda: person.alone("remove", "sv"), 0)
-    person.gitx.unlink()
-    shutil.copy(old, person.gitx)
+    person.nodget.unlink()
+    shutil.copy(old, person.nodget)
     diary.expect(f"going back to {OLD}: it starts", lambda: person.alone("list"), 0)
     diary.expect(f"going back to {OLD}: installing again works", lambda: person.alone("install", "npm:semver@7.6.0", "--as", "sv", "--yes"), 0)
     diary.expect(f"going back to {OLD}: the command works", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
@@ -192,13 +192,13 @@ def from_the_old_one(diary, person, archive):
 def uninstall(diary, person):
     """what docs/install.md says"""
     if WINDOWS:
-        script = "Remove-Item -Recurse -Force ~/.gitx, ~/.cache/gitx, ~/.config/gitx, ~/.local/bin/gitx.exe -ErrorAction SilentlyContinue"
+        script = "Remove-Item -Recurse -Force ~/.nodget, ~/.cache/nodget, ~/.config/nodget, ~/.local/bin/nodget.exe -ErrorAction SilentlyContinue"
         code, output = plain(["powershell", "-NoProfile", "-Command", script], person.env, person.work)
     else:
-        script = 'chmod -R u+w ~/.gitx 2>/dev/null; rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx'
+        script = 'chmod -R u+w ~/.nodget 2>/dev/null; rm -rf ~/.nodget ~/.cache/nodget ~/.config/nodget ~/.local/bin/nodget'
         code, output = plain(["sh", "-c", script], person.env, person.work)
-    left = [str(path.relative_to(person.home)) for path in person.home.rglob("*") if "gitx" in path.name and path.name != "gitx.toml" and "Homebrew" not in path.parts]
-    diary.step("uninstall leaves nothing of GitX", not left, f"exit {code}\n{output}\nleft: {left}")
+    left = [str(path.relative_to(person.home)) for path in person.home.rglob("*") if "nodget" in path.name and path.name != "nodget.toml" and "Homebrew" not in path.parts]
+    diary.step("uninstall leaves nothing of Nodget", not left, f"exit {code}\n{output}\nleft: {left}")
 
 
 def main():
@@ -206,7 +206,7 @@ def main():
     target, dist, packaging = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
     diary = Diary(target)
     archive = next(path for path in dist.iterdir() if target in path.name)
-    version = archive.name.removeprefix("gitx-v").split(f"-{target}")[0]
+    version = archive.name.removeprefix("nodget-v").split(f"-{target}")[0]
     listed = f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}" in (dist / "SHA256SUMS").read_text()
     diary.step("the checksum matches", listed)
     person = Person("new person", target)
@@ -214,7 +214,7 @@ def main():
     diary.expect("it starts", lambda: person.alone("--version"), 0, version)
     if WINDOWS:
         # this machine has it, but a new Windows does not
-        diary.step("it brings its own C library", b"vcruntime" not in person.gitx.read_bytes().lower())
+        diary.step("it brings its own C library", b"vcruntime" not in person.nodget.read_bytes().lower())
     diary.expect("doctor", lambda: person.alone("doctor"), 0)
     parts = [
         lambda: approvals(diary, person),

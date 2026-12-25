@@ -6,7 +6,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     git,
     npm::{self, PackageSpec},
     source,
@@ -43,11 +43,11 @@ pub(super) fn list_git_snapshots(paths: &CachePaths) -> Result<Vec<(String, Stri
 
 pub(super) fn read_dir_entries(path: &Path) -> Result<Vec<PathBuf>> {
     let mut entries = Vec::new();
-    for entry in fs::read_dir(path).map_err(|source| GitxError::Io {
+    for entry in fs::read_dir(path).map_err(|source| NodgetError::Io {
         context: format!("reading cache directory {}", path.display()),
         source,
     })? {
-        let entry = entry.map_err(|source| GitxError::Io {
+        let entry = entry.map_err(|source| NodgetError::Io {
             context: format!("reading cache directory entry in {}", path.display()),
             source,
         })?;
@@ -76,7 +76,7 @@ pub(super) fn remove_matching_entries(
     {
         let version_path = paths.package_version_path(&package, &version);
         if version_path.exists() {
-            fs::remove_file(&version_path).map_err(|source| GitxError::Io {
+            fs::remove_file(&version_path).map_err(|source| NodgetError::Io {
                 context: format!("removing cache file {}", version_path.display()),
                 source,
             })?;
@@ -86,7 +86,7 @@ pub(super) fn remove_matching_entries(
 
     let tag_path = paths.package_tag_path(key);
     if tag_path.exists() {
-        fs::remove_file(&tag_path).map_err(|source| GitxError::Io {
+        fs::remove_file(&tag_path).map_err(|source| NodgetError::Io {
             context: format!("removing cache file {}", tag_path.display()),
             source,
         })?;
@@ -96,7 +96,7 @@ pub(super) fn remove_matching_entries(
 
     let versions_dir = paths.package_versions_dir(key);
     if versions_dir.exists() {
-        fs::remove_dir_all(&versions_dir).map_err(|source| GitxError::Io {
+        fs::remove_dir_all(&versions_dir).map_err(|source| NodgetError::Io {
             context: format!("removing cache directory {}", versions_dir.display()),
             source,
         })?;
@@ -114,11 +114,11 @@ pub(super) fn count_files(path: &Path) -> Result<usize> {
     }
 
     let mut count = 0;
-    for entry in fs::read_dir(path).map_err(|source| GitxError::Io {
+    for entry in fs::read_dir(path).map_err(|source| NodgetError::Io {
         context: format!("reading cache directory {}", path.display()),
         source,
     })? {
-        let entry = entry.map_err(|source| GitxError::Io {
+        let entry = entry.map_err(|source| NodgetError::Io {
             context: format!("reading cache directory entry in {}", path.display()),
             source,
         })?;
@@ -140,7 +140,7 @@ pub(super) fn count_entries(path: &Path) -> Result<usize> {
     }
 
     let count = fs::read_dir(path)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("reading cache directory {}", path.display()),
             source,
         })?
@@ -155,15 +155,15 @@ pub(super) fn count_files_recursive(path: &Path) -> Result<usize> {
     }
 
     let mut count = 0;
-    for entry in fs::read_dir(path).map_err(|source| GitxError::Io {
+    for entry in fs::read_dir(path).map_err(|source| NodgetError::Io {
         context: format!("reading cache directory {}", path.display()),
         source,
     })? {
-        let entry = entry.map_err(|source| GitxError::Io {
+        let entry = entry.map_err(|source| NodgetError::Io {
             context: format!("reading cache directory entry in {}", path.display()),
             source,
         })?;
-        let file_type = entry.file_type().map_err(|source| GitxError::Io {
+        let file_type = entry.file_type().map_err(|source| NodgetError::Io {
             context: format!("reading cache file type {}", entry.path().display()),
             source,
         })?;
@@ -194,7 +194,7 @@ pub(super) fn remove_git_snapshots(paths: &CachePaths, key: &str) -> Result<Vec<
                     removed.extend(remove_snapshots_by_prefix(&remote_dir, commit, remote)?);
                 }
                 None => {
-                    fs::remove_dir_all(&remote_dir).map_err(|source| GitxError::Io {
+                    fs::remove_dir_all(&remote_dir).map_err(|source| NodgetError::Io {
                         context: format!("removing cache directory {}", remote_dir.display()),
                         source,
                     })?;
@@ -239,13 +239,13 @@ pub(super) fn remove_snapshots_by_prefix(
         // marker first, so a half-removed tree is never a cache hit
         let marker = git::snapshot_marker_path(remote_dir, &name);
         if marker.exists() {
-            fs::remove_file(&marker).map_err(|source| GitxError::Io {
+            fs::remove_file(&marker).map_err(|source| NodgetError::Io {
                 context: format!("removing cache file {}", marker.display()),
                 source,
             })?;
         }
 
-        fs::remove_dir_all(&entry).map_err(|source| GitxError::Io {
+        fs::remove_dir_all(&entry).map_err(|source| NodgetError::Io {
             context: format!("removing cache directory {}", entry.display()),
             source,
         })?;

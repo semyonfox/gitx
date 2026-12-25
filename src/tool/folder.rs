@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     cache::hex_encode,
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     time,
 };
 
@@ -62,7 +62,7 @@ pub struct Prepared {
     pub env: BTreeMap<String, String>,
 }
 
-const RECORD: &str = "gitx.json";
+const RECORD: &str = "nodget.json";
 const HASHES: &str = "files.json";
 const ROOT: &str = "root";
 const WORK_PREFIX: &str = ".new-";
@@ -133,7 +133,7 @@ pub fn open(home: &Home, tool_id: &str) -> Result<Option<Folder>> {
         ),
     )
     .with("changed", changed)
-    .next(format!("gitx repair {}", folder.built.tool))
+    .next(format!("nodget repair {}", folder.built.tool))
     .into())
 }
 
@@ -180,7 +180,7 @@ pub fn build(
     home::write_json(&work.path().join(HASHES), &hash_tree(&root)?)?;
     set_writable(&root, false)?;
     let built = Built {
-        schema: "gitx.folder/1".to_string(),
+        schema: "nodget.folder/1".to_string(),
         tool_id: id.clone(),
         tool: contents.tool.clone(),
         version: contents.version.clone(),
@@ -223,7 +223,7 @@ pub fn remove(path: &Path) -> Result<()> {
     fs::remove_dir_all(&aside).map_err(home::io(&aside, "removing"))
 }
 
-/// Remove what a killed GitX left half done.
+/// Remove what a killed Nodget left half done.
 fn sweep(home: &Home) {
     let Ok(entries) = fs::read_dir(home.tools_dir()) else {
         return;
@@ -426,7 +426,7 @@ pub fn inside(root: &Path, relative: &str) -> Result<PathBuf> {
         )
     });
     if escapes || relative.is_empty() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "`{relative}` points outside its package"
         )));
     }

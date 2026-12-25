@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dev-only scoring of tool search on a fixed task list
 
-usage: run.py run --engine gitx|gitx-old|mise|npm --bin PATH --output FILE [--split tune|held|all] [--only ID] [--pace SECONDS] [-- EXTRA...]
+usage: run.py run --engine nodget|nodget-old|mise|npm --bin PATH --output FILE [--split tune|held|all] [--only ID] [--pace SECONDS] [-- EXTRA...]
        run.py score FILE...
 
 `run` keeps every raw answer, so scoring can change without searching again.
@@ -28,9 +28,9 @@ def tasks():
 
 
 def command(engine, binary, query, extra):
-    if engine == "gitx":
+    if engine == "nodget":
         return [binary, "search", query, "--json", *extra]
-    if engine == "gitx-old":
+    if engine == "nodget-old":
         return [binary, "search", query, "--format", "json", *extra]
     if engine == "mise":
         return [binary, "search", "--no-header", query, *extra]
@@ -136,7 +136,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     runner = commands.add_parser("run")
-    runner.add_argument("--engine", choices=("gitx", "gitx-old", "mise", "npm"), required=True)
+    runner.add_argument("--engine", choices=("nodget", "nodget-old", "mise", "npm"), required=True)
     runner.add_argument("--bin", required=True)
     runner.add_argument("--output", required=True)
     runner.add_argument("--split", choices=("tune", "held", "all"), default="all")

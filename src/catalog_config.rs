@@ -12,15 +12,15 @@ use crate::{
     catalog_local::run_command,
     catalog_providers::{Forge, GiteaInstance, forge_candidates},
     display::shell_quote,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 const CATALOG_FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Query explicitly requested per-user catalog definitions. A file catalog is
-/// safe for device-only searches because GitX reads a local snapshot itself.
+/// safe for device-only searches because Nodget reads a local snapshot itself.
 /// A command catalog is deliberately excluded from `--offline` and `--device`:
-/// GitX cannot prove what an arbitrary child process will contact. A Gitea
+/// Nodget cannot prove what an arbitrary child process will contact. A Gitea
 /// catalog always queries its instance, so it is excluded too.
 pub fn search(
     requested_ids: &[String],
@@ -34,7 +34,7 @@ pub fn search(
 
     for catalog in selected {
         if local_only && catalog.kind != CatalogKind::File {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog `{}` {} and cannot be used with --offline or --device; use a kind = \"file\" snapshot for a strict on-device search",
                 catalog.id,
                 if catalog.kind == CatalogKind::Command {
@@ -59,20 +59,20 @@ pub fn search(
 }
 
 /// a catalog can run a command or send a token, so a missing home must never
-/// fall back to a config file in whatever repo gitx runs from
+/// fall back to a config file in whatever repo nodget runs from
 pub fn config_path() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("GITX_CATALOG_CONFIG") {
+    if let Some(path) = env::var_os("NODGET_CATALOG_CONFIG") {
         return Ok(PathBuf::from(path));
     }
     if let Some(config_home) = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
     {
-        return Ok(config_home.join("gitx").join("catalogs.toml"));
+        return Ok(config_home.join("nodget").join("catalogs.toml"));
     }
-    Ok(home_dir("GITX_CATALOG_CONFIG")?
+    Ok(home_dir("NODGET_CATALOG_CONFIG")?
         .join(".config")
-        .join("gitx")
+        .join("nodget")
         .join("catalogs.toml"))
 }
 
@@ -143,22 +143,22 @@ struct CatalogEntry {
 }
 
 fn read_config(path: &Path) -> Result<CatalogConfig> {
-    let contents = fs::read_to_string(path).map_err(|source| GitxError::Io {
+    let contents = fs::read_to_string(path).map_err(|source| NodgetError::Io {
         context: format!(
-            "reading user catalog configuration {}; set GITX_CATALOG_CONFIG to choose another file",
+            "reading user catalog configuration {}; set NODGET_CATALOG_CONFIG to choose another file",
             path.display()
         ),
         source,
     })?;
     let config = toml::from_str::<CatalogConfig>(&contents).map_err(|source| {
-        GitxError::ParseCatalogConfig {
+        NodgetError::ParseCatalogConfig {
             path: path.to_path_buf(),
             source,
         }
     })?;
     if config.version != 1 {
-        return Err(GitxError::Message(format!(
-            "catalog configuration {} has version {}; GitX supports version 1",
+        return Err(NodgetError::Message(format!(
+            "catalog configuration {} has version {}; Nodget supports version 1",
             path.display(),
             config.version
         )));
@@ -171,14 +171,14 @@ fn validate_catalogs(catalogs: &[CatalogDefinition], config_path: &Path) -> Resu
     let mut ids = HashSet::new();
     for catalog in catalogs {
         if catalog.id == "all" || !valid_identifier(&catalog.id) {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog id `{}` in {} must use letters, numbers, hyphens, or underscores and cannot be `all`",
                 catalog.id,
                 config_path.display()
             )));
         }
         if !ids.insert(catalog.id.as_str()) {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog id `{}` is defined more than once in {}",
                 catalog.id,
                 config_path.display()
@@ -189,13 +189,13 @@ fn validate_catalogs(catalogs: &[CatalogDefinition], config_path: &Path) -> Resu
             continue;
         }
         if catalog.url.is_some() || catalog.token_env.is_some() {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog `{}` can set url and token_env only with kind = \"gitea\"",
                 catalog.id
             )));
         }
         if catalog.action.is_empty() || catalog.action.iter().any(|arg| invalid_value(arg)) {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog `{}` needs a non-empty action array without control characters",
                 catalog.id
             )));
@@ -203,14 +203,14 @@ fn validate_catalogs(catalogs: &[CatalogDefinition], config_path: &Path) -> Resu
         if catalog.label.as_deref().is_some_and(invalid_value)
             || catalog.origin.as_deref().is_some_and(invalid_value)
         {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured catalog `{}` has an invalid label or origin",
                 catalog.id
             )));
         }
         match catalog.kind {
             CatalogKind::File if catalog.path.is_none() || catalog.command.is_some() => {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "configured file catalog `{}` needs path and cannot set command",
                     catalog.id
                 )));
@@ -218,7 +218,7 @@ fn validate_catalogs(catalogs: &[CatalogDefinition], config_path: &Path) -> Resu
             CatalogKind::Command
                 if catalog.command.as_ref().is_none_or(Vec::is_empty) || catalog.path.is_some() =>
             {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "configured command catalog `{}` needs a non-empty command array and cannot set path",
                     catalog.id
                 )));
@@ -230,7 +230,7 @@ fn validate_catalogs(catalogs: &[CatalogDefinition], config_path: &Path) -> Resu
             .as_ref()
             .is_some_and(|command| command.iter().any(|arg| invalid_value(arg)))
         {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "configured command catalog `{}` has an argument containing a control character",
                 catalog.id
             )));
@@ -248,14 +248,14 @@ fn validate_gitea_catalog(catalog: &CatalogDefinition) -> Result<()> {
                 .is_some_and(|rest| !rest.is_empty() && !rest.contains(['?', '#', '@']))
     });
     if !valid_url {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "configured gitea catalog `{}` needs url set to the instance's http(s) web address, such as \"https://codeberg.org\"",
             catalog.id
         )));
     }
     if catalog.path.is_some() || catalog.command.is_some() || !catalog.action.is_empty() {
-        return Err(GitxError::Message(format!(
-            "configured gitea catalog `{}` cannot set path, command, or action; GitX derives the gitx inspect action",
+        return Err(NodgetError::Message(format!(
+            "configured gitea catalog `{}` cannot set path, command, or action; Nodget derives the nodget inspect action",
             catalog.id
         )));
     }
@@ -266,7 +266,7 @@ fn validate_gitea_catalog(catalog: &CatalogDefinition) -> Result<()> {
             .as_deref()
             .is_some_and(|name| !valid_identifier(name))
     {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "configured gitea catalog `{}` has an invalid label or token_env, and cannot set origin",
             catalog.id
         )));
@@ -279,7 +279,7 @@ fn search_gitea_catalog(catalog: &CatalogDefinition, query: &str) -> Result<Vec<
     let api = format!("{}/api/v1", url.trim_end_matches('/'));
     let token = match &catalog.token_env {
         Some(name) => Some(env::var(name).map_err(|_| {
-            GitxError::Message(format!(
+            NodgetError::Message(format!(
                 "configured gitea catalog `{}` reads its token from `{name}`, which is not set",
                 catalog.id
             ))
@@ -322,7 +322,7 @@ fn select_catalogs<'a>(
     let requested_ids = deduplicate_ids(requested_ids)?;
     let all = requested_ids.iter().any(|id| id == "all");
     if all && requested_ids.len() > 1 {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "--catalog all cannot be combined with another catalog id".to_string(),
         ));
     }
@@ -337,7 +337,7 @@ fn select_catalogs<'a>(
                 .iter()
                 .find(|catalog| catalog.id == *id)
                 .ok_or_else(|| {
-                    GitxError::Message(format!(
+                    NodgetError::Message(format!(
                         "configured catalog `{id}` was not found; check {}",
                         config_path.display()
                     ))
@@ -352,7 +352,7 @@ fn deduplicate_ids(ids: &[String]) -> Result<Vec<String>> {
     for id in ids {
         let id = id.trim();
         if !valid_identifier(id) && id != "all" {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "catalog id `{id}` must use letters, numbers, hyphens, or underscores"
             )));
         }
@@ -368,24 +368,24 @@ fn read_catalog_file(catalog: &CatalogDefinition, config_path: &Path) -> Result<
         catalog.path.as_ref().expect("validated file catalog path"),
         config_path,
     );
-    let metadata = fs::metadata(&path).map_err(|source| GitxError::Io {
+    let metadata = fs::metadata(&path).map_err(|source| NodgetError::Io {
         context: format!("inspecting configured catalog file {}", path.display()),
         source,
     })?;
     if !metadata.is_file() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "configured catalog file {} is not a regular file",
             path.display()
         )));
     }
     if metadata.len() > CATALOG_FILE_LIMIT {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "configured catalog file {} is larger than the {} MiB catalog limit",
             path.display(),
             CATALOG_FILE_LIMIT / (1024 * 1024)
         )));
     }
-    fs::read_to_string(&path).map_err(|source| GitxError::Io {
+    fs::read_to_string(&path).map_err(|source| NodgetError::Io {
         context: format!("reading configured catalog file {}", path.display()),
         source,
     })
@@ -433,7 +433,7 @@ fn entries_to_candidates(
 
 fn parse_entries(data: &str, format: CatalogFormat, id: &str) -> Result<Vec<CatalogEntry>> {
     match format {
-        CatalogFormat::Json => serde_json::from_str(data).map_err(|source| GitxError::Json {
+        CatalogFormat::Json => serde_json::from_str(data).map_err(|source| NodgetError::Json {
             context: format!("decoding JSON from configured catalog `{id}`"),
             source,
         }),
@@ -442,7 +442,7 @@ fn parse_entries(data: &str, format: CatalogFormat, id: &str) -> Result<Vec<Cata
             .filter(|line| !line.trim().is_empty())
             .enumerate()
             .map(|(index, line)| {
-                serde_json::from_str(line).map_err(|source| GitxError::Json {
+                serde_json::from_str(line).map_err(|source| NodgetError::Json {
                     context: format!(
                         "decoding JSON line {} from configured catalog `{id}`",
                         index + 1
@@ -482,7 +482,7 @@ fn entry_to_candidate(
             .iter()
             .any(|(key, value)| invalid_value(key) || invalid_value(value))
     {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "configured catalog `{}` has a record with an empty or control-character field",
             catalog.id
         )));
@@ -536,7 +536,7 @@ fn entry_to_candidate(
 
 fn expand_template(template: &str, query: &str, name: &str, version: &str) -> Result<String> {
     if template.contains("{version}") && version.is_empty() {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "a configured catalog action uses {version}, but the matching record has no version"
                 .to_string(),
         ));
@@ -546,7 +546,7 @@ fn expand_template(template: &str, query: &str, name: &str, version: &str) -> Re
         .replace("{name}", name)
         .replace("{version}", version);
     if invalid_value(&value) {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "a configured catalog template produced an empty or control-character argument"
                 .to_string(),
         ));

@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::{entry::Entry, feeds::owner};
 use crate::{
     cache::CachePaths,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http,
 };
 
@@ -70,7 +70,7 @@ impl Live {
             Self::Github => {
                 format!(
                     "{}/search/repositories?q={words}&per_page=30",
-                    std::env::var("GITX_GITHUB_API")
+                    std::env::var("NODGET_GITHUB_API")
                         .unwrap_or_else(|_| "https://api.github.com".to_string())
                         .trim_end_matches('/')
                 )
@@ -82,7 +82,7 @@ impl Live {
             ),
             Self::Exact("pypi") => format!(
                 "{}/pypi/{words}/json",
-                std::env::var("GITX_PYPI_URL")
+                std::env::var("NODGET_PYPI_URL")
                     .unwrap_or_else(|_| "https://pypi.org".to_string())
                     .trim_end_matches('/')
             ),
@@ -281,7 +281,7 @@ fn ask_one(paths: &CachePaths, source: Live, query: &str) -> Result<Vec<Entry>> 
     {
         return Ok(found);
     }
-    let failed = |source| GitxError::Http {
+    let failed = |source| NodgetError::Http {
         context: format!("asking {url}"),
         source,
     };
@@ -333,9 +333,9 @@ pub fn ask(paths: &CachePaths, asks: Vec<(Live, String)>, patience: Duration) ->
     answers
 }
 
-fn reason(error: &GitxError) -> String {
+fn reason(error: &NodgetError) -> String {
     match error {
-        GitxError::Http { source, .. } => match source.status() {
+        NodgetError::Http { source, .. } => match source.status() {
             Some(status) if status.as_u16() == 403 || status.as_u16() == 429 => {
                 "asked too often, try again later".to_string()
             }

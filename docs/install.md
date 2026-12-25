@@ -1,6 +1,6 @@
-# Install, update and remove GitX
+# Install, update and remove Nodget
 
-GitX is one program with no installer. It needs no administrator rights.
+Nodget is one program with no installer. It needs no administrator rights.
 
 | Computer | File |
 | --- | --- |
@@ -19,26 +19,26 @@ Enterprise Linux 9 have. These files do not start on Alpine.
 ```bash
 version=0.5.0
 target=x86_64-unknown-linux-gnu   # from the table
-from=https://github.com/semyonfox/gitx/releases/download/v$version
-curl -fLO $from/gitx-v$version-$target.tar.gz
+from=https://github.com/semyonfox/nodget/releases/download/v$version
+curl -fLO $from/nodget-v$version-$target.tar.gz
 curl -fLO $from/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS   # on a Mac: shasum -a 256 -c --ignore-missing SHA256SUMS
-tar xzf gitx-v$version-$target.tar.gz
+tar xzf nodget-v$version-$target.tar.gz
 mkdir -p ~/.local/bin
-install -m 755 gitx-v$version-$target/gitx ~/.local/bin/gitx
-gitx doctor
+install -m 755 nodget-v$version-$target/nodget ~/.local/bin/nodget
+nodget doctor
 ```
 
-`~/.local/bin` has to be on your `PATH`, and so does `~/.gitx/bin`, where
+`~/.local/bin` has to be on your `PATH`, and so does `~/.nodget/bin`, where
 installed tools go.
 
-**On a Mac, download with `curl` as above, not with a browser.** GitX is not
+**On a Mac, download with `curl` as above, not with a browser.** Nodget is not
 signed with an Apple certificate. A browser marks what it downloads, and macOS
 then refuses to open it. If you did use a browser, check the checksum first
 and then take the mark off:
 
 ```bash
-xattr -d com.apple.quarantine ~/.local/bin/gitx
+xattr -d com.apple.quarantine ~/.local/bin/nodget
 ```
 
 ## Windows
@@ -48,26 +48,26 @@ In PowerShell:
 ```powershell
 $version = "0.5.0"
 $target = "x86_64-pc-windows-msvc"   # from the table
-$from = "https://github.com/semyonfox/gitx/releases/download/v$version"
-curl.exe -fLO "$from/gitx-v$version-$target.zip"
+$from = "https://github.com/semyonfox/nodget/releases/download/v$version"
+curl.exe -fLO "$from/nodget-v$version-$target.zip"
 curl.exe -fLO "$from/SHA256SUMS"
-(Get-FileHash "gitx-v$version-$target.zip").Hash.ToLower()   # must be in SHA256SUMS
+(Get-FileHash "nodget-v$version-$target.zip").Hash.ToLower()   # must be in SHA256SUMS
 Select-String $target SHA256SUMS
-Expand-Archive "gitx-v$version-$target.zip" .
+Expand-Archive "nodget-v$version-$target.zip" .
 mkdir -Force ~/.local/bin | Out-Null
-copy "gitx-v$version-$target/gitx.exe" ~/.local/bin/
-~/.local/bin/gitx.exe doctor
+copy "nodget-v$version-$target/nodget.exe" ~/.local/bin/
+~/.local/bin/nodget.exe doctor
 ```
 
-Add `%USERPROFILE%\.local\bin` and `%USERPROFILE%\.gitx\bin` to your `PATH`.
+Add `%USERPROFILE%\.local\bin` and `%USERPROFILE%\.nodget\bin` to your `PATH`.
 
-GitX is not signed for Windows either. SmartScreen can say it does not know
+Nodget is not signed for Windows either. SmartScreen can say it does not know
 the program, and Windows with Smart App Control on can block it.
 
 ## Check where a file was built
 
 ```bash
-gh attestation verify gitx-v0.5.0-x86_64-unknown-linux-gnu.tar.gz --repo semyonfox/gitx
+gh attestation verify nodget-v0.5.0-x86_64-unknown-linux-gnu.tar.gz --repo semyonfox/nodget
 ```
 
 Every archive also has the licences of what is inside, a CycloneDX parts list
@@ -80,7 +80,7 @@ Do the same again with the new version. Installed tools and approvals stay.
 ## Go back
 
 Put the older program in the same place. To go from 0.5 to 0.4, first remove
-your tools with `gitx remove NAME`, because 0.4 cannot start what 0.5 installed.
+your tools with `nodget remove NAME`, because 0.4 cannot start what 0.5 installed.
 Then put 0.4 back and install them again.
 
 ## Remove
@@ -88,14 +88,14 @@ Then put 0.4 back and install them again.
 Linux and macOS:
 
 ```bash
-chmod -R u+w ~/.gitx 2>/dev/null; rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx
+chmod -R u+w ~/.nodget 2>/dev/null; rm -rf ~/.nodget ~/.cache/nodget ~/.config/nodget ~/.local/bin/nodget
 ```
 
 Windows:
 
 ```powershell
-Remove-Item -Recurse -Force ~/.gitx, ~/.cache/gitx, ~/.config/gitx, ~/.local/bin/gitx.exe -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force ~/.nodget, ~/.cache/nodget, ~/.config/nodget, ~/.local/bin/nodget.exe -ErrorAction SilentlyContinue
 ```
 
-This also removes every tool GitX installed. What Homebrew, winget or your
+This also removes every tool Nodget installed. What Homebrew, winget or your
 system's package manager installed stays with them.

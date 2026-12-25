@@ -1,4 +1,4 @@
-//! Python tools. uv works out the list, GitX fetches and checks one wheel for
+//! Python tools. uv works out the list, Nodget fetches and checks one wheel for
 //! each package, and uv installs those files with the network off.
 
 use std::{
@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, time, toolchain,
 };
 
@@ -102,7 +102,7 @@ pub fn resolve(
     }
     let index = match source {
         Some(source) => source.url.clone(),
-        None => std::env::var("GITX_PYPI_INDEX").unwrap_or_else(|_| PUBLIC.to_string()),
+        None => std::env::var("NODGET_PYPI_INDEX").unwrap_or_else(|_| PUBLIC.to_string()),
     };
     let login = source.map(super::source::login).transpose()?.flatten();
     let exact = tool
@@ -285,13 +285,13 @@ fn notices(facts: &mut Facts, version: &str, options: &Options) {
     }
 }
 
-fn no_such_package(name: &str) -> GitxError {
+fn no_such_package(name: &str) -> NodgetError {
     Stop::new(
         StopCode::NotFound,
         format!("PyPI has no package called `{name}`"),
     )
     .next(format!(
-        "gitx search {}",
+        "nodget search {}",
         crate::display::shell_quote(&name.replace('-', " "))
     ))
     .into()
@@ -299,7 +299,7 @@ fn no_such_package(name: &str) -> GitxError {
 
 fn uv() -> Result<Command> {
     let mut command = toolchain::command_on_path("uv").ok_or_else(|| {
-        GitxError::from(
+        NodgetError::from(
             Stop::new(
                 StopCode::CannotRunHere,
                 "Python tools need `uv`, which is not on PATH",
@@ -453,14 +453,14 @@ fn compile(
     }
     let body = fs::read_to_string(&output_path).map_err(home::io(&output_path, "reading"))?;
     toml::from_str(&body).map_err(|error| {
-        GitxError::Message(format!(
-            "uv wrote a list GitX cannot read: {}",
+        NodgetError::Message(format!(
+            "uv wrote a list Nodget cannot read: {}",
             error.message()
         ))
     })
 }
 
-fn explain(tool: &ToolRef, stderr: &str, before: Option<u64>) -> GitxError {
+fn explain(tool: &ToolRef, stderr: &str, before: Option<u64>) -> NodgetError {
     let flat = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = &tool.name;
     if flat.contains(&format!("{name} was not found")) {
@@ -568,7 +568,7 @@ pub fn prepare(
         let relative = format!("venv/{scripts}/{file}");
         let path = super::folder::inside(root, &relative)?;
         if !path.is_file() {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "uv did not create the command `{command}`"
             )));
         }

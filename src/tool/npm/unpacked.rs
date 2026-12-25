@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::lock::Entry;
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     tool::home,
 };
 
@@ -33,7 +33,7 @@ const MARKERS: [&str; 7] = [
 
 /// Files as npm unpacks them: the first folder dropped, links left out.
 fn listing(tarball: &Path) -> Result<Listing> {
-    let error = |source| GitxError::Io {
+    let error = |source| NodgetError::Io {
         context: format!("reading {}", tarball.display()),
         source,
     };
@@ -100,7 +100,7 @@ pub fn check(root: &Path, packages: &[(Entry, PathBuf)]) -> Result<()> {
     }
 }
 
-fn differs(what: &str) -> GitxError {
+fn differs(what: &str) -> NodgetError {
     Stop::new(
         StopCode::HashMismatch,
         format!("the engine did not unpack the approved files: {what}"),

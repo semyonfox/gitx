@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     npm,
 };
 
@@ -52,11 +52,11 @@ impl Source {
         let trimmed = input.trim();
 
         if trimmed.is_empty() {
-            return Err(GitxError::UnsupportedSource(input.to_string()));
+            return Err(NodgetError::UnsupportedSource(input.to_string()));
         }
 
         if trimmed.chars().any(char::is_control) {
-            return Err(GitxError::Message(
+            return Err(NodgetError::Message(
                 "source cannot contain control characters".to_string(),
             ));
         }
@@ -72,7 +72,7 @@ impl Source {
         if let Some(body) = trimmed.strip_prefix("codeberg:") {
             let repository = body.split(['@', '#']).next().unwrap_or_default();
             if repository.split('/').count() != 2 {
-                return Err(GitxError::InvalidHostedGitSource {
+                return Err(NodgetError::InvalidHostedGitSource {
                     host: "codeberg".to_string(),
                     input: trimmed.to_string(),
                 });
@@ -104,7 +104,7 @@ impl Source {
             return if looks_like_git_url(trimmed) {
                 parse_git_url(trimmed)
             } else {
-                Err(GitxError::UnsupportedSource(trimmed.to_string()))
+                Err(NodgetError::UnsupportedSource(trimmed.to_string()))
             };
         }
 
@@ -133,7 +133,7 @@ impl Source {
             });
         }
 
-        Err(GitxError::UnsupportedSource(trimmed.to_string()))
+        Err(NodgetError::UnsupportedSource(trimmed.to_string()))
     }
 
     pub fn raw(&self) -> &str {
@@ -211,18 +211,18 @@ fn parse_github(input: &str) -> Result<Source> {
     let (repo_part, reference) = split_reference(body, |_| true)?;
     let mut pieces = repo_part.split('/');
     let Some(owner) = pieces.next().filter(|part| !part.is_empty()) else {
-        return Err(GitxError::InvalidGithubSource {
+        return Err(NodgetError::InvalidGithubSource {
             input: input.to_string(),
         });
     };
     let Some(repo) = pieces.next().filter(|part| !part.is_empty()) else {
-        return Err(GitxError::InvalidGithubSource {
+        return Err(NodgetError::InvalidGithubSource {
             input: input.to_string(),
         });
     };
 
     if pieces.next().is_some() {
-        return Err(GitxError::InvalidGithubSource {
+        return Err(NodgetError::InvalidGithubSource {
             input: input.to_string(),
         });
     }
@@ -242,7 +242,7 @@ fn parse_github(input: &str) -> Result<Source> {
 /// ADR-0002
 fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
     let body = input.strip_prefix(&format!("{host}:")).ok_or_else(|| {
-        GitxError::InvalidHostedGitSource {
+        NodgetError::InvalidHostedGitSource {
             host: host.to_string(),
             input: input.to_string(),
         }
@@ -255,7 +255,7 @@ fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
             .iter()
             .any(|segment| segment.is_empty() || matches!(*segment, "." | ".."))
     {
-        return Err(GitxError::InvalidHostedGitSource {
+        return Err(NodgetError::InvalidHostedGitSource {
             host: host.to_string(),
             input: input.to_string(),
         });
@@ -270,7 +270,7 @@ fn parse_hosted_git(input: &str, host: &str, web_base: &str) -> Result<Source> {
 
 /// ADR-0002
 fn parse_gitea(input: &str, body: &str) -> Result<Source> {
-    let invalid = || GitxError::InvalidGiteaSource {
+    let invalid = || NodgetError::InvalidGiteaSource {
         input: input.to_string(),
     };
     let (path, reference) = split_reference(body, |_| true)?;
@@ -319,12 +319,12 @@ fn canonical_local_remote(remote: &str) -> Result<String> {
 
     let absolute = Path::new(remote)
         .canonicalize()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("resolving local git remote {remote}"),
             source,
         })?;
     let absolute = absolute.to_str().ok_or_else(|| {
-        GitxError::Message(format!(
+        NodgetError::Message(format!(
             "local git remote {} is not valid UTF-8",
             absolute.display()
         ))
@@ -352,7 +352,7 @@ fn is_bare_repository(path: &Path) -> bool {
 }
 
 fn parse_npm(input: &str) -> Result<Source> {
-    let invalid = || GitxError::InvalidNpmSource {
+    let invalid = || NodgetError::InvalidNpmSource {
         input: input.to_string(),
     };
     let npm::PackageSpec::Registry {
@@ -381,7 +381,7 @@ fn split_reference(
         && takes_named_ref(rest)
     {
         if name.is_empty() {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "`{input}` ends with `@` but names no ref"
             )));
         }
@@ -406,7 +406,7 @@ fn parse_commit(commit: &str) -> Result<String> {
     {
         Ok(commit.to_ascii_lowercase())
     } else {
-        Err(GitxError::Message(format!(
+        Err(NodgetError::Message(format!(
             "`#{commit}` is not a full commit hash; pin the full 40-character hash"
         )))
     }

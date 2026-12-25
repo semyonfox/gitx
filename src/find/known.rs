@@ -1,4 +1,4 @@
-//! Facts that no registry states, shipped with GitX as a small table.
+//! Facts that no registry states, shipped with Nodget as a small table.
 
 use std::{collections::HashMap, sync::OnceLock};
 

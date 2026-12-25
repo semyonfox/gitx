@@ -9,7 +9,7 @@ use crate::{
 
 #[derive(Debug, Subcommand)]
 pub(super) enum ShareCommand {
-    /// Sign in to a GitX registry, once. Needed only to publish or for private packages.
+    /// Sign in to a Nodget registry, once. Needed only to publish or for private packages.
     Login {
         /// Address of the registry.
         url: Option<String>,
@@ -29,13 +29,13 @@ pub(super) enum ShareCommand {
 
     /// Share a package or a single script.
     #[command(
-        after_help = "Examples:\n  gitx publish --dry-run\n  gitx publish --public\n  gitx publish ./tidy-logs.sh --private\n  gitx publish --to both\n\nShows the files, anything that looks like a secret and what changed since the last release, then asks. Without a terminal it needs --yes, `yes-flag` on in your rules, and --public or --private for a first release and for --to both."
+        after_help = "Examples:\n  nodget publish --dry-run\n  nodget publish --public\n  nodget publish ./tidy-logs.sh --private\n  nodget publish --to both\n\nShows the files, anything that looks like a secret and what changed since the last release, then asks. Without a terminal it needs --yes, `yes-flag` on in your rules, and --public or --private for a first release and for --to both."
     )]
     Publish(PublishArgs),
 
     /// Take back a release. Later or widely used ones get a warning instead.
     Unpublish {
-        /// One release, such as gitx:mira/shipit@1.0.0.
+        /// One release, such as nodget:mira/shipit@1.0.0.
         release: String,
         /// Why, for the people who have it.
         #[arg(long, default_value = "")]
@@ -54,7 +54,7 @@ pub(super) struct PublishArgs {
     /// A folder with a package.json, one script, or a finished .tgz. This folder when left out.
     path: Option<PathBuf>,
     /// Where it goes.
-    #[arg(long, value_enum, default_value_t = To::Gitx)]
+    #[arg(long, value_enum, default_value_t = To::Nodget)]
     to: To,
     /// Anyone can see and install it.
     #[arg(long, conflicts_with = "private")]
@@ -87,7 +87,7 @@ pub(super) struct PublishArgs {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum To {
-    Gitx,
+    Nodget,
     Npm,
     Both,
 }
@@ -108,7 +108,7 @@ impl ShareCommand {
             Self::Publish(args) => share::publish(&PublishRequest {
                 path: args.path,
                 to: match args.to {
-                    To::Gitx => Where::Gitx,
+                    To::Nodget => Where::Nodget,
                     To::Npm => Where::Npm,
                     To::Both => Where::Both,
                 },

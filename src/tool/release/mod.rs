@@ -70,7 +70,7 @@ impl Release {
 }
 
 fn api() -> String {
-    std::env::var("GITX_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".to_string())
+    std::env::var("NODGET_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".to_string())
 }
 
 fn ask<T: serde::de::DeserializeOwned>(repo: &str, path: &str) -> Result<Option<T>> {
@@ -102,7 +102,7 @@ fn choose(tool: &ToolRef, options: &Options, notices: &mut Vec<Notice>) -> Resul
     let repo = &tool.name;
     let missing = |what: &str| {
         Stop::new(StopCode::NotFound, format!("{repo} on GitHub has {what}")).next(format!(
-            "gitx search {}",
+            "nodget search {}",
             repo.rsplit('/').next().unwrap_or(repo)
         ))
     };
@@ -166,7 +166,7 @@ fn choose(tool: &ToolRef, options: &Options, notices: &mut Vec<Notice>) -> Resul
                 StopCode::NeedsApproval,
                 format!("every release of {tool} is very new. Name {newest} to allow it"),
             )
-            .next(format!("gitx plan run {}@{newest}", tool.id()))
+            .next(format!("nodget plan run {}@{newest}", tool.id()))
             .into());
         }
     }
@@ -186,7 +186,7 @@ pub fn resolve(tool: &ToolRef, options: &Options, cache: &FileCache) -> Result<R
         Some(digest) => digest.clone(),
         None => {
             limits.push(
-                "GitHub gives no hash for a file this old, so GitX fixed the one it got today"
+                "GitHub gives no hash for a file this old, so Nodget fixed the one it got today"
                     .to_string(),
             );
             cache.adopt(&asset.name, &asset.browser_download_url)?
@@ -274,7 +274,7 @@ pub fn prepare(resolved: &Resolved, cache: &FileCache, root: &Path) -> Result<Pr
         })
         .collect();
     Ok(Prepared {
-        engine: "gitx".to_string(),
+        engine: "nodget".to_string(),
         commands,
         env: BTreeMap::new(),
     })

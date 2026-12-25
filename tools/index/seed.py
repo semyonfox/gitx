@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""makes data/seed.jsonl.gz, the well-known tools GitX can find with no network
+"""makes data/seed.jsonl.gz, the well-known tools Nodget can find with no network
 and the widely used packages their authors retired,
 and data/names.gz, the most used names of each source in order
 
@@ -7,7 +7,7 @@ usage: mise registry --json > registry.json && seed.py registry.json index.jsonl
 
 names, aliases and links come from mise's registry, which is MIT licensed,
 copyright Jeff Dickey. the most used commands on npm, PyPI and crates.io come
-from the index build.py made. Homebrew is left out because GitX reads its own
+from the index build.py made. Homebrew is left out because Nodget reads its own
 list when online
 """
 

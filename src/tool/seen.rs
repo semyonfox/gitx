@@ -27,7 +27,7 @@ pub fn resolve(
     let rules = &session.rules;
     rules.forbid(tool)?;
     // a registry that can take a release back is asked every time
-    let ours = tool.origin == Origin::Gitx || rules.bound_source(tool)?.is_some();
+    let ours = tool.origin == Origin::Nodget || rules.bound_source(tool)?.is_some();
     if ours || action != Action::Run {
         return adapter::resolve(tool, options, rules);
     }
@@ -55,7 +55,7 @@ struct Seen {
 fn open(home: &Home, tool: &ToolRef, options: &Options) -> Seen {
     let sources: Vec<_> = env::vars()
         .filter(|(name, _)| {
-            (name.starts_with("GITX_") && name != "GITX_TOKEN") || name == "GOPROXY"
+            (name.starts_with("NODGET_") && name != "NODGET_TOKEN") || name == "GOPROXY"
         })
         .collect();
     let key = digest_of(&(

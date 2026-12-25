@@ -18,7 +18,7 @@ pub enum Origin {
     Cargo,
     Go,
     Release,
-    Gitx,
+    Nodget,
     Brew,
     Apt,
     Dnf,
@@ -34,7 +34,7 @@ impl Origin {
         Self::Cargo,
         Self::Go,
         Self::Release,
-        Self::Gitx,
+        Self::Nodget,
         Self::Brew,
         Self::Apt,
         Self::Dnf,
@@ -50,7 +50,7 @@ impl Origin {
             Self::Cargo => "cargo",
             Self::Go => "go",
             Self::Release => "release",
-            Self::Gitx => "gitx",
+            Self::Nodget => "nodget",
             Self::Brew => "brew",
             Self::Apt => "apt",
             Self::Dnf => "dnf",
@@ -73,7 +73,7 @@ impl Origin {
             "cargo" | "crates" => Self::Cargo,
             "go" => Self::Go,
             "release" => Self::Release,
-            "gitx" => Self::Gitx,
+            "nodget" => Self::Nodget,
             "brew" => Self::Brew,
             "apt" => Self::Apt,
             "dnf" => Self::Dnf,
@@ -125,10 +125,10 @@ impl ToolRef {
         }
     }
 
-    /// `gitx:mira/shipit` is `@mira/shipit` to every npm client.
+    /// `nodget:mira/shipit` is `@mira/shipit` to every npm client.
     pub fn npm_name(&self) -> std::borrow::Cow<'_, str> {
         match self.origin {
-            Origin::Gitx => format!("@{}", self.name).into(),
+            Origin::Nodget => format!("@{}", self.name).into(),
             _ => self.name.as_str().into(),
         }
     }
@@ -161,12 +161,12 @@ pub fn plain(name: &str) -> &str {
     }
 }
 
-fn invalid(input: &str, why: &str) -> crate::error::GitxError {
+fn invalid(input: &str, why: &str) -> crate::error::NodgetError {
     Stop::new(
         StopCode::NotFound,
-        format!("`{input}` is not a tool name GitX can use: {why}"),
+        format!("`{input}` is not a tool name Nodget can use: {why}"),
     )
-    .next("gitx search \"what you need\"")
+    .next("nodget search \"what you need\"")
     .into()
 }
 
@@ -186,7 +186,7 @@ pub fn parse(input: &str) -> Result<Parsed> {
             Ok(Parsed::Tool(git_ref(&source)))
         }
         Ok(Source::Npm { .. }) => parse_named(input, Origin::Npm, input).map(Parsed::Tool),
-        Err(crate::error::GitxError::UnsupportedSource(_)) => {
+        Err(crate::error::NodgetError::UnsupportedSource(_)) => {
             if input.starts_with('-') || input.contains(char::is_whitespace) {
                 return Err(invalid(input, "names have no spaces or leading dash"));
             }
@@ -234,7 +234,7 @@ pub fn pattern(input: &str) -> Result<String> {
     Ok(format!("{origin}:{rest}"))
 }
 
-fn needs_source(input: &str) -> crate::error::GitxError {
+fn needs_source(input: &str) -> crate::error::NodgetError {
     Stop::new(
         StopCode::NotFound,
         format!("`{input}` needs its source, such as npm:{input} or npm:@scope/*"),
@@ -321,7 +321,7 @@ fn check_name(input: &str, origin: Origin, name: &str) -> Result<()> {
                 slashes == 0
             }
         }
-        Origin::Release | Origin::Gitx => slashes == 1,
+        Origin::Release | Origin::Nodget => slashes == 1,
         Origin::Go => slashes >= 1 && name.contains('.'),
         Origin::Brew => slashes == 0 || slashes == 2,
         _ => slashes == 0,
@@ -339,7 +339,7 @@ fn check_name(input: &str, origin: Origin, name: &str) -> Result<()> {
             Origin::Npm => "npm:name or npm:@scope/name",
             Origin::Go => "go:host/path/command",
             Origin::Release => "release:owner/repo",
-            Origin::Gitx => "gitx:owner/tool",
+            Origin::Nodget => "nodget:owner/tool",
             _ => "source:name",
         };
         return Err(invalid(input, &format!("expected {expected}")));

@@ -45,10 +45,10 @@ jobs:
       - name: Keep the program for this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gitx-${{ matrix.target }}
+          name: nodget-${{ matrix.target }}
           path: |
-            target/${{ matrix.target }}/release/gitx
-            target/${{ matrix.target }}/release/gitx.exe
+            target/${{ matrix.target }}/release/nodget
+            target/${{ matrix.target }}/release/nodget.exe
             target/${{ matrix.target }}/release/BUILD.txt
           if-no-files-found: error
           retention-days: 3
@@ -67,7 +67,7 @@ jobs:
       - name: Fetch the programs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: gitx-*
+          pattern: nodget-*
           path: programs
       - name: Pack them with licences, a parts list and checksums
         run: |

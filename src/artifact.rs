@@ -9,7 +9,7 @@ use sha2::{Digest, Sha512};
 
 use crate::{
     cache::hex_encode,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report,
 };
 
@@ -34,7 +34,7 @@ pub fn ensure_tarball(
     if path.exists() {
         match verify_file(&path, integrity) {
             Ok(()) => return Ok(path),
-            Err(_) => fs::remove_file(&path).map_err(|source| GitxError::Io {
+            Err(_) => fs::remove_file(&path).map_err(|source| NodgetError::Io {
                 context: format!("removing corrupt cached tarball {}", path.display()),
                 source,
             })?,
@@ -43,14 +43,14 @@ pub fn ensure_tarball(
 
     let parent = path
         .parent()
-        .ok_or_else(|| GitxError::Message(format!("invalid cache path {}", path.display())))?;
-    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
+        .ok_or_else(|| NodgetError::Message(format!("invalid cache path {}", path.display())))?;
+    fs::create_dir_all(parent).map_err(|source| NodgetError::Io {
         context: format!("creating artifact cache directory {}", parent.display()),
         source,
     })?;
 
     let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| NodgetError::Io {
             context: format!("creating temporary tarball in {}", parent.display()),
             source,
         })?;
@@ -60,7 +60,7 @@ pub fn ensure_tarball(
     temporary
         .as_file()
         .sync_all()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("syncing temporary tarball {}", temporary_path.display()),
             source,
         })?;
@@ -76,13 +76,13 @@ pub fn download_unpinned_tarball(
     tarball_url: &str,
 ) -> Result<(PathBuf, String)> {
     let parent = cache_root.as_ref().join("npm").join("tarballs");
-    fs::create_dir_all(&parent).map_err(|source| GitxError::Io {
+    fs::create_dir_all(&parent).map_err(|source| NodgetError::Io {
         context: format!("creating artifact cache directory {}", parent.display()),
         source,
     })?;
 
     let mut temporary =
-        tempfile::NamedTempFile::new_in(&parent).map_err(|source| GitxError::Io {
+        tempfile::NamedTempFile::new_in(&parent).map_err(|source| NodgetError::Io {
             context: format!("creating temporary tarball in {}", parent.display()),
             source,
         })?;
@@ -91,7 +91,7 @@ pub fn download_unpinned_tarball(
     temporary
         .as_file()
         .sync_all()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("syncing temporary tarball {}", temporary_path.display()),
             source,
         })?;
@@ -109,12 +109,12 @@ pub fn download_unpinned_tarball(
 /// ends up with, so the archive must hold exactly one regular file there.
 pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
     let tarball = tarball.as_ref();
-    let io_error = |source| GitxError::Io {
+    let io_error = |source| NodgetError::Io {
         context: format!("reading package.json from tarball {}", tarball.display()),
         source,
     };
     let refuse = |reason: &str| {
-        Err(GitxError::Message(format!(
+        Err(NodgetError::Message(format!(
             "refusing tarball {}: {reason}",
             tarball.display()
         )))
@@ -161,7 +161,7 @@ pub fn read_package_json(tarball: impl AsRef<Path>) -> Result<Vec<u8>> {
             return refuse("its top-level package.json is not a regular file");
         }
         if entry.size() > MAX_PACKAGE_JSON_BYTES {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "package.json in {} is larger than {MAX_PACKAGE_JSON_BYTES} bytes",
                 tarball.display()
             )));
@@ -202,34 +202,34 @@ pub fn import_verified_tarball(
         if verify_file(&destination, integrity).is_ok() {
             return Ok(ImportOutcome::AlreadyCached(destination));
         }
-        fs::remove_file(&destination).map_err(|source| GitxError::Io {
+        fs::remove_file(&destination).map_err(|source| NodgetError::Io {
             context: format!("removing corrupt cached tarball {}", destination.display()),
             source,
         })?;
     }
 
-    let mut input = fs::File::open(source).map_err(|io_error| GitxError::Io {
+    let mut input = fs::File::open(source).map_err(|io_error| NodgetError::Io {
         context: format!("opening verified tarball {} for import", source.display()),
         source: io_error,
     })?;
     let source_size = input
         .metadata()
-        .map_err(|io_error| GitxError::Io {
+        .map_err(|io_error| NodgetError::Io {
             context: format!("reading tarball size {}", source.display()),
             source: io_error,
         })?
         .len();
 
     let parent = destination.parent().ok_or_else(|| {
-        GitxError::Message(format!("invalid cache path {}", destination.display()))
+        NodgetError::Message(format!("invalid cache path {}", destination.display()))
     })?;
-    fs::create_dir_all(parent).map_err(|source| GitxError::Io {
+    fs::create_dir_all(parent).map_err(|source| NodgetError::Io {
         context: format!("creating artifact cache directory {}", parent.display()),
         source,
     })?;
 
     let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| NodgetError::Io {
             context: format!("creating temporary tarball in {}", parent.display()),
             source,
         })?;
@@ -240,7 +240,7 @@ pub fn import_verified_tarball(
         Some(source_size),
         "Importing cached package tarball",
     )
-    .map_err(|io_error| GitxError::Io {
+    .map_err(|io_error| NodgetError::Io {
         context: format!(
             "copying verified tarball {} into {}",
             source.display(),
@@ -252,7 +252,7 @@ pub fn import_verified_tarball(
     temporary
         .as_file()
         .sync_all()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("syncing imported tarball for {}", destination.display()),
             source,
         })?;
@@ -278,11 +278,11 @@ pub fn integrity_sha512_hex(integrity: &str) -> Result<String> {
 
 pub fn verify_file(path: impl AsRef<Path>, integrity: &str) -> Result<()> {
     let expected = sha512_integrity_digest(integrity)?;
-    let mut file = fs::File::open(path.as_ref()).map_err(|source| GitxError::Io {
+    let mut file = fs::File::open(path.as_ref()).map_err(|source| NodgetError::Io {
         context: format!("opening tarball {}", path.as_ref().display()),
         source,
     })?;
-    let actual = sha512_reader(&mut file).map_err(|source| GitxError::Io {
+    let actual = sha512_reader(&mut file).map_err(|source| NodgetError::Io {
         context: format!("hashing tarball {}", path.as_ref().display()),
         source,
     })?;
@@ -292,7 +292,7 @@ pub fn verify_file(path: impl AsRef<Path>, integrity: &str) -> Result<()> {
 
 fn verify_digest(path: &Path, expected: &Sha512Sum, actual: &Sha512Sum) -> Result<()> {
     if actual != expected {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "tarball integrity mismatch for {}: expected sha512-{}, got sha512-{}",
             path.display(),
             hex_encode(expected),
@@ -308,23 +308,23 @@ fn download_to(tarball_url: &str, writer: &mut impl Write, path: &Path) -> Resul
         .get(tarball_url)
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("downloading tarball {tarball_url}"),
             source,
         })?;
     // reqwest follows redirects across schemes, so an https download could
     // otherwise finish over plain http
     if tarball_url.starts_with("https://") && response.url().scheme() != "https" {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "refusing tarball {tarball_url}: it redirected to non-https {}",
             response.url()
         )));
     }
 
-    report::step("Downloading a package tarball into the GitX cache");
+    report::step("Downloading a package tarball into the Nodget cache");
     let total = response.content_length();
     copy_with_progress(&mut response, writer, total, "Downloading package tarball").map_err(
-        |source| GitxError::Io {
+        |source| NodgetError::Io {
             context: format!("writing temporary tarball {}", path.display()),
             source,
         },
@@ -368,7 +368,7 @@ fn persist_verified(
             verify_file(destination, integrity)?;
             Ok(false)
         }
-        Err(error) => Err(GitxError::Io {
+        Err(error) => Err(NodgetError::Io {
             context: format!(
                 "persisting verified tarball without overwriting {}",
                 destination.display()
@@ -383,7 +383,7 @@ fn sha512_integrity_digest(integrity: &str) -> Result<Sha512Sum> {
         .split_whitespace()
         .find(|token| token.starts_with("sha512-"))
         .ok_or_else(|| {
-            GitxError::Message(format!(
+            NodgetError::Message(format!(
                 "unsupported npm integrity `{integrity}`: expected sha512 SRI"
             ))
         })?;
@@ -394,13 +394,13 @@ fn sha512_integrity_digest(integrity: &str) -> Result<Sha512Sum> {
         .map(|(value, _)| value)
         .unwrap_or_else(|| token.strip_prefix("sha512-").unwrap_or(token));
     let decoded = STANDARD.decode(encoded).map_err(|source| {
-        GitxError::Message(format!(
+        NodgetError::Message(format!(
             "invalid base64 in npm integrity `{integrity}`: {source}"
         ))
     })?;
 
     if decoded.len() != SHA512_LEN {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "invalid sha512 integrity length for `{integrity}`: expected {SHA512_LEN} bytes, got {}",
             decoded.len()
         )));

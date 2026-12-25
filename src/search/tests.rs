@@ -82,8 +82,8 @@ fn diversify_falls_back_to_overflow_when_only_one_source_has_results() {
 #[test]
 fn duplicate_next_actions_keep_the_highest_priority_result() {
     let candidates = vec![
-        candidate("cached-demo", "gitx inspect npm:demo@1.0.0"),
-        candidate("registry-demo", "gitx inspect npm:demo@1.0.0"),
+        candidate("cached-demo", "nodget inspect npm:demo@1.0.0"),
+        candidate("registry-demo", "nodget inspect npm:demo@1.0.0"),
     ];
 
     let candidates = deduplicate_candidates(candidates);

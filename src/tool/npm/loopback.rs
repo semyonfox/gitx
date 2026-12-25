@@ -1,5 +1,5 @@
 //! A registry only this computer can reach, holding only checked files. An
-//! engine pointed at it cannot install anything GitX has not approved.
+//! engine pointed at it cannot install anything Nodget has not approved.
 
 use std::{
     collections::BTreeMap,

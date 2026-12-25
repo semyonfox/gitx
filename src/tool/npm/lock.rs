@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, time, toolchain,
 };
 
@@ -41,7 +41,7 @@ impl Lock {
     pub fn parse(body: &str) -> Result<Self> {
         serde_json::from_str(body)
             .map(|body| Self { body })
-            .map_err(|source| GitxError::Json {
+            .map_err(|source| NodgetError::Json {
                 context: "reading a saved npm package list".to_string(),
                 source,
             })
@@ -97,11 +97,11 @@ impl Lock {
         {
             fields["hasInstallScript"] = json!(true);
         }
-        let root = json!({"name": "gitx-tool", "version": "0.0.0", "dependencies": {name: spec}});
+        let root = json!({"name": "nodget-tool", "version": "0.0.0", "dependencies": {name: spec}});
         let place = format!("node_modules/{name}");
         Some(Self {
             body: json!({
-                "name": "gitx-tool", "version": "0.0.0", "lockfileVersion": 3, "requires": true,
+                "name": "nodget-tool", "version": "0.0.0", "lockfileVersion": 3, "requires": true,
                 "packages": {"": root, place: fields},
             }),
         })
@@ -174,7 +174,7 @@ impl Lock {
             .map(|(place, fields)| Entry::read(place, fields))
             .transpose()?
             .ok_or_else(|| {
-                GitxError::NpmResolution(format!("npm left `{name}` out of its package list"))
+                NodgetError::NpmResolution(format!("npm left `{name}` out of its package list"))
             })
     }
 
@@ -280,7 +280,7 @@ impl Entry {
                 .to_string()
         });
         let version = text(fields, "version").unwrap_or_default();
-        let unpinned = |why: &str| -> GitxError {
+        let unpinned = |why: &str| -> NodgetError {
             Stop::new(
                 StopCode::Refused,
                 format!("it needs `{name}`, which {why}, so its files cannot be fixed in advance"),
@@ -426,11 +426,11 @@ pub fn npm_command(dir: &std::path::Path) -> Result<std::process::Command> {
     let mut command = toolchain::command_on_path("npm").ok_or_else(|| missing("npm"))?;
     command.current_dir(dir);
     clean_environment(&mut command);
-    let empty = dir.join(".gitx-npmrc");
+    let empty = dir.join(".nodget-npmrc");
     fs::write(&empty, "").map_err(home::io(&empty, "writing"))?;
     command
         .env("npm_config_userconfig", &empty)
-        .env("npm_config_globalconfig", dir.join(".gitx-global-npmrc"))
+        .env("npm_config_globalconfig", dir.join(".nodget-global-npmrc"))
         .env("npm_config_update_notifier", "false");
     Ok(command)
 }
@@ -451,7 +451,7 @@ pub fn clean_environment(command: &mut std::process::Command) {
     }
 }
 
-fn explain(stderr: &str, before: Option<u64>) -> GitxError {
+fn explain(stderr: &str, before: Option<u64>) -> NodgetError {
     let lines: Vec<_> = stderr
         .lines()
         .filter_map(|line| line.strip_prefix("npm error "))
@@ -498,7 +498,7 @@ fn explain(stderr: &str, before: Option<u64>) -> GitxError {
     {
         StopCode::Refused
     } else {
-        return GitxError::NpmResolution(message);
+        return NodgetError::NpmResolution(message);
     };
     let mut stop = Stop::new(code, message);
     if let Some(before) = before

@@ -8,7 +8,7 @@ target/
 
 # caches
 .cache/
-.gitx-cache/
+.nodget-cache/
 
 # env
 .env

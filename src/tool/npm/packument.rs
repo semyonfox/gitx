@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report, time,
 };
 
@@ -58,7 +58,7 @@ impl Registry {
         self.stand_in
     }
 
-    /// Whose signatures every file needs. Empty for npm, which GitX asks
+    /// Whose signatures every file needs. Empty for npm, which Nodget asks
     /// directly over TLS.
     pub fn trusted_keys(&self) -> Vec<PublicKey> {
         if self.key.is_none() && !self.stand_in {
@@ -141,7 +141,7 @@ impl Packument {
             .ok()
             .and_then(|modified| modified.elapsed().ok());
         let saved: Option<Saved> = home::read_json(&path, "npm facts").ok().flatten();
-        // a GitX registry answers "nothing changed" cheaply, and a release that
+        // a Nodget registry answers "nothing changed" cheaply, and a release that
         // was taken back must not linger here
         let fresh = if registry.key.is_some() {
             Duration::ZERO
@@ -163,7 +163,7 @@ impl Packument {
         if let Some(login) = &registry.login {
             request = request.bearer_auth(login.token());
         }
-        let http_error = |source: reqwest::Error| -> GitxError {
+        let http_error = |source: reqwest::Error| -> NodgetError {
             match source.status() {
                 Some(reqwest::StatusCode::NOT_FOUND) => no_such_package(registry, name),
                 Some(status) if status.is_client_error() => Stop::new(
@@ -296,7 +296,7 @@ impl Packument {
                 )
                 .with("versions", &near)
                 .next(format!(
-                    "gitx plan run {}@{}",
+                    "nodget plan run {}@{}",
                     tool.id(),
                     near.first().map_or("latest", String::as_str)
                 ))
@@ -327,7 +327,7 @@ impl Packument {
                     time::plain_span(options.min_age)
                 ),
             )
-            .next(format!("gitx plan run {}@{tagged}", tool.id()))
+            .next(format!("nodget plan run {}@{tagged}", tool.id()))
             .into());
         }
         choice.notices.push(Notice::new(
@@ -364,7 +364,7 @@ impl Packument {
     }
 }
 
-fn no_such_package(registry: &Registry, name: &str) -> GitxError {
+fn no_such_package(registry: &Registry, name: &str) -> NodgetError {
     let place = if registry.key.is_some() || registry.login.is_some() {
         registry.url.as_str()
     } else {
@@ -375,7 +375,7 @@ fn no_such_package(registry: &Registry, name: &str) -> GitxError {
         format!("{place} has no package called `{name}`"),
     )
     .next(format!(
-        "gitx search {}",
+        "nodget search {}",
         crate::display::shell_quote(name.replace(['-', '/', '@'], " ").trim())
     ))
     .into()

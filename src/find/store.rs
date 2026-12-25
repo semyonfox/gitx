@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     cache::CachePaths,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     time,
 };
 
@@ -39,8 +39,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(origin, name, commands, keyw
 CREATE VIRTUAL TABLE IF NOT EXISTS vocabulary USING fts5vocab(words, row);
 ";
 
-fn failed(context: &'static str) -> impl Fn(rusqlite::Error) -> GitxError {
-    move |error| GitxError::Message(format!("{context}: {error}"))
+fn failed(context: &'static str) -> impl Fn(rusqlite::Error) -> NodgetError {
+    move |error| NodgetError::Message(format!("{context}: {error}"))
 }
 
 pub fn dir(paths: &CachePaths) -> PathBuf {

@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use crate::{
     artifact,
     cache::CachePaths,
-    catalog::{Compatibility, CompatibilityStatus, HostPlatform},
-    error::{GitxError, Result},
+    catalog::{Compatibility, HostPlatform},
+    error::{NodgetError, Result},
     report, scanner,
 };
 
 use super::PackageSpec;
+use super::platform::package_compatibility;
 use super::policy::scan_package_metadata;
 use super::registry::{BinField, PackageDist, PackageVersion, fetch_exact_version, fetch_metadata};
 use super::version_cache::{
@@ -56,7 +57,7 @@ impl ResolvedPackage {
             .as_ref()
             .map(|path| path.display().to_string())
             .ok_or_else(|| {
-                GitxError::Message(format!(
+                NodgetError::Message(format!(
                     "{}@{} has no verified tarball to hand to the backend",
                     self.version.name, self.version.version
                 ))
@@ -74,7 +75,7 @@ impl ResolvedPackage {
         // resolution only succeeds with a canonical sha512
         let integrity = self.version.dist.integrity.clone().unwrap_or_default();
         let tarball_url = self.version.dist.tarball.as_deref().ok_or_else(|| {
-            GitxError::NpmResolution(format!(
+            NodgetError::NpmResolution(format!(
                 "registry metadata for `{label}` has no tarball URL"
             ))
         })?;
@@ -183,11 +184,11 @@ fn resolve_tarball(
 
     let manifest = artifact::read_package_json(&path)?;
     let mut version: PackageVersion =
-        serde_json::from_slice(&manifest).map_err(|source| GitxError::Json {
+        serde_json::from_slice(&manifest).map_err(|source| NodgetError::Json {
             context: format!("decoding package.json from tarball {url}"),
             source,
         })?;
-    // only gitx's own view of the download is trusted for these
+    // only nodget's own view of the download is trusted for these
     version.dist = PackageDist {
         tarball: Some(url.to_string()),
         integrity: Some(integrity),
@@ -228,15 +229,15 @@ fn resolve_registry_package(
                 .any(|hash| hash.starts_with("sha512-"))
         })
         .ok_or_else(|| {
-            GitxError::NpmResolution(format!(
-                "registry metadata for `{label}` has no sha512 integrity, so GitX cannot verify the tarball it would run"
+            NodgetError::NpmResolution(format!(
+                "registry metadata for `{label}` has no sha512 integrity, so Nodget cannot verify the tarball it would run"
             ))
         })
         .and_then(artifact::canonical_sha512)?;
     if let Some(pin) = pin
         && artifact::canonical_sha512(pin)? != integrity
     {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "registry now serves `{label}` with integrity {integrity}, but it is pinned to {pin}; refusing to run different bytes under the same version"
         )));
     }
@@ -259,7 +260,7 @@ fn resolve_registry_package(
 fn with_packed_manifest(registry: PackageVersion, tarball: &Path) -> Result<PackageVersion> {
     let manifest = artifact::read_package_json(tarball)?;
     let packed: PackageVersion =
-        serde_json::from_slice(&manifest).map_err(|source| GitxError::Json {
+        serde_json::from_slice(&manifest).map_err(|source| NodgetError::Json {
             context: format!(
                 "decoding package.json from the tarball for {}@{}",
                 registry.name, registry.version
@@ -269,7 +270,7 @@ fn with_packed_manifest(registry: PackageVersion, tarball: &Path) -> Result<Pack
     if packed.name != registry.name
         || clean_version(&packed.version) != clean_version(&registry.version)
     {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "the tarball for `{}@{}` contains package.json for `{}@{}`",
             registry.name, registry.version, packed.name, packed.version
         )));
@@ -357,13 +358,13 @@ fn resolve_registry_metadata(
     } else if metadata.versions.contains_key(requested) {
         (requested.to_string(), false)
     } else {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "`{name}` does not have version or dist-tag `{requested}`; npm semver ranges are not implemented yet"
         )));
     };
 
     let version = fetch_exact_version(name, &resolved_version)?.ok_or_else(|| {
-        GitxError::NpmResolution(format!(
+        NodgetError::NpmResolution(format!(
             "metadata for `{name}` points to missing version `{resolved_version}`"
         ))
     })?;
@@ -402,7 +403,7 @@ pub(super) fn validate_package_version(
     expected_version: &str,
 ) -> Result<()> {
     if version.name != expected_name || version.version != expected_version {
-        return Err(GitxError::NpmResolution(format!(
+        return Err(NodgetError::NpmResolution(format!(
             "registry metadata identity mismatch: requested `{expected_name}@{expected_version}`, received `{}@{}`",
             version.name, version.version
         )));
@@ -422,7 +423,7 @@ pub(super) fn infer_bin_name(version: &PackageVersion, requested: Option<&str>) 
 
             if entries.len() == 1 {
                 return entries.keys().next().cloned().ok_or_else(|| {
-                    GitxError::NpmResolution(format!(
+                    NodgetError::NpmResolution(format!(
                         "package `{}` has no bin entries",
                         version.name
                     ))
@@ -434,12 +435,12 @@ pub(super) fn infer_bin_name(version: &PackageVersion, requested: Option<&str>) 
                 return Ok(unscoped.to_string());
             }
 
-            Err(GitxError::NpmResolution(format!(
-                "package `{}` has multiple bins; rerun with `gitx exec --package {}@{} --bin <bin>`",
+            Err(NodgetError::NpmResolution(format!(
+                "package `{}` has multiple bins; rerun with `nodget exec --package {}@{} --bin <bin>`",
                 version.name, version.name, version.version
             )))
         }
-        None => Err(GitxError::NpmResolution(format!(
+        None => Err(NodgetError::NpmResolution(format!(
             "package `{}` does not declare a bin",
             version.name
         ))),
@@ -454,124 +455,6 @@ pub(super) fn bin_names(version: &PackageVersion) -> Vec<String> {
     };
     bins.sort();
     bins
-}
-
-pub(super) fn platform_constraints(version: &PackageVersion) -> Vec<String> {
-    let mut constraints = Vec::new();
-    if let Some(os) = &version.os
-        && !os.is_empty()
-    {
-        constraints.push(format!("OS: {}", os.join(", ")));
-    }
-    if let Some(cpu) = &version.cpu
-        && !cpu.is_empty()
-    {
-        constraints.push(format!("CPU: {}", cpu.join(", ")));
-    }
-    constraints
-}
-
-pub(super) fn package_compatibility(
-    version: &PackageVersion,
-    host: &HostPlatform,
-) -> Compatibility {
-    let os = npm_os(&host.os);
-    let arch = npm_cpu(&host.arch);
-    let os_matches = matches_npm_constraint(version.os.as_deref(), os);
-    let cpu_matches = matches_npm_constraint(version.cpu.as_deref(), arch);
-    let constraints = platform_constraints(version);
-
-    if !os_matches || !cpu_matches {
-        let mut blocked_by = Vec::new();
-        if !os_matches {
-            blocked_by.push(format!("OS `{os}`"));
-        }
-        if !cpu_matches {
-            blocked_by.push(format!("CPU `{arch}`"));
-        }
-        return Compatibility::incompatible(
-            format!(
-                "package metadata excludes this host ({})",
-                blocked_by.join(" and ")
-            ),
-            constraints,
-            engine_requirements(version),
-        );
-    }
-
-    if constraints.is_empty() {
-        Compatibility {
-            status: CompatibilityStatus::Unknown,
-            summary:
-                "the package does not publish OS or CPU restrictions; runtime requirements still need checking"
-                    .to_string(),
-            platforms: Vec::new(),
-            requirements: engine_requirements(version),
-        }
-    } else {
-        Compatibility {
-            status: CompatibilityStatus::Compatible,
-            summary: "published OS and CPU restrictions allow this host".to_string(),
-            platforms: constraints,
-            requirements: engine_requirements(version),
-        }
-    }
-}
-
-pub(super) fn matches_npm_constraint(values: Option<&[String]>, host_value: &str) -> bool {
-    let Some(values) = values else {
-        return true;
-    };
-    let positives: Vec<_> = values
-        .iter()
-        .filter_map(|value| (!value.starts_with('!')).then_some(value.as_str()))
-        .collect();
-    let excluded = values
-        .iter()
-        .filter_map(|value| value.strip_prefix('!'))
-        .any(|value| value.eq_ignore_ascii_case(host_value));
-
-    !excluded
-        && (positives.is_empty()
-            || positives
-                .iter()
-                .any(|value| value.eq_ignore_ascii_case(host_value)))
-}
-
-pub(super) fn npm_os(os: &str) -> &str {
-    match os {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    }
-}
-
-pub(super) fn npm_cpu(arch: &str) -> &str {
-    match arch {
-        "x86_64" => "x64",
-        "x86" | "i686" | "i586" => "ia32",
-        "aarch64" => "arm64",
-        other => other,
-    }
-}
-
-pub(super) fn engine_requirements(version: &PackageVersion) -> Vec<String> {
-    version
-        .engines
-        .as_ref()
-        .map(|engines| {
-            engines
-                .iter()
-                // structured entries like ccusage's `runtime` array are
-                // backend-specific metadata, not a plain requirement string
-                .filter_map(|(runtime, requirement)| {
-                    requirement
-                        .as_str()
-                        .map(|value| format!("{runtime} {value}"))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 pub(super) fn metadata_text(value: Option<&serde_json::Value>) -> Option<String> {

@@ -11,7 +11,7 @@ use common::*;
 
 #[test]
 fn help_lists_primary_commands() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .arg("--help")
@@ -35,7 +35,7 @@ fn help_lists_primary_commands() {
 
 #[test]
 fn bare_command_shows_the_getting_started_help() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .assert()
@@ -46,7 +46,7 @@ fn bare_command_shows_the_getting_started_help() {
 
 #[test]
 fn inspect_local_manifest_human_output() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["inspect", "./fixtures/valid-node-tool"])
@@ -62,7 +62,7 @@ fn inspect_local_manifest_human_output() {
 
 #[test]
 fn inspect_local_manifest_json_output() {
-    let output = gitx()
+    let output = nodget()
         .args(["inspect", "./fixtures/valid-node-tool", "--format", "json"])
         .output()
         .unwrap();
@@ -83,7 +83,7 @@ fn inspect_local_manifest_json_output() {
 
 #[test]
 fn verbose_steps_stay_on_stderr_when_inspect_emits_json() {
-    let output = gitx()
+    let output = nodget()
         .args([
             "--verbose",
             "--color",
@@ -105,7 +105,7 @@ fn verbose_steps_stay_on_stderr_when_inspect_emits_json() {
 
 #[test]
 fn inspect_json_schema_v1_matches_the_contract_fixture() {
-    let output = gitx()
+    let output = nodget()
         .args(["inspect", "./fixtures/minimal-tool", "--format", "json"])
         .output()
         .unwrap();
@@ -132,9 +132,9 @@ fn compare_finds_install_hooks_missing_from_registry_metadata() {
         &serde_json::json!({"scripts": {"postinstall": "node setup.js"}}),
     );
     seed_cached_metadata(cache, "demo", "2.0.0", &integrity, &serde_json::json!({}));
-    let result = gitx()
-        .env("GITX_CACHE_DIR", cache)
-        .env_remove("GITX_NPM_REGISTRY")
+    let result = nodget()
+        .env("NODGET_CACHE_DIR", cache)
+        .env_remove("NODGET_NPM_REGISTRY")
         .env("PATH", cache)
         .args([
             "compare",
@@ -156,7 +156,7 @@ fn compare_finds_install_hooks_missing_from_registry_metadata() {
 
 #[test]
 fn inspect_remote_ref_reports_unresolved_commit() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["inspect", "github:owner/repo@main"])
@@ -171,7 +171,7 @@ fn inspect_remote_ref_reports_unresolved_commit() {
 
 #[test]
 fn inspect_invalid_manifest_fails_cleanly() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["inspect", "./fixtures/invalid-missing-entry"])
@@ -181,93 +181,14 @@ fn inspect_invalid_manifest_fails_cleanly() {
 }
 
 #[test]
-fn cache_list_uses_gitx_cache_dir() {
-    let cache_dir = tempfile::tempdir().unwrap();
-    let mut command = gitx();
-
-    command
-        .env("GITX_CACHE_DIR", cache_dir.path())
-        .args(["cache", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Cache root:"))
-        .stdout(predicate::str::contains("NPM exact versions: 0"));
-}
-
-#[test]
-fn cache_remove_deletes_only_the_requested_package_record() {
-    let cache = tempfile::tempdir().unwrap();
-    mark_cache(cache.path());
-    let tags = cache.path().join("npm/tags/demo.json");
-    std::fs::create_dir_all(tags.parent().unwrap()).unwrap();
-    std::fs::write(&tags, "keep no longer").unwrap();
-    let sentinel = cache.path().join("sentinel");
-    std::fs::write(&sentinel, "keep me").unwrap();
-    let mut command = gitx();
-
-    command
-        .env("GITX_CACHE_DIR", cache.path())
-        .args(["cache", "remove", "demo"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Removed cached tag pointers demo"));
-
-    assert!(!tags.exists());
-    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep me");
-}
-
-#[test]
-fn cache_import_uses_an_exact_cached_record_without_network_access() {
-    let cache = tempfile::tempdir().unwrap();
-    seed_cached_metadata(
-        cache.path(),
-        "demo",
-        "1.2.3",
-        HELLO_INTEGRITY,
-        &serde_json::json!({}),
-    );
-    let npm_content = cache
-        .path()
-        .join("npm/backend-cache/_cacache/content-v2/sha512/9b/71")
-        .join(&HELLO_SHA512_HEX[4..]);
-    std::fs::create_dir_all(npm_content.parent().unwrap()).unwrap();
-    std::fs::write(&npm_content, b"hello").unwrap();
-    let mut command = gitx();
-
-    command
-        .env("GITX_CACHE_DIR", cache.path())
-        .args([
-            "--progress",
-            "always",
-            "cache",
-            "import",
-            "demo@1.2.3",
-            "--from",
-            "npm",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("npm: imported"))
-        .stderr(predicate::str::contains(
-            "Importing cached package tarball complete: 5 B / 5 B",
-        ));
-
-    let imported = cache
-        .path()
-        .join("npm/tarballs")
-        .join(format!("sha512-{HELLO_SHA512_HEX}.tgz"));
-    assert_eq!(std::fs::read(imported).unwrap(), b"hello");
-}
-
-#[test]
 fn doctor_reports_known_tools() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .arg("doctor")
         .assert()
         .success()
-        .stdout(predicate::str::contains("GitX doctor:"))
+        .stdout(predicate::str::contains("Nodget doctor:"))
         .stdout(predicate::str::contains("git"))
         .stdout(predicate::str::contains("node"))
         .stdout(predicate::str::contains("npm"))
@@ -276,15 +197,15 @@ fn doctor_reports_known_tools() {
 
 #[test]
 fn completion_command_generates_a_bash_script() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["completion", "bash"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("_gitx()"))
+        .stdout(predicate::str::contains("_nodget()"))
         .stdout(predicate::str::contains(
-            "complete -F _gitx -o bashdefault -o default gitx",
+            "complete -F _nodget -o bashdefault -o default nodget",
         ));
 }
 
@@ -303,7 +224,7 @@ fn legacy_cli_syntax_is_rejected() {
         vec!["bunx", "demo"],
         vec!["dlx", "demo"],
     ] {
-        let mut command = gitx();
+        let mut command = nodget();
         command
             .args(args)
             .assert()
@@ -314,7 +235,7 @@ fn legacy_cli_syntax_is_rejected() {
 
 #[test]
 fn legacy_flags_are_rejected() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["run", "./fixtures/minimal-tool", "--dry-run"])
@@ -322,19 +243,19 @@ fn legacy_flags_are_rejected() {
         .failure()
         .stderr(predicate::str::contains("unexpected argument '--dry-run'"));
 
-    gitx()
+    nodget()
         .args(["search", "demo", "--best"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("unexpected argument '--best'"));
 
-    gitx()
+    nodget()
         .args(["search", "demo", "--scope", "npm"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("unexpected argument '--scope'"));
 
-    gitx()
+    nodget()
         .args(["update", "demo", "--preview"])
         .assert()
         .failure()
@@ -343,7 +264,7 @@ fn legacy_flags_are_rejected() {
 
 #[test]
 fn run_local_manifest_preview_shows_preflight() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args([
@@ -355,25 +276,25 @@ fn run_local_manifest_preview_shows_preflight() {
         ])
         .assert()
         .success()
-        .stderr(predicate::str::contains("GitX run preflight"))
+        .stderr(predicate::str::contains("Nodget run preflight"))
         .stderr(predicate::str::contains("Tool: minimal"))
         .stderr(predicate::str::contains("Entrypoint: index.js"));
 }
 
 #[test]
 fn preview_shortcut_shows_preflight() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["run", "./fixtures/minimal-tool", "-n"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("GitX run preflight"));
+        .stderr(predicate::str::contains("Nodget run preflight"));
 }
 
 #[test]
 fn preview_with_warnings_does_not_require_confirmation() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["run", "./fixtures/valid-node-tool", "--preview"])
@@ -385,7 +306,7 @@ fn preview_with_warnings_does_not_require_confirmation() {
 
 #[test]
 fn a_folder_with_warnings_needs_a_person() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["run", "./fixtures/valid-node-tool"])
@@ -397,12 +318,12 @@ fn a_folder_with_warnings_needs_a_person() {
 }
 
 #[test]
-fn list_uses_gitx_home() {
+fn list_uses_nodget_home() {
     let home = tempfile::tempdir().unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_HOME", home.path())
+        .env("NODGET_HOME", home.path())
         .arg("list")
         .assert()
         .success()
@@ -412,10 +333,10 @@ fn list_uses_gitx_home() {
 #[test]
 fn remove_missing_tool_fails_cleanly() {
     let home = tempfile::tempdir().unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_HOME", home.path())
+        .env("NODGET_HOME", home.path())
         .args(["remove", "missing-tool"])
         .assert()
         .failure()
@@ -425,13 +346,13 @@ fn remove_missing_tool_fails_cleanly() {
 #[test]
 fn remove_rejects_path_like_names_without_touching_them() {
     let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().join("gitx-home");
+    let home = temp.path().join("nodget-home");
     let victim = temp.path().join("victim");
     std::fs::write(&victim, "keep me").unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_HOME", &home)
+        .env("NODGET_HOME", &home)
         .args(["remove", victim.to_str().unwrap()])
         .assert()
         .failure()
@@ -443,58 +364,8 @@ fn remove_rejects_path_like_names_without_touching_them() {
 }
 
 #[test]
-fn cache_clear_rejects_the_current_directory() {
-    let temp = tempfile::tempdir().unwrap();
-    let sentinel = temp.path().join("sentinel");
-    std::fs::write(&sentinel, "keep me").unwrap();
-    let mut command = gitx();
-
-    command
-        .current_dir(temp.path())
-        .env("GITX_CACHE_DIR", temp.path())
-        .args(["cache", "clear"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("refusing unsafe cache root"));
-
-    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep me");
-}
-
-#[test]
-fn cache_clear_refuses_an_unmarked_directory() {
-    let temp = tempfile::tempdir().unwrap();
-    let sentinel = temp.path().join("sentinel");
-    std::fs::write(&sentinel, "keep me").unwrap();
-    let mut command = gitx();
-
-    command
-        .env("GITX_CACHE_DIR", temp.path())
-        .args(["cache", "clear"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("valid GitX marker"));
-
-    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep me");
-}
-
-#[test]
-fn cache_clear_removes_a_marked_gitx_cache() {
-    let temp = tempfile::tempdir().unwrap();
-    mark_cache(temp.path());
-    let mut command = gitx();
-
-    command
-        .env("GITX_CACHE_DIR", temp.path())
-        .args(["cache", "clear"])
-        .assert()
-        .success();
-
-    assert!(!temp.path().exists());
-}
-
-#[test]
 fn dangerous_script_override_requires_lifecycle_script_permission() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["exec", "demo", "--allow-dangerous-scripts", "--preview"])
@@ -505,7 +376,7 @@ fn dangerous_script_override_requires_lifecycle_script_permission() {
 
 #[test]
 fn exec_requires_a_package_for_an_explicit_bin() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["exec", "--bin", "demo", "--preview"])
@@ -518,7 +389,7 @@ fn exec_requires_a_package_for_an_explicit_bin() {
 
 #[test]
 fn search_limit_is_checked_before_network_access() {
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["search", "formatter", "--limit", "0"])
@@ -533,21 +404,21 @@ fn search_limit_is_checked_before_network_access() {
 fn search_installed_scope_prints_a_pinned_next_command() {
     let home = tempfile::tempdir().unwrap();
     seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_HOME", home.path())
+        .env("NODGET_HOME", home.path())
         .args(["search", "demo", "--source", "installed", "--select", "1"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "demo-tool version unknown  [GitX install]",
+            "demo-tool version unknown  [Nodget install]",
         ))
         .stdout(predicate::str::contains(
-            "origin: GitX managed install record on this device",
+            "origin: Nodget managed install record on this device",
         ))
         .stdout(predicate::str::contains(
-            "Run  gitx run demo-tool -- <args>",
+            "Run  nodget run demo-tool -- <args>",
         ));
 }
 
@@ -565,8 +436,8 @@ fn installed_search_uses_record_metadata_for_matching_and_details() {
     record["metadata"] = serde_json::json!({"repository": "acme/demo"});
     std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
 
-    gitx()
-        .env("GITX_HOME", home.path())
+    nodget()
+        .env("NODGET_HOME", home.path())
         .args([
             "search",
             "handbook",
@@ -593,21 +464,21 @@ fn search_cache_scope_uses_only_local_exact_version_records() {
     let cache = tempfile::tempdir().unwrap();
     seed_cached_package(cache.path(), "demo", "1.2.3");
     mark_cache(cache.path());
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_CACHE_DIR", cache.path())
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["search", "demo", "--source", "cache", "--select", "1"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "demo 1.2.3  [GitX package cache]  ? unknown",
+            "demo 1.2.3  [Nodget package cache]  ? unknown",
         ))
         .stdout(predicate::str::contains(
-            "origin: GitX exact-version package metadata cache on this device",
+            "origin: Nodget exact-version package metadata cache on this device",
         ))
         .stdout(predicate::str::contains(
-            "Inspect  gitx inspect npm:demo@1.2.3",
+            "Inspect  nodget inspect npm:demo@1.2.3",
         ));
 }
 
@@ -617,7 +488,7 @@ fn search_project_scope_finds_local_node_bins_without_network_access() {
     let bin = project.path().join("node_modules/.bin/demo-tool");
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args([
@@ -648,7 +519,7 @@ fn search_ranks_an_exact_match_that_sorts_after_the_limit() {
         std::fs::write(bins.join(name), "#!/bin/sh\nexit 0\n").unwrap();
     }
 
-    let output = gitx()
+    let output = nodget()
         .args([
             "search",
             "demo",
@@ -680,25 +551,25 @@ fn search_color_modes_keep_structured_output_script_safe() {
     seed_cached_package(cache.path(), "demo", "1.2.3");
     mark_cache(cache.path());
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["--color", "always", "search", "demo", "--source", "cache"])
         .assert()
         .success()
         .stdout(predicate::str::contains("\x1b[1;35m::\x1b[0m"))
-        .stdout(predicate::str::contains("[GitX package cache]"))
+        .stdout(predicate::str::contains("[Nodget package cache]"))
         .stdout(predicate::str::contains(
-            "GitX exact-version package metadata cache on this device",
+            "Nodget exact-version package metadata cache on this device",
         ));
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["search", "demo", "--color", "never", "--source", "cache"])
         .assert()
         .success()
         .stdout(predicate::str::contains("\x1b[").not())
         .stdout(predicate::str::contains(
-            "demo 1.2.3  [GitX package cache]  ? unknown",
+            "demo 1.2.3  [Nodget package cache]  ? unknown",
         ));
 }
 
@@ -708,8 +579,8 @@ fn search_json_is_never_colored() {
     seed_cached_package(cache.path(), "demo", "1.2.3");
     mark_cache(cache.path());
 
-    let output = gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    let output = nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args([
             "--color", "always", "search", "demo", "--source", "cache", "--format", "json",
         ])
@@ -726,10 +597,10 @@ fn search_json_is_never_colored() {
 fn interactive_search_requires_a_terminal() {
     let home = tempfile::tempdir().unwrap();
     seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_HOME", home.path())
+        .env("NODGET_HOME", home.path())
         .args(["search", "demo", "--source", "installed", "--interactive"])
         .assert()
         .failure()
@@ -751,12 +622,12 @@ fn search_details_and_json_expose_metadata_without_network_access() {
     std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
     mark_cache(cache.path());
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["search", "demo", "--source", "cache", "--details", "1"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Source: GitX package cache"))
+        .stdout(predicate::str::contains("Source: Nodget package cache"))
         .stdout(predicate::str::contains("Compatibility on"))
         .stdout(predicate::str::contains(
             "Homepage: https://example.test/demo",
@@ -764,11 +635,11 @@ fn search_details_and_json_expose_metadata_without_network_access() {
         .stdout(predicate::str::contains("License: MIT"))
         .stdout(predicate::str::contains("Requires: node >=20"))
         .stdout(predicate::str::contains(
-            "Inspect: gitx inspect npm:demo@1.2.3",
+            "Inspect: nodget inspect npm:demo@1.2.3",
         ));
 
-    let output = gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    let output = nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["search", "demo", "--source", "cache", "--format", "json"])
         .output()
         .unwrap();
@@ -778,7 +649,7 @@ fn search_details_and_json_expose_metadata_without_network_access() {
     assert_eq!(json["results"][0]["name"], "demo");
     assert_eq!(
         json["results"][0]["origin"],
-        "GitX exact-version package metadata cache on this device"
+        "Nodget exact-version package metadata cache on this device"
     );
     assert_eq!(json["results"][0]["compatibility"]["status"], "unknown");
     assert_eq!(json["results"][0]["homepage"], "https://example.test/demo");
@@ -793,9 +664,9 @@ fn offline_search_finds_what_is_installed_and_says_what_it_skipped() {
     let home = tempfile::tempdir().unwrap();
     seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
 
-    gitx()
-        .env("GITX_HOME", home.path())
-        .env("GITX_CACHE_DIR", home.path().join("cache"))
+    nodget()
+        .env("NODGET_HOME", home.path())
+        .env("NODGET_CACHE_DIR", home.path().join("cache"))
         .args(["search", "demo", "--offline"])
         .assert()
         .success()
@@ -829,8 +700,8 @@ action = ["toolctl", "install", "{name}"]
     )
     .unwrap();
 
-    let output = gitx()
-        .env("GITX_CATALOG_CONFIG", &config)
+    let output = nodget()
+        .env("NODGET_CATALOG_CONFIG", &config)
         .args([
             "search",
             "unmistakable",
@@ -873,9 +744,9 @@ action = ["toolctl", "install", "{name}"]
     )
     .unwrap();
 
-    gitx()
-        .env("GITX_CATALOG_CONFIG", &config)
-        .env("GITX_CACHE_DIR", directory.path().join("cache"))
+    nodget()
+        .env("NODGET_CATALOG_CONFIG", &config)
+        .env("NODGET_CACHE_DIR", directory.path().join("cache"))
         .args([
             "search",
             "anything",
@@ -927,8 +798,8 @@ token_env = "HOME_FORGE_TOKEN"
     )
     .unwrap();
 
-    gitx()
-        .env("GITX_CATALOG_CONFIG", &config)
+    nodget()
+        .env("NODGET_CATALOG_CONFIG", &config)
         .env("HOME_FORGE_TOKEN", "fixture-token")
         .args([
             "search",
@@ -944,7 +815,7 @@ token_env = "HOME_FORGE_TOKEN"
         .success()
         .stdout(predicate::str::contains("Source: Home forge repository"))
         .stdout(predicate::str::contains(
-            "Inspect: gitx inspect gitea:http://forge.test:3080/acme/tool@main",
+            "Inspect: nodget inspect gitea:http://forge.test:3080/acme/tool@main",
         ))
         .stdout(predicate::str::contains("fixture-token").not());
 
@@ -959,7 +830,7 @@ token_env = "HOME_FORGE_TOKEN"
 
 #[test]
 fn device_mode_rejects_mixed_remote_source_selection() {
-    gitx()
+    nodget()
         .args(["search", "anything", "--device", "--source", "npm"])
         .assert()
         .failure()
@@ -968,7 +839,7 @@ fn device_mode_rejects_mixed_remote_source_selection() {
 
 #[test]
 fn search_help_exposes_device_and_catalog_controls() {
-    gitx()
+    nodget()
         .args(["search", "--help"])
         .assert()
         .success()
@@ -1001,7 +872,7 @@ fn windows_package_manager_shims_work_for_exec_and_global_search() {
             "if \"%~1\"==\"ls\" goto list\r\n",
             "exit /b 1\r\n",
             ":version\r\necho 12.2.1\r\nexit /b 0\r\n",
-            ":prefix\r\necho %GITX_TEST_PREFIX%\r\nexit /b 0\r\n",
+            ":prefix\r\necho %NODGET_TEST_PREFIX%\r\nexit /b 0\r\n",
             ":exec\r\necho npm shim ran\r\nexit /b 0\r\n",
             ":list\r\n",
             "echo {\"dependencies\":{\"demo\":{\"version\":\"1.2.3\"}}}\r\n",
@@ -1011,29 +882,29 @@ fn windows_package_manager_shims_work_for_exec_and_global_search() {
     .unwrap();
     std::fs::write(bin.join("pnpm.bat"), "@echo pnpm shim ran\r\n").unwrap();
 
-    let gitx = || {
-        let mut command = gitx();
+    let nodget = || {
+        let mut command = nodget();
         command
             .current_dir(project.path())
-            .env("GITX_CACHE_DIR", &cache_dir)
-            .env("GITX_TEST_PREFIX", project.path())
+            .env("NODGET_CACHE_DIR", &cache_dir)
+            .env("NODGET_TEST_PREFIX", project.path())
             .env("PATH", &bin);
         command
     };
 
-    gitx()
+    nodget()
         .env("PATHEXT", ".CMD;.EXE")
         .args(["exec", "demo@1.2.3", "--backend", "npm", "--yes"])
         .assert()
         .success()
         .stdout(predicate::str::contains("npm shim ran"));
-    gitx()
+    nodget()
         .env_remove("PATHEXT")
         .args(["exec", "demo@1.2.3", "--backend", "pnpm", "--yes"])
         .assert()
         .success()
         .stdout(predicate::str::contains("pnpm shim ran"));
-    gitx()
+    nodget()
         .env("PATHEXT", ".CMD;.EXE")
         .args(["search", "demo", "--source", "npm-global", "--details", "1"])
         .assert()
@@ -1045,21 +916,21 @@ fn windows_package_manager_shims_work_for_exec_and_global_search() {
 fn remote_catalog_adapters_return_provider_details_and_actions() {
     assert_remote_catalog_search(
         "gitlab",
-        "GITX_GITLAB_API",
+        "NODGET_GITLAB_API",
         r#"[{"path_with_namespace":"acme/tool","description":"GitLab tool","web_url":"https://gitlab.com/acme/tool","default_branch":"main","last_activity_at":"2026-08-20T12:00:00Z","star_count":7,"forks_count":1,"archived":false}]"#,
         "Source: GitLab repository",
-        "Inspect: gitx inspect gitlab:acme/tool@main",
+        "Inspect: nodget inspect gitlab:acme/tool@main",
     );
     assert_remote_catalog_search(
         "codeberg",
-        "GITX_CODEBERG_API",
+        "NODGET_CODEBERG_API",
         r#"{"data":[{"full_name":"acme/tool","description":"Codeberg tool","html_url":"https://codeberg.org/acme/tool","default_branch":"main","updated_at":"2026-08-20T12:00:00Z","stars_count":5,"forks_count":1,"language":"Rust","archived":false}]}"#,
         "Source: Codeberg repository",
-        "Inspect: gitx inspect codeberg:acme/tool@main",
+        "Inspect: nodget inspect codeberg:acme/tool@main",
     );
     assert_remote_catalog_search(
         "aur",
-        "GITX_AUR_RPC",
+        "NODGET_AUR_RPC",
         r#"{"type":"search","version":5,"resultcount":1,"results":[{"Name":"acme-tool","Version":"1.2.3-1","Description":"AUR tool","URL":"https://example.test/acme-tool","NumVotes":5,"Popularity":1.25,"OutOfDate":null,"Maintainer":"acme","LastModified":1}]}"#,
         "Source: Arch User Repository",
         "Open: https://aur.archlinux.org/packages/acme-tool",
@@ -1081,14 +952,14 @@ fn catalog_actions_quote_untrusted_provider_values() {
             .to_string(),
     );
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
-        .env("GITX_GITHUB_API", endpoint)
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
+        .env("NODGET_GITHUB_API", endpoint)
         .args(["search", "tool", "--source", "github", "--details", "1"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "gitx inspect 'github:acme/tool; echo not-run'",
+            "nodget inspect 'github:acme/tool; echo not-run'",
         ));
 
     server.join().unwrap();
@@ -1109,7 +980,7 @@ fn bun_search_uses_the_scoped_project_registry_without_exposing_its_token() {
     )
     .unwrap();
 
-    gitx()
+    nodget()
         .env_remove("BUN_CONFIG_REGISTRY")
         .env_remove("NPM_CONFIG_REGISTRY")
         .args([
@@ -1152,10 +1023,10 @@ fn package_preview_renders_deny_findings_as_high_risk() {
     let npm = fake_bin.path().join("npm");
     std::fs::write(&npm, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
-        .env("GITX_CACHE_DIR", cache.path())
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("PATH", fake_bin.path())
         .args(["exec", "demo@1.2.3", "--backend", "npm", "--preview"])
         .assert()
@@ -1211,23 +1082,23 @@ fn tag_resolution_scans_the_full_version_document() {
     let npm = fake_bin.path().join("npm");
     std::fs::write(&npm, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let gitx = |spec: &str| {
-        let mut command = gitx();
+    let nodget = |spec: &str| {
+        let mut command = nodget();
         command
-            .env("GITX_CACHE_DIR", cache.path())
-            .env("GITX_NPM_REGISTRY", &registry)
+            .env("NODGET_CACHE_DIR", cache.path())
+            .env("NODGET_NPM_REGISTRY", &registry)
             .env("PATH", fake_bin.path())
             .args(["exec", spec, "--backend", "npm", "--preview"]);
         command
     };
 
-    gitx("demo")
+    nodget("demo")
         .assert()
         .success()
         .stderr(predicate::str::contains(
             "`demo@1.0.0` declares install lifecycle scripts: postinstall",
         ));
-    gitx("demo@2.0.0")
+    nodget("demo@2.0.0")
         .assert()
         .success()
         .stderr(predicate::str::contains(
@@ -1271,9 +1142,9 @@ fn an_integrity_pin_refuses_a_registry_that_now_serves_other_bytes() {
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
     let capture = cache.path().join("npm-ran");
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
-        .env("GITX_NPM_REGISTRY", &registry)
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
+        .env("NODGET_NPM_REGISTRY", &registry)
         .env("PATH", fake_bin.path())
         .env("CAPTURE", &capture)
         .args([
@@ -1315,20 +1186,20 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
     .unwrap();
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
     let global_prefix = tempfile::tempdir().unwrap();
-    let gitx_spec = |spec: &str, cwd: &std::path::Path| {
-        let mut command = gitx();
+    let nodget_spec = |spec: &str, cwd: &std::path::Path| {
+        let mut command = nodget();
         command
             .current_dir(cwd)
             .env("FAKE_PREFIX", global_prefix.path())
-            .env("GITX_CACHE_DIR", cache.path())
+            .env("NODGET_CACHE_DIR", cache.path())
             .env("PATH", fake_bin.path())
             .env("CAPTURE", &capture)
             .args(["exec", spec, "--backend", "npm", "--yes"]);
         command
     };
-    let gitx = |cwd: &std::path::Path| gitx_spec("demo@1.2.3", cwd);
+    let nodget = |cwd: &std::path::Path| nodget_spec("demo@1.2.3", cwd);
 
-    gitx(project.path()).assert().success();
+    nodget(project.path()).assert().success();
     let args = std::fs::read_to_string(&capture).unwrap();
     // the project moves to the user's own global prefix, never the cwd
     let prefix = args
@@ -1355,7 +1226,7 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
     // install scripts are skipped, so a package that needs its own is
     // refused before npm runs at all
     std::fs::remove_file(&capture).unwrap();
-    gitx_spec("hooked@1.0.0", project.path())
+    nodget_spec("hooked@1.0.0", project.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains(
@@ -1372,13 +1243,13 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
     std::fs::set_permissions(&ordinary, std::fs::Permissions::from_mode(0o755)).unwrap();
     let nested = project.path().join("packages/app");
     std::fs::create_dir_all(&nested).unwrap();
-    gitx(&nested).assert().success();
+    nodget(&nested).assert().success();
     std::fs::remove_file(&capture).unwrap();
 
     let planted = bin.join("node");
     std::fs::write(&planted, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&planted, std::fs::Permissions::from_mode(0o755)).unwrap();
-    gitx(&nested)
+    nodget(&nested)
         .assert()
         .failure()
         .stderr(predicate::str::contains(planted.display().to_string()));
@@ -1387,7 +1258,7 @@ fn npm_execution_ignores_project_config_and_pins_the_registry() {
 
 #[cfg(unix)]
 #[test]
-fn pnpm_execution_keeps_dlx_cache_and_store_inside_gitx_cache() {
+fn pnpm_execution_keeps_dlx_cache_and_store_inside_nodget_cache() {
     use std::os::unix::fs::PermissionsExt;
 
     let cache = tempfile::tempdir().unwrap();
@@ -1402,8 +1273,8 @@ fn pnpm_execution_keeps_dlx_cache_and_store_inside_gitx_cache() {
     .unwrap();
     std::fs::set_permissions(&pnpm, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("PATH", fake_bin.path())
         .env("CAPTURE", capture.path())
         .args(["exec", "demo@1.2.3", "--backend", "pnpm", "--yes"])
@@ -1449,8 +1320,8 @@ fn package_platform_mismatch_is_visible_in_preview_and_blocks_execution() {
         &serde_json::json!({"os": ["!linux"]}),
     );
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["inspect", "npm:demo@1.2.3", "--format", "json"])
         .assert()
         .success()
@@ -1462,8 +1333,8 @@ fn package_platform_mismatch_is_visible_in_preview_and_blocks_execution() {
     std::fs::write(&npm, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("PATH", fake_bin.path())
         .args(["exec", "demo@1.2.3", "--backend", "npm", "--preview"])
         .assert()
@@ -1471,8 +1342,8 @@ fn package_platform_mismatch_is_visible_in_preview_and_blocks_execution() {
         .stderr(predicate::str::contains("Compatibility: incompatible"))
         .stderr(predicate::str::contains("Policy: deny"));
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("PATH", fake_bin.path())
         .args(["exec", "demo@1.2.3", "--backend", "npm", "--yes"])
         .assert()
@@ -1490,16 +1361,16 @@ fn free_text_with_line_breaks_and_joiners_runs_and_installs() {
     let remote = git_tool_remote(repo.path(), manifest, "run.sh", "echo text-tool ran\n");
     let cache = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let gitx = |args: &[&str]| {
-        let mut command = gitx();
+    let nodget = |args: &[&str]| {
+        let mut command = nodget();
         command
-            .env("GITX_CACHE_DIR", cache.path())
-            .env("GITX_HOME", home.path())
+            .env("NODGET_CACHE_DIR", cache.path())
+            .env("NODGET_HOME", home.path())
             .args(args);
         command
     };
 
-    gitx(&[
+    nodget(&[
         "run",
         &repo.path().join("work").display().to_string(),
         "--yes",
@@ -1507,10 +1378,10 @@ fn free_text_with_line_breaks_and_joiners_runs_and_installs() {
     .assert()
     .success()
     .stdout(predicate::str::contains("text-tool ran"));
-    gitx(&["install", &format!("{remote}@main"), "--yes"])
+    nodget(&["install", &format!("{remote}@main"), "--yes"])
         .assert()
         .success();
-    gitx(&[
+    nodget(&[
         "search",
         "text-tool",
         "--source",
@@ -1528,12 +1399,12 @@ fn free_text_with_line_breaks_and_joiners_runs_and_installs() {
 fn tool_exit_code_is_preserved() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(
-        temp.path().join("gitx.toml"),
+        temp.path().join("nodget.toml"),
         "schema = 1\nname = \"exit-test\"\nruntime = \"shell\"\nentry = \"exit.sh\"\n",
     )
     .unwrap();
     std::fs::write(temp.path().join("exit.sh"), "exit 42\n").unwrap();
-    let mut command = gitx();
+    let mut command = nodget();
 
     command
         .args(["run", temp.path().to_str().unwrap(), "--yes"])

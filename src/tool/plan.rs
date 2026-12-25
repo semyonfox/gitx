@@ -57,7 +57,7 @@ pub struct Plan {
     #[serde(default)]
     pub requested: Option<String>,
     pub engine: Option<String>,
-    /// kept here so `gitx apply` cannot lose them
+    /// kept here so `nodget apply` cannot lose them
     pub sandbox: Option<Limits>,
     pub created_at: u64,
     pub resolved: Resolved,
@@ -111,7 +111,7 @@ impl Plan {
         let before = decisions::latest_for(home, &resolved.contents.tool)?
             .filter(|decision| decision.version != resolved.contents.version);
         let mut plan = Self {
-            schema: "gitx.saved-plan/1".to_string(),
+            schema: "nodget.saved-plan/1".to_string(),
             id: String::new(),
             action,
             args,
@@ -222,7 +222,7 @@ impl Plan {
     /// The command that makes this plan again.
     pub fn make_again(&self) -> String {
         let mut words = vec![
-            "gitx plan".to_string(),
+            "nodget plan".to_string(),
             self.action.as_str().to_string(),
             shell_quote(&match (&self.requested, tool_of(&self.resolved)) {
                 (Some(requested), Ok(tool)) => tool.at(requested.trim_start_matches(['#', '@'])),
@@ -275,12 +275,12 @@ impl Plan {
         let contents = &self.resolved.contents;
         let facts = &self.resolved.facts;
         let next = match judged.standing {
-            Standing::Allowed => json!(format!("gitx apply {}", self.id)),
-            Standing::NeedsApproval => json!(format!("gitx approve {}", self.id)),
+            Standing::Allowed => json!(format!("nodget apply {}", self.id)),
+            Standing::NeedsApproval => json!(format!("nodget approve {}", self.id)),
             Standing::Refused => Value::Null,
         };
         json!({
-            "schema": "gitx.plan/1",
+            "schema": "nodget.plan/1",
             "plan": self.id,
             "action": self.action,
             "tool": contents.tool,
@@ -331,7 +331,7 @@ pub fn tool_of(resolved: &Resolved) -> Result<ToolRef> {
         super::spec::Parsed::Tool(tool) => Ok(tool),
         _ => stop(
             StopCode::Changed,
-            format!("`{}` is not a tool GitX saved", resolved.contents.tool),
+            format!("`{}` is not a tool Nodget saved", resolved.contents.tool),
         ),
     }
 }

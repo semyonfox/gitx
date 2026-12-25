@@ -136,7 +136,7 @@ impl Space {
         // only the index for crates without a package list. The crates
         // themselves are with the files above
         stores.push((paths.root().join("cargo"), None, false));
-        // the ones an older GitX installed still start from their snapshot
+        // the ones an older Nodget installed still start from their snapshot
         let older = legacy::records(&InstallPaths {
             home: session.home.root().to_path_buf(),
         })?;
@@ -269,7 +269,7 @@ pub fn prune(dry_run: bool) -> Result<String> {
         space.remove_until(&session, 0)?
     };
     let document = json!({
-        "schema": "gitx.prune/1",
+        "schema": "nodget.prune/1",
         "dry_run": dry_run,
         "items": count,
         "bytes": bytes,

@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     display::is_hidden_char,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
-pub const MANIFEST_FILE: &str = "gitx.toml";
+pub const MANIFEST_FILE: &str = "nodget.toml";
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -62,7 +62,7 @@ struct RawPermissions {
 impl Manifest {
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let read_error = |source| GitxError::ReadManifest {
+        let read_error = |source| NodgetError::ReadManifest {
             path: path.to_path_buf(),
             source,
         };
@@ -71,7 +71,7 @@ impl Manifest {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(GitxError::ManifestMissing {
+                return Err(NodgetError::ManifestMissing {
                     path: path.to_path_buf(),
                 });
             }
@@ -96,7 +96,7 @@ impl Manifest {
         }
 
         let raw = toml::from_str::<RawManifest>(&contents).map_err(|source| {
-            GitxError::ParseManifest {
+            NodgetError::ParseManifest {
                 path: path.to_path_buf(),
                 source,
             }
@@ -219,29 +219,29 @@ pub fn resolve_entry(root: &Path, entry: &str) -> Result<PathBuf> {
             )
         })
     {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "entrypoint `{entry}` must stay inside the tool directory"
         )));
     }
 
-    let canonical_root = root.canonicalize().map_err(|source| GitxError::Io {
+    let canonical_root = root.canonicalize().map_err(|source| NodgetError::Io {
         context: format!("resolving tool directory {}", root.display()),
         source,
     })?;
     let joined = canonical_root.join(relative);
-    let resolved = joined.canonicalize().map_err(|source| GitxError::Io {
+    let resolved = joined.canonicalize().map_err(|source| NodgetError::Io {
         context: format!("resolving entrypoint {}", joined.display()),
         source,
     })?;
 
     if !resolved.starts_with(&canonical_root) {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "entrypoint `{entry}` resolves outside the tool directory"
         )));
     }
 
     if !resolved.is_file() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "entrypoint `{entry}` is not a file in {}",
             canonical_root.display()
         )));
@@ -250,8 +250,8 @@ pub fn resolve_entry(root: &Path, entry: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-fn invalid_manifest(path: &Path, message: String) -> GitxError {
-    GitxError::InvalidManifest {
+fn invalid_manifest(path: &Path, message: String) -> NodgetError {
+    NodgetError::InvalidManifest {
         path: path.to_path_buf(),
         message,
     }
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn parses_valid_manifest() {
-        let manifest = Manifest::from_path("fixtures/valid-node-tool/gitx.toml").unwrap();
+        let manifest = Manifest::from_path("fixtures/valid-node-tool/nodget.toml").unwrap();
 
         assert_eq!(manifest.schema, 1);
         assert_eq!(manifest.name, "repo-audit");
@@ -276,14 +276,14 @@ mod tests {
 
     #[test]
     fn applies_permission_defaults() {
-        let manifest = Manifest::from_path("fixtures/minimal-tool/gitx.toml").unwrap();
+        let manifest = Manifest::from_path("fixtures/minimal-tool/nodget.toml").unwrap();
 
         assert_eq!(manifest.permissions, Permissions::default());
     }
 
     #[test]
     fn rejects_missing_required_field() {
-        let error = Manifest::from_path("fixtures/invalid-missing-entry/gitx.toml")
+        let error = Manifest::from_path("fixtures/invalid-missing-entry/nodget.toml")
             .unwrap_err()
             .to_string();
 
@@ -324,7 +324,7 @@ mod tests {
     fn hidden_characters_are_refused_in_identifiers_but_not_in_free_text() {
         let temp = tempfile::tempdir().unwrap();
         let manifest = |name: &str, extra: &str| {
-            let path = temp.path().join("gitx.toml");
+            let path = temp.path().join("nodget.toml");
             fs::write(
                 &path,
                 format!("schema = 1\nname = \"{name}\"\nruntime = \"node\"\nentry = \"index.js\"\n{extra}"),

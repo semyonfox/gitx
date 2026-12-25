@@ -14,7 +14,7 @@ pub struct HostPlatform {
 }
 
 impl HostPlatform {
-    /// The host cannot change while gitx runs, so `/etc/os-release` is read
+    /// The host cannot change while nodget runs, so `/etc/os-release` is read
     /// once per process.
     pub fn detect() -> Self {
         static HOST: OnceLock<HostPlatform> = OnceLock::new();

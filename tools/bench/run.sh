@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# dev-only benchmark harness for gitx
+# dev-only benchmark harness for nodget
 # usage: ./tools/bench/run.sh [--output <path>] [--tag <name>] [--iterations <n>] [--warmup <n>] [--skip-build]
 # writes json with commit, branch, dirty, variant, timestamp, host load and per-scenario metrics
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-GITX_BIN="${GITX_BIN:-$ROOT_DIR/target/release/gitx}"
+NODGET_BIN="${NODGET_BIN:-$ROOT_DIR/target/release/nodget}"
 OUTPUT_PATH=""
 VARIANT="${BENCH_TAG:-default}"
 ITERATIONS="${BENCH_ITERATIONS:-7}"
@@ -46,17 +46,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$SKIP_BUILD" != "1" || ! -x "$GITX_BIN" ]]; then
-  printf 'Building release gitx binary...\n' >&2
+if [[ "$SKIP_BUILD" != "1" || ! -x "$NODGET_BIN" ]]; then
+  printf 'Building release nodget binary...\n' >&2
   (cd "$ROOT_DIR" && cargo build --release --locked >&2)
 fi
 
-if [[ ! -x "$GITX_BIN" ]]; then
-  printf 'gitx binary not found or not executable: %s\n' "$GITX_BIN" >&2
+if [[ ! -x "$NODGET_BIN" ]]; then
+  printf 'nodget binary not found or not executable: %s\n' "$NODGET_BIN" >&2
   exit 1
 fi
 
-python3 - "$ROOT_DIR" "$GITX_BIN" "$ITERATIONS" "$WARMUP" "$OUTPUT_PATH" "$VARIANT" <<'PYEOF'
+python3 - "$ROOT_DIR" "$NODGET_BIN" "$ITERATIONS" "$WARMUP" "$OUTPUT_PATH" "$VARIANT" <<'PYEOF'
 import datetime
 import json
 import os
@@ -69,7 +69,7 @@ import tempfile
 import time
 
 root_dir = sys.argv[1]
-gitx_bin = sys.argv[2]
+nodget_bin = sys.argv[2]
 iterations = int(sys.argv[3])
 warmup = int(sys.argv[4])
 output_path = sys.argv[5]
@@ -208,7 +208,7 @@ def bench_scenario(name, fn, iters=None, warm=None):
 
 def create_git_repo(repo_dir, num_extra_files=0):
     os.makedirs(repo_dir, exist_ok=True)
-    with open(os.path.join(repo_dir, "gitx.toml"), "w") as f:
+    with open(os.path.join(repo_dir, "nodget.toml"), "w") as f:
         f.write(
             'schema = 1\n'
             'name = "bench-tool"\n'
@@ -246,7 +246,7 @@ def create_git_repo(repo_dir, num_extra_files=0):
 
 
 load1_start = host_load1()
-tmp_root = tempfile.mkdtemp(prefix="gitx-bench-")
+tmp_root = tempfile.mkdtemp(prefix="nodget-bench-")
 try:
     base_cache = os.path.join(tmp_root, "cache")
     base_bin = os.path.join(tmp_root, "bin")
@@ -259,9 +259,9 @@ try:
     with open(rules, "w") as file:
         file.write("yes_flag = true\n")
     base_env = {
-        "GITX_RULES": rules,
-        "GITX_CACHE_DIR": base_cache,
-        "GITX_BIN_DIR": base_bin,
+        "NODGET_RULES": rules,
+        "NODGET_CACHE_DIR": base_cache,
+        "NODGET_BIN_DIR": base_bin,
         "HOME": base_home,
         "XDG_CONFIG_HOME": os.path.join(base_home, ".config"),
         "XDG_CACHE_HOME": os.path.join(base_home, ".cache"),
@@ -279,9 +279,9 @@ try:
     create_git_repo(large_repo, num_extra_files=150)
 
     scenarios = {}
-    sys.stderr.write(f"Running gitx benchmark suite (variant={variant}, load1={load1_start})...\n")
+    sys.stderr.write(f"Running nodget benchmark suite (variant={variant}, load1={load1_start})...\n")
 
-    bin_size = os.path.getsize(gitx_bin)
+    bin_size = os.path.getsize(nodget_bin)
     scenarios["binary_artifact"] = {
         "size_bytes": bin_size,
         "size_mb": round(bin_size / (1024 * 1024), 3),
@@ -289,35 +289,35 @@ try:
 
     scenarios["cli_version"] = bench_scenario(
         "cli_version",
-        lambda: run_measured([gitx_bin, "--version"], env=base_env),
+        lambda: run_measured([nodget_bin, "--version"], env=base_env),
     )
     scenarios["cli_help"] = bench_scenario(
         "cli_help",
-        lambda: run_measured([gitx_bin, "--help"], env=base_env),
+        lambda: run_measured([nodget_bin, "--help"], env=base_env),
     )
     scenarios["cli_completion_bash"] = bench_scenario(
         "cli_completion_bash",
-        lambda: run_measured([gitx_bin, "completion", "bash"], env=base_env),
+        lambda: run_measured([nodget_bin, "completion", "bash"], env=base_env),
     )
 
     scenarios["inspect_local_minimal_json"] = bench_scenario(
         "inspect_local_minimal_json",
         lambda: run_measured(
-            [gitx_bin, "inspect", minimal_fixture, "--format", "json"],
+            [nodget_bin, "inspect", minimal_fixture, "--format", "json"],
             env=base_env,
         ),
     )
     scenarios["inspect_local_node_json"] = bench_scenario(
         "inspect_local_node_json",
         lambda: run_measured(
-            [gitx_bin, "inspect", node_fixture, "--format", "json"],
+            [nodget_bin, "inspect", node_fixture, "--format", "json"],
             env=base_env,
         ),
     )
     scenarios["inspect_large_repo_150_files"] = bench_scenario(
         "inspect_large_repo_150_files",
         lambda: run_measured(
-            [gitx_bin, "inspect", large_repo, "--format", "json"],
+            [nodget_bin, "inspect", large_repo, "--format", "json"],
             env=base_env,
         ),
     )
@@ -327,9 +327,9 @@ try:
     def git_inspect_cold():
         cold_counter[0] += 1
         cdir = os.path.join(tmp_root, f"cold-cache-{cold_counter[0]}")
-        env = dict(base_env, GITX_CACHE_DIR=cdir)
+        env = dict(base_env, NODGET_CACHE_DIR=cdir)
         return run_measured(
-            [gitx_bin, "inspect", small_repo_url, "--format", "json"],
+            [nodget_bin, "inspect", small_repo_url, "--format", "json"],
             env=env,
         )
 
@@ -341,13 +341,13 @@ try:
     )
 
     run_measured(
-        [gitx_bin, "inspect", small_repo_url, "--format", "json"],
+        [nodget_bin, "inspect", small_repo_url, "--format", "json"],
         env=base_env,
     )
     scenarios["git_inspect_warm"] = bench_scenario(
         "git_inspect_warm",
         lambda: run_measured(
-            [gitx_bin, "inspect", small_repo_url, "--format", "json"],
+            [nodget_bin, "inspect", small_repo_url, "--format", "json"],
             env=base_env,
         ),
     )
@@ -355,21 +355,21 @@ try:
     scenarios["run_local_preview"] = bench_scenario(
         "run_local_preview",
         lambda: run_measured(
-            [gitx_bin, "run", minimal_fixture, "--preview"],
+            [nodget_bin, "run", minimal_fixture, "--preview"],
             env=base_env,
         ),
     )
     scenarios["run_local_exec"] = bench_scenario(
         "run_local_exec",
         lambda: run_measured(
-            [gitx_bin, "run", minimal_fixture, "--yes"],
+            [nodget_bin, "run", minimal_fixture, "--yes"],
             env=base_env,
         ),
     )
     scenarios["run_git_warm_exec"] = bench_scenario(
         "run_git_warm_exec",
         lambda: run_measured(
-            [gitx_bin, "run", small_repo_url, "--yes"],
+            [nodget_bin, "run", small_repo_url, "--yes"],
             env=base_env,
         ),
     )
@@ -378,7 +378,7 @@ try:
         "search_offline_cache",
         lambda: run_measured(
             [
-                gitx_bin,
+                nodget_bin,
                 "search",
                 "bench",
                 "--offline",
@@ -392,15 +392,15 @@ try:
     )
     scenarios["cache_list"] = bench_scenario(
         "cache_list",
-        lambda: run_measured([gitx_bin, "cache", "list"], env=base_env),
+        lambda: run_measured([nodget_bin, "cache", "list"], env=base_env),
     )
     scenarios["list_shims"] = bench_scenario(
         "list_shims",
-        lambda: run_measured([gitx_bin, "list"], env=base_env),
+        lambda: run_measured([nodget_bin, "list"], env=base_env),
     )
     scenarios["doctor"] = bench_scenario(
         "doctor",
-        lambda: run_measured([gitx_bin, "doctor"], env=base_env),
+        lambda: run_measured([nodget_bin, "doctor"], env=base_env),
     )
 
     load1_end = host_load1()

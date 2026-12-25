@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     contract::{Stop, StopCode, answer, json_mode, stop},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http,
     pack::{self, Changes},
     tool::{
@@ -31,7 +31,7 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Where {
-    Gitx,
+    Nodget,
     Npm,
     Both,
 }
@@ -60,8 +60,8 @@ struct Before {
 
 pub fn publish(request: &Request) -> Result<String> {
     let home = Home::open()?;
-    let to_gitx = request.to != Where::Npm;
-    let url = if to_gitx {
+    let to_nodget = request.to != Where::Npm;
+    let url = if to_nodget {
         Some(logins::default_url(&home)?)
     } else {
         None
@@ -118,22 +118,22 @@ pub fn publish(request: &Request) -> Result<String> {
             format!("{shown}\nNothing was sent, because of what looks like a secret"),
         )
         .with("plan", document)
-        .next("remove the secret, change it where it is used, then run gitx publish again")
+        .next("remove the secret, change it where it is used, then run nodget publish again")
         .into());
     }
-    if to_gitx
+    if to_nodget
         && registry
             .as_ref()
             .is_none_or(|registry| registry.login().is_none())
     {
         return Err(
             Stop::new(StopCode::NeedsApproval, "sign in before publishing")
-                .next(format!("gitx login {}", url.unwrap_or_default()))
+                .next(format!("nodget login {}", url.unwrap_or_default()))
                 .into(),
         );
     }
     let private = agree(request, &shown, private, document)?;
-    let mut done = json!({ "schema": "gitx.publish/1", "name": built.name, "version": built.version, "private": private });
+    let mut done = json!({ "schema": "nodget.publish/1", "name": built.name, "version": built.version, "private": private });
     let mut lines = Vec::new();
     if let (Some(registry), Some(url)) = (&registry, &url) {
         let sent = upload(request, registry, url, &built, private)?;
@@ -156,7 +156,7 @@ pub fn publish(request: &Request) -> Result<String> {
         }
         done["install"] = commands(&built, url);
     }
-    if request.to != Where::Gitx {
+    if request.to != Where::Nodget {
         to_npm(request, &built, private)?;
         done["npm"] = json!(true);
         lines.push(format!(
@@ -169,7 +169,7 @@ pub fn publish(request: &Request) -> Result<String> {
 
 /// The same request, for a person to type.
 fn again(request: &Request, private: Option<bool>) -> String {
-    let mut line = vec!["gitx publish".to_string()];
+    let mut line = vec!["nodget publish".to_string()];
     let mut add = |flag: &str, value: &str| {
         line.push(format!("{flag}{}", crate::display::shell_quote(value)));
     };
@@ -190,7 +190,7 @@ fn again(request: &Request, private: Option<bool>) -> String {
     }
     line.extend(
         match request.to {
-            Where::Gitx => None,
+            Where::Nodget => None,
             Where::Npm => Some("--to npm"),
             Where::Both => Some("--to both"),
         }
@@ -204,7 +204,7 @@ fn again(request: &Request, private: Option<bool>) -> String {
 fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value) -> Result<bool> {
     let terminal =
         !json_mode() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-    // what GitX shows says nothing about the package on npm, and npm would
+    // what Nodget shows says nothing about the package on npm, and npm would
     // change that one to match
     let unsaid = private.is_some() && request.private.is_none() && request.to == Where::Both;
     if unsaid && !terminal {
@@ -252,7 +252,7 @@ fn agree(request: &Request, shown: &str, private: Option<bool>, document: Value)
         std::io::stderr()
             .flush()
             .and_then(|()| std::io::stdin().read_line(&mut line))
-            .map_err(|source| GitxError::Io {
+            .map_err(|source| NodgetError::Io {
                 context: "asking a question".to_string(),
                 source,
             })?;
@@ -331,7 +331,7 @@ fn look_back(registry: &Registry, built: &Built, me: Option<&str>) -> Result<Bef
         signed(http::client()?.get(address), registry),
         &registry.url,
     )?;
-    let body = answer.bytes().map_err(|source| GitxError::Http {
+    let body = answer.bytes().map_err(|source| NodgetError::Http {
         context: "reading the last release".to_string(),
         source,
     })?;
@@ -355,7 +355,7 @@ fn preview(
     let mut lines = vec![format!("{} {}", built.name, built.version)];
     let place = match (request.to, url) {
         (Where::Npm, _) | (_, None) => "npm".to_string(),
-        (Where::Gitx, Some(url)) => url.to_string(),
+        (Where::Nodget, Some(url)) => url.to_string(),
         (Where::Both, Some(url)) => format!("{url} and npm"),
     };
     lines.push(format!("  Goes to      {place}"));
@@ -414,8 +414,8 @@ fn document(
     url: Option<&str>,
 ) -> Value {
     json!({
-        "schema": "gitx.publish-plan/1", "name": built.name, "version": built.version,
-        "registry": url, "npm": request.to != Where::Gitx, "private": private,
+        "schema": "nodget.publish-plan/1", "name": built.name, "version": built.version,
+        "registry": url, "npm": request.to != Where::Nodget, "private": private,
         "packed_bytes": built.body.len(), "unpacked_bytes": built.pack.unpacked,
         "files": built.pack.files.keys().take(500).collect::<Vec<_>>(), "file_count": built.pack.files.len(),
         "secrets": built.pack.secrets, "changes": before.changes,
@@ -439,7 +439,7 @@ fn upload(
     let body = json!({
         "_id": built.name, "name": built.name, "access": if private { "restricted" } else { "public" },
         "dist-tags": { &request.tag: built.version }, "versions": { &built.version: document },
-        "gitxSecretsSeen": request.share_secrets,
+        "nodgetSecretsSeen": request.share_secrets,
         "_attachments": { file: { "content_type": "application/octet-stream", "data": STANDARD.encode(&built.body), "length": built.body.len() } },
     });
     let address = format!("{url}/{}", crate::npm::encode_package_name(&built.name));
@@ -474,7 +474,7 @@ fn to_npm(request: &Request, built: &Built, private: bool) -> Result<()> {
         return Ok(());
     }
     let first = if request.to == Where::Both {
-        "It is on the GitX registry, but npm refused it"
+        "It is on the Nodget registry, but npm refused it"
     } else {
         "npm refused it"
     };
@@ -506,7 +506,7 @@ fn commands(built: &Built, url: &str) -> Value {
     let bare = built.name.trim_start_matches('@');
     let has_command = built.pack.manifest["bin"].is_object();
     json!({
-        "gitx": if has_command { format!("gitx run gitx:{bare}@{}", built.version) } else { format!("npm install {} --{scope}:registry={url}", built.name) },
+        "nodget": if has_command { format!("nodget run nodget:{bare}@{}", built.version) } else { format!("npm install {} --{scope}:registry={url}", built.name) },
         "npm": format!("npm install {} --{scope}:registry={url}", built.name),
         "npmrc": format!("{scope}:registry={url}/"),
     })
@@ -517,13 +517,13 @@ fn how_to_use(built: &Built, url: &str) -> String {
     let text = |key: &str| commands[key].as_str().unwrap_or_default().to_string();
     let mut lines = Vec::new();
     if built.pack.manifest["bin"].is_object() {
-        lines.push(format!("Run it:       {}", text("gitx")));
+        lines.push(format!("Run it:       {}", text("nodget")));
     }
     lines.push(format!("With npm:     {}", text("npm")));
     lines.push(format!("pnpm and Bun: put {} in .npmrc", text("npmrc")));
     lines.push(format!("On the web:   {url}/-/p/{}", built.name));
     lines.push(format!(
-        "Changed your mind? Within 72 hours: gitx unpublish gitx:{}@{}",
+        "Changed your mind? Within 72 hours: nodget unpublish nodget:{}@{}",
         built.name.trim_start_matches('@'),
         built.version
     ));

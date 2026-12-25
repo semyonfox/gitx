@@ -1,4 +1,4 @@
-//! `gitx add` and `gitx task` hand over to what a project already uses. GitX
+//! `nodget add` and `nodget task` hand over to what a project already uses. Nodget
 //! never picks another manager for it, and never touches its lockfile.
 
 use std::{
@@ -160,7 +160,7 @@ fn choose(kind: &Kind, project: &Path, with: Option<&str>) -> Result<&'static st
                 ),
             );
             for manager in several {
-                stop = stop.next(format!("gitx add --with {manager} ..."));
+                stop = stop.next(format!("nodget add --with {manager} ..."));
             }
             Err(stop.into())
         }
@@ -181,7 +181,7 @@ fn place(input: &str, cwd: &Path) -> Result<(&'static Kind, PathBuf, ToolRef)> {
         }
     };
     let origin = match tool.origin {
-        Origin::Gitx => Origin::Npm,
+        Origin::Nodget => Origin::Npm,
         origin => origin,
     };
     let mut fits: Vec<_> = KINDS
@@ -214,7 +214,7 @@ fn place(input: &str, cwd: &Path) -> Result<(&'static Kind, PathBuf, ToolRef)> {
                 format!("{origin} has tools, not packages for a project")
             },
         )
-        .next(format!("gitx run {}", shell_quote(input)))
+        .next(format!("nodget run {}", shell_quote(input)))
         .into()),
         several => {
             let mut stop = Stop::new(
@@ -224,7 +224,7 @@ fn place(input: &str, cwd: &Path) -> Result<(&'static Kind, PathBuf, ToolRef)> {
                 ),
             );
             for (kind, _) in several {
-                stop = stop.next(format!("gitx add {}:{input}", kind.origin));
+                stop = stop.next(format!("nodget add {}:{input}", kind.origin));
             }
             Err(stop.into())
         }
@@ -313,7 +313,7 @@ pub fn add(request: &Add) -> Result<Option<String>> {
                     "{name} is {why} from {other}, which far more people use. A person has to say it is the one they mean. Nothing was added"
                 ),
             )
-            .next(format!("gitx add {}:{other}", tool.origin)))?;
+            .next(format!("nodget add {}:{other}", tool.origin)))?;
         }
         names.push(match (&tool.requested, kind.origin) {
             (Some(version), Origin::Pypi) => format!("{name}=={version}"),
@@ -347,7 +347,7 @@ pub fn add(request: &Add) -> Result<Option<String>> {
 
 fn preview(line: &[String], folder: &Path) -> Result<String> {
     answer(
-        &json!({"schema": "gitx.handover/1", "command": line, "folder": folder}),
+        &json!({"schema": "nodget.handover/1", "command": line, "folder": folder}),
         || format!("Would run in {}:\n  {}", folder.display(), shown(line)),
     )
 }
@@ -368,7 +368,7 @@ fn hand_over(line: &[String], folder: &Path) -> Result<()> {
                 line[0]
             ),
         )
-        .next(format!("gitx search {}", line[0]))
+        .next(format!("nodget search {}", line[0]))
     })?;
     if !json_mode() {
         eprintln!("{} (in {})", shown(line), folder.display());
@@ -469,9 +469,9 @@ pub fn tasks() -> Result<String> {
         .iter()
         .map(|task| json!({"name": task.name, "command": task.line, "folder": task.folder, "file": task.file}))
         .collect();
-    answer(&json!({"schema": "gitx.tasks/1", "tasks": rows}), || {
+    answer(&json!({"schema": "nodget.tasks/1", "tasks": rows}), || {
         if found.is_empty() {
-            return "This project has no tasks GitX can read.".to_string();
+            return "This project has no tasks Nodget can read.".to_string();
         }
         found
             .iter()
@@ -498,7 +498,7 @@ pub fn task(name: &str, args: &[String]) -> Result<()> {
             "tasks",
             found.iter().map(|task| &task.name).collect::<Vec<_>>(),
         )
-        .next("gitx task")
+        .next("nodget task")
         .into());
     };
     let mut line = task.line.clone();

@@ -234,25 +234,25 @@ impl Computer {
         self.dir.path().join(name)
     }
 
-    pub fn gitx(&self, args: &[&str]) -> Command {
+    pub fn nodget(&self, args: &[&str]) -> Command {
         let work = self.path("work");
         std::fs::create_dir_all(&work).unwrap();
-        let mut command = Command::cargo_bin("gitx").unwrap();
+        let mut command = Command::cargo_bin("nodget").unwrap();
         command
             .current_dir(work)
-            .env("GITX_HOME", self.path("home"))
-            .env("GITX_CACHE_DIR", self.path("cache"))
-            .env("GITX_RULES", self.path("rules.toml"))
-            .env("GITX_NPM_REGISTRY", &self.registry.url)
+            .env("NODGET_HOME", self.path("home"))
+            .env("NODGET_CACHE_DIR", self.path("cache"))
+            .env("NODGET_RULES", self.path("rules.toml"))
+            .env("NODGET_NPM_REGISTRY", &self.registry.url)
             .env("CI", "1")
-            .env_remove("GITX_SHARED_CACHE")
+            .env_remove("NODGET_SHARED_CACHE")
             .args(args);
         command
     }
 
     /// The exit code and the JSON a program would read.
     pub fn json(&self, args: &[&str]) -> (i32, Value) {
-        let output = self.gitx(&[&["--json"], args].concat()).output().unwrap();
+        let output = self.nodget(&[&["--json"], args].concat()).output().unwrap();
         let body = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
             panic!(
                 "{args:?} did not answer in JSON ({error}): {}{}",
@@ -276,7 +276,7 @@ impl Computer {
     /// What the installed command prints, started as a shell would.
     pub fn installed(&self, name: &str, args: &[&str]) -> (i32, String) {
         let output = std::process::Command::new(self.command(name))
-            .env("GITX_RULES", self.path("rules.toml"))
+            .env("NODGET_RULES", self.path("rules.toml"))
             .args(args)
             .output()
             .unwrap();

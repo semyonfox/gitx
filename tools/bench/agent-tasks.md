@@ -14,9 +14,9 @@ Written on 24 December 2026, before the agent contract was built. Each task runs
 | 8 | Apply a plan after its file changed | an edited copy here stops with 14, other bytes at the source stop with 16, and nothing ran |
 | 9 | Plan with the source switched off | stops with 15 |
 | 10 | Plan when the source serves other bytes than it promised | stops with 16 |
-| 11 | Install a tool while another GitX holds it | stops with 17 and says when to retry |
+| 11 | Install a tool while another Nodget holds it | stops with 17 and says when to retry |
 | 12 | Run an approved tool with the network off | runs |
-| 13 | Tell a tool's own failure from a GitX failure | the report says which one ended the run |
+| 13 | Tell a tool's own failure from a Nodget failure | the report says which one ended the run |
 | 14 | Install, update, undo, then run | the first version runs, with no download |
 | 15 | Decide whether an update is routine | the answer lists changed scripts, publisher, commands and packages |
 | 16 | Plan a Python tool that ships only source | the plan says it runs code to build, and stops before it |
@@ -25,4 +25,4 @@ Written on 24 December 2026, before the agent contract was built. Each task runs
 | 19 | Prepare every tool a skill lists | one plan covers them all |
 | 20 | Free space without breaking installed tools | installed tools still run |
 
-`agent.py` runs them with GitX, npx and mise and prints one line for each. Task 8 first named only code 14. The second half was added when the runner was written, because GitX rightly keeps the two cases apart.
+`agent.py` runs them with Nodget, npx and mise and prints one line for each. Task 8 first named only code 14. The second half was added when the runner was written, because Nodget rightly keeps the two cases apart.

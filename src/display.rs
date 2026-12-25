@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-use crate::error::{GitxError, Result};
+use crate::error::{NodgetError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorMode {
@@ -112,7 +112,7 @@ fn color_enabled(is_terminal: bool) -> bool {
     }
 }
 
-/// Write to stdout. A closed pipe, as in `gitx list | head -1`, means the
+/// Write to stdout. A closed pipe, as in `nodget list | head -1`, means the
 /// reader already has what it wanted, so it is not an error.
 pub(crate) fn write_stdout(text: &str) -> Result<()> {
     let mut stdout = io::stdout().lock();
@@ -121,7 +121,7 @@ pub(crate) fn write_stdout(text: &str) -> Result<()> {
         .and_then(|()| stdout.flush())
     {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        result => result.map_err(|source| GitxError::Io {
+        result => result.map_err(|source| NodgetError::Io {
             context: "writing to standard output".to_string(),
             source,
         }),
@@ -211,7 +211,7 @@ pub(crate) fn display_list(values: &[String]) -> String {
     }
 }
 
-/// Always single-quote, for generated scripts that GitX later recognises by
+/// Always single-quote, for generated scripts that Nodget later recognises by
 /// their quoted arguments.
 pub(crate) fn single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))

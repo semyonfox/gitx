@@ -69,8 +69,8 @@ fn relative_catalog_paths_follow_the_configuration_file() {
     assert_eq!(
         resolve_config_relative_path(
             Path::new("records.json"),
-            Path::new("/tmp/gitx/catalogs.toml")
+            Path::new("/tmp/nodget/catalogs.toml")
         ),
-        Path::new("/tmp/gitx/records.json")
+        Path::new("/tmp/nodget/records.json")
     );
 }

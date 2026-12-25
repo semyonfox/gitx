@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, ValueEnum};
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     find, report,
     search::{self, SearchFormat, SearchRequest, SearchSource},
 };
@@ -58,11 +58,11 @@ pub(super) struct SearchCommand {
     #[arg(long)]
     offline: bool,
 
-    /// Use only on-device GitX state and available local package databases or caches.
+    /// Use only on-device Nodget state and available local package databases or caches.
     #[arg(long, visible_alias = "device-only", conflicts_with = "sources")]
     device: bool,
 
-    /// User catalog id from ~/.config/gitx/catalogs.toml; repeat or comma-separate ids.
+    /// User catalog id from ~/.config/nodget/catalogs.toml; repeat or comma-separate ids.
     #[arg(long = "catalog", value_delimiter = ',', value_name = "ID")]
     catalogs: Vec<String>,
 
@@ -205,7 +205,7 @@ impl SearchCommand {
             let name = source
                 .to_possible_value()
                 .map(|value| value.get_name().to_string());
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "search {} by itself, not together with sources on this device",
                 name.unwrap_or_default()
             )));

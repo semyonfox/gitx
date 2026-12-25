@@ -3,7 +3,7 @@
 use std::{fs::File, process::Command};
 
 use super::home;
-use crate::error::{GitxError, Result};
+use crate::error::{NodgetError, Result};
 
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
@@ -20,7 +20,7 @@ pub(super) fn finish(code: i32, name: &str) -> Result<()> {
     if code == 0 {
         Ok(())
     } else {
-        Err(GitxError::ToolExit {
+        Err(NodgetError::ToolExit {
             command: name.to_string(),
             code,
         })

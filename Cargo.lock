@@ -608,35 +608,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gitx"
-version = "0.5.0"
-dependencies = [
- "assert_cmd",
- "aws-lc-rs",
- "axum",
- "base64",
- "clap",
- "clap_complete",
- "flate2",
- "maud",
- "predicates",
- "reqwest",
- "rusqlite",
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "thiserror",
- "tokio",
- "toml",
- "urlencoding",
- "zip",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1087,6 +1058,35 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "nodget"
+version = "0.5.0"
+dependencies = [
+ "assert_cmd",
+ "aws-lc-rs",
+ "axum",
+ "base64",
+ "clap",
+ "clap_complete",
+ "flate2",
+ "maud",
+ "predicates",
+ "reqwest",
+ "rusqlite",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "urlencoding",
+ "zip",
 ]
 
 [[package]]

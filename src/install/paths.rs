@@ -2,7 +2,7 @@ use std::{env, fs, path::PathBuf};
 
 use crate::{
     cache::{home_dir, validate_managed_root},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 #[derive(Debug, Clone)]
@@ -12,14 +12,14 @@ pub struct InstallPaths {
 
 impl InstallPaths {
     pub fn discover() -> Result<Self> {
-        if let Some(home) = env::var_os("GITX_HOME") {
+        if let Some(home) = env::var_os("NODGET_HOME") {
             return Ok(Self {
                 home: PathBuf::from(home),
             });
         }
 
         Ok(Self {
-            home: home_dir("GITX_HOME")?.join(".gitx"),
+            home: home_dir("NODGET_HOME")?.join(".nodget"),
         })
     }
 
@@ -42,7 +42,7 @@ impl InstallPaths {
     pub(crate) fn ensure_dirs(&self) -> Result<()> {
         self.validate_root()?;
         for path in [self.bin_dir(), self.records_dir()] {
-            fs::create_dir_all(&path).map_err(|source| GitxError::Io {
+            fs::create_dir_all(&path).map_err(|source| NodgetError::Io {
                 context: format!("creating install directory {}", path.display()),
                 source,
             })?;
@@ -56,7 +56,7 @@ impl InstallPaths {
     }
 
     fn validate_managed_dirs(&self) -> Result<()> {
-        let canonical_root = self.home.canonicalize().map_err(|source| GitxError::Io {
+        let canonical_root = self.home.canonicalize().map_err(|source| NodgetError::Io {
             context: format!("resolving install root {}", self.home.display()),
             source,
         })?;
@@ -65,11 +65,11 @@ impl InstallPaths {
             if !path.exists() {
                 continue;
             }
-            let metadata = fs::symlink_metadata(&path).map_err(|source| GitxError::Io {
+            let metadata = fs::symlink_metadata(&path).map_err(|source| NodgetError::Io {
                 context: format!("inspecting managed install directory {}", path.display()),
                 source,
             })?;
-            let resolved = path.canonicalize().map_err(|source| GitxError::Io {
+            let resolved = path.canonicalize().map_err(|source| NodgetError::Io {
                 context: format!("resolving managed install directory {}", path.display()),
                 source,
             })?;
@@ -78,7 +78,7 @@ impl InstallPaths {
                 || !resolved.starts_with(&canonical_root)
                 || resolved == canonical_root
             {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "refusing unsafe managed install directory {}",
                     path.display()
                 )));
@@ -89,6 +89,6 @@ impl InstallPaths {
     }
 
     fn validate_root(&self) -> Result<()> {
-        validate_managed_root(&self.home, "GITX_HOME")
+        validate_managed_root(&self.home, "NODGET_HOME")
     }
 }

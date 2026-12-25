@@ -13,7 +13,7 @@ use super::{
 use crate::{
     contract::{Stop, StopCode, say},
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http,
     signatures::PublicKey,
 };
@@ -30,7 +30,7 @@ pub struct Saved {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Logins {
-    /// the one `gitx:` names come from
+    /// the one `nodget:` names come from
     #[serde(default)]
     pub default: Option<String>,
     #[serde(default)]
@@ -55,11 +55,11 @@ impl Logins {
     }
 }
 
-/// A rule for a `gitx:` name means the registry it was written for.
+/// A rule for a `nodget:` name means the registry it was written for.
 pub fn may_move(home: &Home, url: &str) -> Result<()> {
     match Logins::load(home)?.default {
         Some(now) if now != url => super::manage::needs_person(&format!(
-            "moving every `gitx:` name from {} to {}",
+            "moving every `nodget:` name from {} to {}",
             terminal_safe(&now),
             terminal_safe(url)
         )),
@@ -67,7 +67,7 @@ pub fn may_move(home: &Home, url: &str) -> Result<()> {
     }
 }
 
-/// Take `gitx:` names from here, with no account.
+/// Take `nodget:` names from here, with no account.
 pub fn use_registry(url: &str) -> Result<String> {
     let home = Home::open()?;
     let url = tidy_url(url)?;
@@ -76,7 +76,7 @@ pub fn use_registry(url: &str) -> Result<String> {
     registry(&home, &url)?;
     Logins::change(&home, |logins| logins.default = Some(url.clone()))?;
     say(format!(
-        "Names such as gitx:ada/tool now come from {}",
+        "Names such as nodget:ada/tool now come from {}",
         terminal_safe(&url)
     ))
 }
@@ -90,9 +90,9 @@ pub fn tidy_url(url: &str) -> Result<String> {
     crate::catalog_providers::validate_registry_url(with_scheme.trim_end_matches('/'))
 }
 
-/// The registry `gitx:` names come from.
+/// The registry `nodget:` names come from.
 pub fn default_url(home: &Home) -> Result<String> {
-    if let Some(url) = std::env::var("GITX_REGISTRY")
+    if let Some(url) = std::env::var("NODGET_REGISTRY")
         .ok()
         .filter(|url| !url.trim().is_empty())
     {
@@ -101,10 +101,10 @@ pub fn default_url(home: &Home) -> Result<String> {
     Logins::load(home)?.default.ok_or_else(|| {
         Stop::new(
             StopCode::NotFound,
-            "no GitX registry is set up yet, so `gitx:` names have nowhere to come from",
+            "no Nodget registry is set up yet, so `nodget:` names have nowhere to come from",
         )
-        .next("gitx source use <address of the registry>")
-        .next("gitx login <address of the registry>  # to publish, or for private packages")
+        .next("nodget source use <address of the registry>")
+        .next("nodget login <address of the registry>  # to publish, or for private packages")
         .into()
     })
 }
@@ -128,7 +128,7 @@ pub fn registry(home: &Home, url: &str) -> Result<Registry> {
             key
         }
     };
-    let token = std::env::var("GITX_TOKEN")
+    let token = std::env::var("NODGET_TOKEN")
         .ok()
         .filter(|token| !token.trim().is_empty())
         .or_else(|| saved.as_ref().and_then(|saved| saved.token.clone()));
@@ -140,7 +140,7 @@ pub fn registry(home: &Home, url: &str) -> Result<Registry> {
 
 /// A registry lists its own key first, before any it passes on.
 pub fn ask_key(url: &str) -> Result<PublicKey> {
-    let unreachable = |_: reqwest::Error| -> GitxError {
+    let unreachable = |_: reqwest::Error| -> NodgetError {
         Stop::new(
             StopCode::SourceUnreachable,
             format!("{url} did not answer like a package registry"),
@@ -156,7 +156,7 @@ pub fn ask_key(url: &str) -> Result<PublicKey> {
     serde_json::from_value(answer["keys"][0].clone()).map_err(|_| {
         Stop::new(
             StopCode::Refused,
-            format!("{url} does not sign its packages, so GitX does not use it"),
+            format!("{url} does not sign its packages, so Nodget does not use it"),
         )
         .into()
     })

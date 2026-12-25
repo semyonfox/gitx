@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::{
     contract::{Stop, StopCode, json_mode},
     display::{Style, colorize_stderr, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     time,
 };
 
@@ -148,7 +148,7 @@ pub fn short_version(version: &str) -> String {
 }
 
 /// What a yes to updates covers.
-pub const ROUTINE: &str = "A routine update has the same publisher, no new install scripts and no brand new packages. GitX asks again about any other";
+pub const ROUTINE: &str = "A routine update has the same publisher, no new install scripts and no brand new packages. Nodget asks again about any other";
 
 /// Nothing but a clear yes is a yes.
 pub fn ask(plan: &Plan, judged: &Judged) -> Result<Scope> {
@@ -190,7 +190,7 @@ pub fn ask(plan: &Plan, judged: &Judged) -> Result<Scope> {
 /// What `--yes` gets where it does not count.
 pub const YES_IS_NOT_ENOUGH: &str = "--yes is not an approval here. ";
 
-pub fn needs_approval(plan: &Plan, judged: &Judged, said_yes: bool) -> GitxError {
+pub fn needs_approval(plan: &Plan, judged: &Judged, said_yes: bool) -> NodgetError {
     let mut stop = Stop::new(
         StopCode::NeedsApproval,
         format!(
@@ -199,7 +199,7 @@ pub fn needs_approval(plan: &Plan, judged: &Judged, said_yes: bool) -> GitxError
             plan.pinned()
         ),
     )
-    .next(format!("gitx approve {}", plan.id));
+    .next(format!("nodget approve {}", plan.id));
     if let serde_json::Value::Object(fields) = plan.document(judged) {
         for (key, value) in fields {
             if !matches!(key.as_str(), "schema" | "next" | "package_list") {

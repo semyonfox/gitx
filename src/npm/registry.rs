@@ -5,16 +5,16 @@ use serde::{Deserialize, Serialize};
 use crate::{
     catalog::Compatibility,
     catalog_providers,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report,
 };
 
 use super::{DEFAULT_REGISTRY, PackageSearchMatch};
 
-/// The registry GitX resolves packages against. `GITX_NPM_REGISTRY` points it
+/// The registry Nodget resolves packages against. `NODGET_NPM_REGISTRY` points it
 /// at a mirror or a hermetic test registry.
 pub(crate) fn resolution_registry() -> Result<String> {
-    match std::env::var("GITX_NPM_REGISTRY") {
+    match std::env::var("NODGET_NPM_REGISTRY") {
         Ok(url) => catalog_providers::validate_registry_url(&url),
         Err(_) => Ok(DEFAULT_REGISTRY.to_string()),
     }
@@ -259,17 +259,17 @@ pub fn search_registry_at(
     let response = client
         .get(url)
         .send()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("searching package registry {registry} for `{query}`"),
             source,
         })?
         .error_for_status()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("searching package registry {registry} for `{query}`"),
             source,
         })?
         .json::<SearchResponse>()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!(
                 "decoding package-registry search results from {registry} for `{query}`"
             ),
@@ -305,22 +305,22 @@ pub(super) fn fetch_metadata(package: &str) -> Result<PackageMetadata> {
         .get(url)
         .header("Accept", "application/vnd.npm.install-v1+json")
         .send()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("fetching npm metadata for `{package}`"),
             source,
         })?
         .error_for_status()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("fetching npm metadata for `{package}`"),
             source,
         })?
         .text()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("reading npm metadata for `{package}`"),
             source,
         })?;
 
-    serde_json::from_str(&body).map_err(|source| GitxError::Json {
+    serde_json::from_str(&body).map_err(|source| NodgetError::Json {
         context: format!("decoding npm metadata for `{package}`"),
         source,
     })
@@ -335,7 +335,7 @@ pub(super) fn fetch_exact_version(package: &str, version: &str) -> Result<Option
         "{}/{encoded_package}/{encoded_version}",
         resolution_registry()?
     );
-    let response = client.get(url).send().map_err(|source| GitxError::Http {
+    let response = client.get(url).send().map_err(|source| NodgetError::Http {
         context: format!("fetching npm metadata for `{package}@{version}`"),
         source,
     })?;
@@ -346,19 +346,19 @@ pub(super) fn fetch_exact_version(package: &str, version: &str) -> Result<Option
 
     let body = response
         .error_for_status()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("fetching npm metadata for `{package}@{version}`"),
             source,
         })?
         .text()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: format!("reading npm metadata for `{package}@{version}`"),
             source,
         })?;
 
     serde_json::from_str(&body)
         .map(Some)
-        .map_err(|source| GitxError::Json {
+        .map_err(|source| NodgetError::Json {
             context: format!("decoding npm metadata for `{package}@{version}`"),
             source,
         })

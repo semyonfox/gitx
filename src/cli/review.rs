@@ -6,7 +6,7 @@ use crate::{compare, error::Result, inspect, report};
 pub(super) enum ReviewCommand {
     /// Inspect a source without running it.
     #[command(
-        after_help = "Examples:\n  gitx inspect ./my-tool\n  gitx inspect github:owner/repo@v1.0.0\n  gitx inspect npm:prettier\n  gitx inspect pypi:ruff --json"
+        after_help = "Examples:\n  nodget inspect ./my-tool\n  nodget inspect github:owner/repo@v1.0.0\n  nodget inspect npm:prettier\n  nodget inspect pypi:ruff --json"
     )]
     Inspect {
         /// Source to inspect, such as github:owner/repo@main or ./local-tool.
@@ -19,7 +19,7 @@ pub(super) enum ReviewCommand {
 
     /// Compare two Git or npm tools without installing or running them.
     #[command(
-        after_help = "Examples:\n  gitx compare npm:demo@1.0.0 npm:demo@latest --format json\n  gitx compare github:owner/repo@v1 github:owner/repo@v2\n\nMay fetch and cache Git snapshots and npm tarballs. No approval is recorded."
+        after_help = "Examples:\n  nodget compare npm:demo@1.0.0 npm:demo@latest --format json\n  nodget compare github:owner/repo@v1 github:owner/repo@v2\n\nMay fetch and cache Git snapshots and npm tarballs. No approval is recorded."
     )]
     Compare {
         before: String,

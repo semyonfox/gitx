@@ -1,6 +1,6 @@
 ---
 name: delete-comment
-description: Use when auditing or deleting comments in gitx, or when reviewing a change to the comment baseline.
+description: Use when auditing or deleting comments in nodget, or when reviewing a change to the comment baseline.
 ---
 
 # Audit comments

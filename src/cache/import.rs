@@ -18,7 +18,7 @@ pub fn import_package_artifact(request: PackageArtifactImportRequest) -> Result<
     let target = artifact::tarball_path(paths.root(), &request.integrity)?;
     let mut output = vec![
         format!("Import target: {}@{}", request.package, request.version),
-        format!("GitX cache: {}", display_path(paths.root())),
+        format!("Nodget cache: {}", display_path(paths.root())),
     ];
 
     // a corrupt target falls through, and the import replaces it

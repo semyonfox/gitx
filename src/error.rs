@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-pub type Result<T> = std::result::Result<T, GitxError>;
+pub type Result<T> = std::result::Result<T, NodgetError>;
 
 #[derive(Debug, Error)]
-pub enum GitxError {
+pub enum NodgetError {
     #[error("invalid GitHub source `{input}`: expected github:owner/repo[@ref|#commit]")]
     InvalidGithubSource { input: String },
 

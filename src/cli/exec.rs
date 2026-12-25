@@ -1,7 +1,7 @@
 use clap::{Args, ValueEnum};
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     install::legacy,
     npm::{self, PackageBackend, PackageRunRequest},
     report, tool,
@@ -20,7 +20,7 @@ pub(super) struct ExecCommand {
     #[arg(long, value_name = "BIN", conflicts_with = "target")]
     bin: Option<String>,
 
-    /// Package manager backend used after GitX preflight checks.
+    /// Package manager backend used after Nodget preflight checks.
     #[arg(long, default_value = "auto")]
     backend: Backend,
 
@@ -68,13 +68,14 @@ impl From<Backend> for PackageBackend {
 impl ExecCommand {
     pub(super) fn execute(self) -> Result<()> {
         if self.bin.is_some() && self.packages.is_empty() {
-            return Err(GitxError::Message(
+            return Err(NodgetError::Message(
                 "--bin requires at least one --package option".to_string(),
             ));
         }
         let target = self.target.or(self.bin).ok_or_else(|| {
-            GitxError::Message(
-                "gitx exec requires a package target, or --bin together with --package".to_string(),
+            NodgetError::Message(
+                "nodget exec requires a package target, or --bin together with --package"
+                    .to_string(),
             )
         })?;
         let first = [&target].into_iter().filter(|_| self.packages.is_empty());
@@ -82,7 +83,7 @@ impl ExecCommand {
             tool::forbid_npm(package)?;
         }
         let agreed = self.yes && tool::yes_counts()?;
-        // a command installed by an older GitX starts itself with exactly this
+        // a command installed by an older Nodget starts itself with exactly this
         let as_installed = self.yes
             && !agreed
             && self.packages.is_empty()

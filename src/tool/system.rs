@@ -1,5 +1,5 @@
 //! Homebrew, apt, dnf, pacman and winget. They install for the whole computer
-//! and keep their own records, so GitX looks a package up, shows what would
+//! and keep their own records, so Nodget looks a package up, shows what would
 //! happen and hands over. It keeps no copy and cannot undo.
 
 use std::{
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     contract::{Stop, StopCode, json_mode, say},
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     toolchain,
 };
 
@@ -32,7 +32,7 @@ struct Found {
     command: Vec<String>,
 }
 
-/// The tool, when its source is one that GitX hands over to.
+/// The tool, when its source is one that Nodget hands over to.
 pub fn tool(input: &str) -> Option<ToolRef> {
     match parse(input) {
         Ok(Parsed::Tool(tool)) if program(tool.origin).is_some() => Some(tool),
@@ -61,7 +61,7 @@ fn read(program: &str, args: &[&str]) -> Result<Option<String>> {
         .env("HOMEBREW_NO_ANALYTICS", "1")
         .stdin(Stdio::null())
         .output()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("asking {program}"),
             source,
         })?;
@@ -101,7 +101,7 @@ fn brew(name: &str) -> Result<Option<Found>> {
     let Some(text) = read("brew", &["info", "--json=v2", name])? else {
         return Ok(None);
     };
-    let answer: Value = serde_json::from_str(&text).map_err(|source| GitxError::Json {
+    let answer: Value = serde_json::from_str(&text).map_err(|source| NodgetError::Json {
         context: "reading Homebrew's answer".to_string(),
         source,
     })?;
@@ -311,7 +311,7 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
             ),
         )
         .next(format!(
-            "gitx search {}",
+            "nodget search {}",
             crate::display::shell_quote(&tool.name)
         ))
         .into());
@@ -322,7 +322,7 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
             None => format!("package {}", tool.name),
         };
         Stop::new(StopCode::NotFound, format!("{} has no {what}", tool.origin)).next(format!(
-            "gitx search {}",
+            "nodget search {}",
             crate::display::shell_quote(&tool.name)
         ))
     })?;
@@ -337,7 +337,7 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
                 tool.origin, tool.name, found.version
             ),
         )
-        .next(format!("gitx install {}", tool.id()))
+        .next(format!("nodget install {}", tool.id()))
         .into());
     }
     let exact = tool.at(&found.version);
@@ -380,7 +380,7 @@ pub fn install(tool: &ToolRef, yes: bool, only_plan: bool) -> Result<String> {
     run(&command)?;
     match look(tool)?.and_then(|found| found.installed) {
         Some(version) => say(format!(
-            "{} now has {} {version}. Update and remove it there, because GitX keeps no copy",
+            "{} now has {} {version}. Update and remove it there, because Nodget keeps no copy",
             tool.origin, tool.name
         )),
         None => Err(Stop::new(
@@ -402,7 +402,7 @@ fn waits(tool: &ToolRef, found: &Found, exact: &str, line: &str, root: bool) -> 
     }
     // the manager's own command would skip the question
     let next = format!(
-        "gitx install {}",
+        "nodget install {}",
         crate::display::shell_quote(&tool.to_string())
     );
     let message = format!("{exact} was not installed: {why}");
@@ -432,12 +432,12 @@ fn card(tool: &ToolRef, found: &Found, line: &str, root: bool) -> String {
         "Reach",
         "the whole computer, for every user of it".to_string(),
     ));
-    rows.push(("Undo", format!("not by GitX. {}", undo(tool.origin))));
+    rows.push(("Undo", format!("not by Nodget. {}", undo(tool.origin))));
     rows.push(("Runs", line.to_string()));
     if root {
         rows.push((
             "Asks",
-            "your system asks for your password. GitX never sees it".to_string(),
+            "your system asks for your password. Nodget never sees it".to_string(),
         ));
     }
     rows.iter()
@@ -462,7 +462,7 @@ fn run(command: &[String]) -> Result<()> {
         toolchain::find_on_path(&command[0]).unwrap_or_else(|| command[0].clone().into()),
     );
     child.args(&command[1..]);
-    // the answer on stdout is GitX's own
+    // the answer on stdout is Nodget's own
     child.stdout(io::stderr());
     if !ask::at_terminal() {
         child.stdin(Stdio::null());
@@ -477,7 +477,7 @@ fn run(command: &[String]) -> Result<()> {
             _ => {}
         }
     }
-    let status = child.status().map_err(|source| GitxError::Io {
+    let status = child.status().map_err(|source| NodgetError::Io {
         context: format!("starting {}", command[0]),
         source,
     })?;
@@ -487,7 +487,7 @@ fn run(command: &[String]) -> Result<()> {
     Err(Stop::new(
         StopCode::CannotRunHere,
         format!(
-            "{} stopped with {status}, and GitX changed nothing itself",
+            "{} stopped with {status}, and Nodget changed nothing itself",
             command[0]
         ),
     )

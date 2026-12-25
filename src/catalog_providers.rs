@@ -8,16 +8,15 @@ use reqwest::blocking::{RequestBuilder, Response};
 use serde::Deserialize;
 
 use crate::{
-    catalog::{CatalogAction, CatalogCandidate, Compatibility, HostPlatform},
+    catalog::{CatalogAction, CatalogCandidate, Compatibility},
     display::{shell_quote, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, npm, toolchain,
 };
 
 const GITHUB_API: &str = "https://api.github.com";
 const GITLAB_API: &str = "https://gitlab.com/api/v4";
 const CODEBERG_API: &str = "https://codeberg.org/api/v1";
-const AUR_RPC: &str = "https://aur.archlinux.org/rpc/v5";
 /// Ask for more results than the CLI can show so its ranking can recover a match the forge ranks low.
 const REMOTE_PAGE_SIZE: usize = 50;
 
@@ -39,9 +38,9 @@ impl RegistryProfile {
 /// `BUN_CONFIG_REGISTRY` or `NPM_CONFIG_REGISTRY`. Scoped registries win for a
 /// matching `@scope/package` query.
 ///
-/// Search uses the selected endpoint only for discovery. GitX deliberately
+/// Search uses the selected endpoint only for discovery. Nodget deliberately
 /// leaves registry credentials to Bun and does not represent a private-registry
-/// package as runnable by `gitx exec` until execution has a registry-scoped,
+/// package as runnable by `nodget exec` until execution has a registry-scoped,
 /// integrity-safe resolution path of its own.
 pub fn bun_registry_for_query(project: &Path, query: &str) -> Result<RegistryProfile> {
     let mut registries = RegistrySelection::default();
@@ -103,7 +102,7 @@ fn apply_registry_file(
     if !path.exists() {
         return Ok(());
     }
-    let contents = fs::read_to_string(path).map_err(|source| GitxError::Io {
+    let contents = fs::read_to_string(path).map_err(|source| NodgetError::Io {
         context: format!("reading registry configuration {}", path.display()),
         source,
     })?;
@@ -120,7 +119,7 @@ fn apply_registry_file(
     }
     for (scope, url) in values.scopes {
         let scope = normalize_scope(&scope).ok_or_else(|| {
-            GitxError::Message(format!(
+            NodgetError::Message(format!(
                 "invalid scoped registry name `{scope}` in {}",
                 path.display()
             ))
@@ -209,7 +208,7 @@ fn registry_candidates(
                     let package_spec = format!("npm:{}@{}", package.name, package.version);
                     CatalogAction::new(
                         "Inspect",
-                        format!("gitx inspect {}", shell_quote(&package_spec)),
+                        format!("nodget inspect {}", shell_quote(&package_spec)),
                     )
                 };
                 CatalogCandidate {
@@ -253,7 +252,7 @@ impl GiteaInstance {
     pub fn codeberg() -> Self {
         Self {
             label: "Codeberg".to_string(),
-            api: env::var("GITX_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string()),
+            api: env::var("NODGET_CODEBERG_API").unwrap_or_else(|_| CODEBERG_API.to_string()),
             token: env::var("CODEBERG_TOKEN").ok(),
             source_prefix: Some("codeberg:".to_string()),
         }
@@ -271,8 +270,12 @@ impl Forge {
 
     fn base_url(&self) -> String {
         let base = match self {
-            Self::GitHub => env::var("GITX_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string()),
-            Self::GitLab => env::var("GITX_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string()),
+            Self::GitHub => {
+                env::var("NODGET_GITHUB_API").unwrap_or_else(|_| GITHUB_API.to_string())
+            }
+            Self::GitLab => {
+                env::var("NODGET_GITLAB_API").unwrap_or_else(|_| GITLAB_API.to_string())
+            }
             Self::Gitea(instance) => instance.api.clone(),
         };
         base.trim_end_matches('/').to_string()
@@ -352,16 +355,16 @@ pub fn forge_candidates(forge: &Forge, query: &str) -> Result<Vec<CatalogCandida
     let response = forge
         .authorize(client.get(forge.search_url(&base, query)))
         .send()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: searching(),
             source,
         })?
         .error_for_status()
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: searching(),
             source,
         })?;
-    let repositories = forge.decode(response).map_err(|source| GitxError::Http {
+    let repositories = forge.decode(response).map_err(|source| NodgetError::Http {
         context: format!("decoding {label} repository search results for `{query}`"),
         source,
     })?;
@@ -385,7 +388,7 @@ pub fn forge_candidates(forge: &Forge, query: &str) -> Result<Vec<CatalogCandida
             let action = CatalogAction::new(
                 "Inspect",
                 format!(
-                    "gitx inspect {}",
+                    "nodget inspect {}",
                     shell_quote(&format!(
                         "{}@{}",
                         forge.repository_source(&repository),
@@ -402,7 +405,7 @@ pub fn forge_candidates(forge: &Forge, query: &str) -> Result<Vec<CatalogCandida
                 homepage: Some(repository.html_url),
                 updated_at: repository.updated_at,
                 compatibility: Compatibility::unknown(
-                    "inspect gitx.toml before GitX can determine runtime and host compatibility",
+                    "inspect nodget.toml before Nodget can determine runtime and host compatibility",
                 ),
                 information,
                 action,
@@ -416,97 +419,6 @@ fn gitea_source(html_url: &str) -> String {
     let location = html_url.trim_end_matches('/');
     let location = location.strip_prefix("https://").unwrap_or(location);
     format!("gitea:{location}")
-}
-
-pub fn aur_candidates(host: &HostPlatform, query: &str) -> Result<Vec<CatalogCandidate>> {
-    let client = http::search_client()?;
-    let base = env::var("GITX_AUR_RPC").unwrap_or_else(|_| AUR_RPC.to_string());
-    let origin = format!("AUR RPC: {}", base.trim_end_matches('/'));
-    let url = format!(
-        "{}/search/{}?by=name-desc",
-        base.trim_end_matches('/'),
-        urlencoding::encode(query)
-    );
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching the AUR for `{query}`"),
-            source,
-        })?
-        .error_for_status()
-        .map_err(|source| GitxError::Http {
-            context: format!("searching the AUR for `{query}`"),
-            source,
-        })?
-        .json::<AurResponse>()
-        .map_err(|source| GitxError::Http {
-            context: format!("decoding AUR search results for `{query}`"),
-            source,
-        })?;
-    if response.response_type == "error" {
-        return Err(GitxError::Message(format!(
-            "AUR search failed: {}",
-            response
-                .error
-                .as_deref()
-                .unwrap_or("the AUR returned an unspecified error")
-        )));
-    }
-
-    let compatibility = if host.is_arch_linux() {
-        Compatibility::compatible(
-            "AUR package for the current Arch Linux host; review the PKGBUILD before building",
-            vec!["pacman and an AUR helper, or a manual PKGBUILD build".to_string()],
-        )
-    } else {
-        Compatibility::incompatible(
-            "AUR packages target Arch Linux and its derivatives",
-            vec!["Arch Linux".to_string()],
-            vec!["pacman and an AUR helper, or a manual PKGBUILD build".to_string()],
-        )
-    };
-
-    let results: Vec<_> = response
-        .results
-        .into_iter()
-        .map(|package| {
-            let mut information = BTreeMap::new();
-            if let Some(votes) = package.num_votes {
-                information.insert("Votes".to_string(), votes.to_string());
-            }
-            if let Some(popularity) = package.popularity {
-                information.insert("Popularity".to_string(), format!("{popularity:.3}"));
-            }
-            if package.out_of_date.is_some() {
-                information.insert("Out of date".to_string(), "yes".to_string());
-            }
-            if let Some(maintainer) = package.maintainer {
-                information.insert("Maintainer".to_string(), maintainer);
-            }
-            CatalogCandidate {
-                source: "Arch User Repository".to_string(),
-                origin: origin.clone(),
-                name: package.name.clone(),
-                version: Some(package.version),
-                description: package.description,
-                homepage: package.url,
-                updated_at: package
-                    .last_modified
-                    .map(|timestamp| format!("Unix {timestamp}")),
-                compatibility: compatibility.clone(),
-                information,
-                action: CatalogAction::new(
-                    "Open",
-                    format!(
-                        "https://aur.archlinux.org/packages/{}",
-                        urlencoding::encode(&package.name)
-                    ),
-                ),
-            }
-        })
-        .collect();
-    Ok(results)
 }
 
 fn bunfig_paths(project: &Path) -> Vec<PathBuf> {
@@ -549,7 +461,7 @@ fn registry_from_bunfig(contents: &str, path: &Path) -> Result<Option<String>> {
 
 fn registry_values_from_bunfig(contents: &str, path: &Path) -> Result<RegistryValues> {
     let value =
-        toml::from_str::<toml::Value>(contents).map_err(|source| GitxError::ParseManifest {
+        toml::from_str::<toml::Value>(contents).map_err(|source| NodgetError::ParseManifest {
             path: path.to_path_buf(),
             source,
         })?;
@@ -583,7 +495,7 @@ fn registry_url_from_toml(registry: &toml::Value, path: &Path) -> Result<String>
                 .map(str::to_string)
         })
         .ok_or_else(|| {
-            GitxError::Message(format!(
+            NodgetError::Message(format!(
                 "Bun registry in {} must be a URL string or a table with `url`",
                 path.display()
             ))
@@ -633,19 +545,19 @@ fn normalize_scope(scope: &str) -> Option<String> {
 
 pub(crate) fn validate_registry_url(input: &str) -> Result<String> {
     let parsed = reqwest::Url::parse(input.trim()).map_err(|_| {
-        GitxError::Message(format!(
+        NodgetError::Message(format!(
             "invalid package registry URL `{}`",
             terminal_safe(input)
         ))
     })?;
     if !matches!(parsed.scheme(), "https" | "http") {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "package registry URL must use HTTP or HTTPS: {}",
             terminal_safe(input)
         )));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "registry URLs with embedded credentials are not supported; use the package manager's credential configuration".to_string(),
         ));
     }
@@ -722,35 +634,7 @@ impl From<GitLabProject> for ForgeRepository {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct AurResponse {
-    #[serde(rename = "type")]
-    response_type: String,
-    error: Option<String>,
-    results: Vec<AurPackage>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AurPackage {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(rename = "Version")]
-    version: String,
-    #[serde(rename = "Description")]
-    description: Option<String>,
-    #[serde(rename = "URL")]
-    url: Option<String>,
-    #[serde(rename = "NumVotes")]
-    num_votes: Option<u64>,
-    #[serde(rename = "Popularity")]
-    popularity: Option<f64>,
-    #[serde(rename = "OutOfDate")]
-    out_of_date: Option<u64>,
-    #[serde(rename = "Maintainer")]
-    maintainer: Option<String>,
-    #[serde(rename = "LastModified")]
-    last_modified: Option<u64>,
-}
-
+mod aur;
+pub use aur::aur_candidates;
 #[cfg(test)]
 mod tests;

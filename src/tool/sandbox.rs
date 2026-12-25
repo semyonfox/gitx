@@ -1,4 +1,4 @@
-//! `gitx run --sandbox`: the tool sees the system and the folder it was
+//! `nodget run --sandbox`: the tool sees the system and the folder it was
 //! started in, and nothing else of yours. Linux only, through bubblewrap. If
 //! a limit cannot be applied, the tool does not start.
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::home;
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     toolchain,
 };
 
@@ -22,12 +22,12 @@ pub struct Limits {
     pub network: bool,
 }
 
-fn cannot(why: &str) -> GitxError {
+fn cannot(why: &str) -> NodgetError {
     Stop::new(
         StopCode::CannotRunHere,
         format!("the tool was not started, because {why}"),
     )
-    .next("gitx capabilities")
+    .next("nodget capabilities")
     .into()
 }
 

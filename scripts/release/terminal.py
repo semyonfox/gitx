@@ -1,6 +1,6 @@
 """starts a program in a real terminal and answers what it asks
 
-a yes to GitX only counts from a terminal, so a pipe cannot test it
+a yes to Nodget only counts from a terminal, so a pipe cannot test it
 """
 
 import os

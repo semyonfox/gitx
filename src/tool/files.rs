@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256, Sha512};
 use crate::{
     cache::{CachePaths, hex_encode},
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report,
 };
 
@@ -36,8 +36,8 @@ impl Hasher {
         match digest.split_once(':') {
             Some(("sha256", hex)) if is_hex(hex, 64) => Ok(Self::Sha256(Sha256::new())),
             Some(("sha512", hex)) if is_hex(hex, 128) => Ok(Self::Sha512(Box::new(Sha512::new()))),
-            _ => Err(GitxError::Message(format!(
-                "`{digest}` is not a hash GitX can check"
+            _ => Err(NodgetError::Message(format!(
+                "`{digest}` is not a hash Nodget can check"
             ))),
         }
     }
@@ -110,7 +110,7 @@ impl FileCache {
         &self.paths
     }
 
-    /// npm files keep the place older GitX versions gave them.
+    /// npm files keep the place older Nodget versions gave them.
     pub fn path(&self, digest: &str) -> PathBuf {
         match digest.split_once(':') {
             Some(("sha512", hex)) => self
@@ -147,7 +147,7 @@ impl FileCache {
     ) -> Result<u64> {
         super::clean::hold(&self.paths)?;
         let next = AtomicUsize::new(0);
-        let failure: Mutex<Option<GitxError>> = Mutex::new(None);
+        let failure: Mutex<Option<NodgetError>> = Mutex::new(None);
         let failed = || failure.lock().unwrap_or_else(PoisonError::into_inner);
         thread::scope(|scope| {
             for _ in 0..WORKERS.min(files.len()) {
@@ -187,7 +187,7 @@ impl FileCache {
             return Ok(path);
         }
         let url = locations.get(&file.digest).ok_or_else(|| {
-            GitxError::Message(format!("no address is known for `{}`", file.name))
+            NodgetError::Message(format!("no address is known for `{}`", file.name))
         })?;
         // a file from a private source is never asked for anywhere else
         if login.is_none()
@@ -240,9 +240,9 @@ impl FileCache {
 
     fn download(&self, file: &FilePin, url: &str, token: Option<&str>) -> Result<PathBuf> {
         let path = self.path(&file.digest);
-        let parent = path
-            .parent()
-            .ok_or_else(|| GitxError::Message(format!("invalid cache path {}", path.display())))?;
+        let parent = path.parent().ok_or_else(|| {
+            NodgetError::Message(format!("invalid cache path {}", path.display()))
+        })?;
         self.paths.ensure_managed_dir(parent)?;
         let mut temporary =
             tempfile::NamedTempFile::new_in(parent).map_err(home::io(parent, "writing in"))?;
@@ -293,13 +293,13 @@ impl FileCache {
     }
 }
 
-fn disk_error(path: &Path, error: io::Error) -> GitxError {
+fn disk_error(path: &Path, error: io::Error) -> NodgetError {
     if error.kind() == io::ErrorKind::StorageFull {
         return Stop::new(
             StopCode::CannotRunHere,
             "the disk is full. Installed tools were not touched",
         )
-        .next("gitx cache prune")
+        .next("nodget cache prune")
         .into();
     }
     home::io(path, "writing")(error)
@@ -326,7 +326,7 @@ fn open_url(url: &str, token: Option<&str>) -> Result<(Box<dyn Read>, Option<u64
     let response = request
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|source| GitxError::Http {
+        .map_err(|source| NodgetError::Http {
             context: context(),
             source,
         })?;
@@ -348,7 +348,7 @@ mod tests {
     use super::{digest_from_sri, on_mirror, sri_from_digest};
 
     #[test]
-    fn npm_and_gitx_spell_the_same_hash() {
+    fn npm_and_nodget_spell_the_same_hash() {
         let digest = format!("sha512:{}", "ab".repeat(64));
         let sri = sri_from_digest(&digest).unwrap();
         assert_eq!(digest_from_sri(&sri), Some(digest));

@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: SemyonFox.Nodget
+PackageVersion: {{version}}
+InstallerType: zip
+NestedInstallerType: portable
+Commands:
+  - nodget
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/semyonfox/nodget/releases/download/v{{version}}/nodget-v{{version}}-x86_64-pc-windows-msvc.zip
+    InstallerSha256: {{x86_64-pc-windows-msvc}}
+    NestedInstallerFiles:
+      - RelativeFilePath: nodget-v{{version}}-x86_64-pc-windows-msvc\nodget.exe
+        PortableCommandAlias: nodget
+  - Architecture: arm64
+    InstallerUrl: https://github.com/semyonfox/nodget/releases/download/v{{version}}/nodget-v{{version}}-aarch64-pc-windows-msvc.zip
+    InstallerSha256: {{aarch64-pc-windows-msvc}}
+    NestedInstallerFiles:
+      - RelativeFilePath: nodget-v{{version}}-aarch64-pc-windows-msvc\nodget.exe
+        PortableCommandAlias: nodget
+ManifestType: installer
+ManifestVersion: 1.10.0

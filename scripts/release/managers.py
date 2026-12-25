@@ -13,11 +13,11 @@ import threading
 from terminal import plain, typed
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
-TAP = "gitxtry/tap"
+TAP = "nodgettry/tap"
 
 
 def system_tools(diary, person):
-    """GitX hands these over, after the same yes"""
+    """Nodget hands these over, after the same yes"""
     if MAC:
         tool, name, words = "brew:hello", "hello", "Hello, world!"
     elif WINDOWS and shutil.which("winget"):
@@ -45,10 +45,10 @@ def warnings(diary, person):
 
     if MAC:
         marked = person.home / "from-a-browser"
-        shutil.copy(person.gitx, marked)
-        note("how it is signed", ["codesign", "-dv", "--verbose=2", str(person.gitx)])
+        shutil.copy(person.nodget, marked)
+        note("how it is signed", ["codesign", "-dv", "--verbose=2", str(person.nodget)])
         note("is Gatekeeper on here", ["spctl", "--status"])
-        note("what Gatekeeper says", ["spctl", "--assess", "--type", "execute", "--verbose=4", str(person.gitx)])
+        note("what Gatekeeper says", ["spctl", "--assess", "--type", "execute", "--verbose=4", str(person.nodget)])
         note("marked as downloaded by a browser", ["xattr", "-w", "com.apple.quarantine", "0081;00000000;Safari;", str(marked)])
         note("starting that one", [str(marked), "--version"], 20)
         note("taking the mark off", ["xattr", "-d", "com.apple.quarantine", str(marked)])
@@ -56,12 +56,12 @@ def warnings(diary, person):
         marked.unlink()
     if WINDOWS:
         marked = person.home / "from-a-browser.exe"
-        shutil.copy(person.gitx, marked)
+        shutil.copy(person.nodget, marked)
         Path(f"{marked}:Zone.Identifier").write_text("[ZoneTransfer]\r\nZoneId=3\r\n")
         note("marked as downloaded, started in a terminal", [str(marked), "--version"])
         marked.unlink()
         note("is Defender on here", ["powershell", "-NoProfile", "-Command", "Get-MpComputerStatus | Select-Object AMRunningMode, AntivirusEnabled, AntivirusSignatureLastUpdated | Format-List"])
-        note("Defender scans it", [r"C:\Program Files\Windows Defender\MpCmdRun.exe", "-Scan", "-ScanType", "3", "-File", str(person.gitx), "-DisableRemediation"], 120)
+        note("Defender scans it", [r"C:\Program Files\Windows Defender\MpCmdRun.exe", "-Scan", "-ScanType", "3", "-File", str(person.nodget), "-DisableRemediation"], 120)
 
 
 def entries(diary, person, dist, packaging, version):
@@ -80,24 +80,24 @@ def homebrew(diary, person, dist, packaging):
 
     diary.expect("make a tap", brew("tap-new", "--no-git", TAP), 0)
     folder = Path(subprocess.run(["brew", "--repository", TAP], env=env, capture_output=True, text=True).stdout.strip())
-    text = (packaging / "gitx.rb").read_text()
+    text = (packaging / "nodget.rb").read_text()
     # the release does not exist yet, so the same files come from this disk
-    local = re.sub(r"https://github\.com/semyonfox/gitx/releases/download/v[^/]+/", f"file://{dist}/", text)
+    local = re.sub(r"https://github\.com/semyonfox/nodget/releases/download/v[^/]+/", f"file://{dist}/", text)
     (folder / "Formula").mkdir(exist_ok=True)
-    (folder / "Formula" / "gitx.rb").write_text(local)
-    diary.expect("brew install", brew("install", f"{TAP}/gitx"), 0)
-    diary.expect("brew test", brew("test", f"{TAP}/gitx"), 0)
-    installed = Path(subprocess.run(["brew", "--prefix"], env=env, capture_output=True, text=True).stdout.strip()) / "bin/gitx"
+    (folder / "Formula" / "nodget.rb").write_text(local)
+    diary.expect("brew install", brew("install", f"{TAP}/nodget"), 0)
+    diary.expect("brew test", brew("test", f"{TAP}/nodget"), 0)
+    installed = Path(subprocess.run(["brew", "--prefix"], env=env, capture_output=True, text=True).stdout.strip()) / "bin/nodget"
     for name, command in (("marks on the one Homebrew installed", ["xattr", "-l", str(installed)]),):
         code, output = plain(command, env, person.work)
         diary.step(name, "seen", f"exit {code}\n{output or 'none'}")
     diary.expect("yes at a terminal, with the one Homebrew installed", lambda: typed(
         [installed, "run", "npm:cowsay@1.5.0", "--", "moo"], env, person.work, ["y"]), 0, "< moo >")
-    diary.expect("brew uninstall", brew("uninstall", "gitx"), 0)
-    (folder / "Formula" / "gitx.rb").write_text(text)
-    diary.expect("brew style", brew("style", f"{TAP}/gitx"), 0)
-    diary.expect("brew trust", brew("trust", "--formula", f"{TAP}/gitx"), 0)
-    diary.expect("brew audit", brew("audit", "--strict", f"{TAP}/gitx"), 0)
+    diary.expect("brew uninstall", brew("uninstall", "nodget"), 0)
+    (folder / "Formula" / "nodget.rb").write_text(text)
+    diary.expect("brew style", brew("style", f"{TAP}/nodget"), 0)
+    diary.expect("brew trust", brew("trust", "--formula", f"{TAP}/nodget"), 0)
+    diary.expect("brew audit", brew("audit", "--strict", f"{TAP}/nodget"), 0)
     plain(["brew", "untap", TAP], env, person.work)
 
 
@@ -115,13 +115,13 @@ def winget(diary, person, dist, packaging, version):
     local.mkdir()
     for path in folder.iterdir():
         text = path.read_text(encoding="utf-8")
-        text = re.sub(r"https://github\.com/semyonfox/gitx/releases/download/v[^/]+/", f"http://127.0.0.1:{server.server_port}/", text)
+        text = re.sub(r"https://github\.com/semyonfox/nodget/releases/download/v[^/]+/", f"http://127.0.0.1:{server.server_port}/", text)
         (local / path.name).write_text(text, encoding="utf-8")
     plain(["winget", "settings", "--enable", "LocalManifestFiles"], person.env, person.work)
     diary.expect("winget install", lambda: plain(
         ["winget", "install", "--manifest", str(local), "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"],
         person.env, person.work, 200), 0)
-    find = "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + $env:LOCALAPPDATA + '\\Microsoft\\WinGet\\Links'; gitx --version"
+    find = "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + $env:LOCALAPPDATA + '\\Microsoft\\WinGet\\Links'; nodget --version"
     diary.expect("the command winget made works", lambda: plain(["powershell", "-NoProfile", "-Command", find], person.env, person.work), 0, version)
     diary.expect("winget uninstall", lambda: plain(["winget", "uninstall", "--manifest", str(local), "--accept-source-agreements", "--disable-interactivity"], person.env, person.work, 200), 0)
     server.shutdown()

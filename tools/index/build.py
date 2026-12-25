@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""builds the public search index that a GitX registry hands out
+"""builds the public search index that a Nodget registry hands out
 
 usage: build.py --state DIR --output index.jsonl.gz [--pypi 15000] [--only npm,pypi,cargo,brew]
 
@@ -23,7 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENT = "gitx-index/1"
+AGENT = "nodget-index/1"
 # what tools say about themselves. libraries come in through the popular lists
 NPM_KEYWORDS = [
     "cli", "command-line", "terminal", "cli-app", "devtools", "developer-tools", "linter", "formatter",
@@ -277,7 +277,7 @@ def main():
         parts = list(pool.map(lambda name: list(jobs[name]()), wanted))
     lines = [item for part in parts for item in part]
     with gzip.GzipFile(options.output, "wb", mtime=0) as out:
-        head = {"schema": "gitx.index/1", "made": time.strftime("%Y-%m-%d"), "count": len(lines)}
+        head = {"schema": "nodget.index/1", "made": time.strftime("%Y-%m-%d"), "count": len(lines)}
         for item in [head, *lines]:
             out.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
     print(f"wrote {len(lines)} packages, {options.output.stat().st_size} bytes")

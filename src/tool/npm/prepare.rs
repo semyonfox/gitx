@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, toolchain,
 };
 
@@ -38,7 +38,7 @@ pub fn prepare(
     let contents = &resolved.contents;
     let recipe = |name: &str| {
         contents.recipe.get(name).ok_or_else(|| {
-            GitxError::Message(format!("the plan for {} has no {name}", contents.tool))
+            NodgetError::Message(format!("the plan for {} has no {name}", contents.tool))
         })
     };
     let lock = Lock::parse(recipe(LOCK)?)?;
@@ -175,8 +175,8 @@ pub fn install(
         "pnpm-lock.yaml",
         "bun.lock",
         "bun.lockb",
-        ".gitx-npmrc",
-        ".gitx-global-npmrc",
+        ".nodget-npmrc",
+        ".nodget-global-npmrc",
     ] {
         let _ = fs::remove_file(root.join(name));
     }
@@ -207,7 +207,7 @@ fn quiet(mut command: Command, engine: Engine) -> Result<()> {
     let output = command
         .stdin(Stdio::null())
         .output()
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: format!("running {}", engine.as_str()),
             source,
         })?;

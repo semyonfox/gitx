@@ -6,7 +6,7 @@ use crate::{
     cache::CachePaths,
     catalog::Compatibility,
     display::{display_list, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     git,
     manifest::{MANIFEST_FILE, Manifest, Permissions, resolve_entry},
     npm,
@@ -68,7 +68,7 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
 
     let (manifest, manifest_path, manifest_found) = match source.kind() {
         SourceKind::Local => {
-            report::step("Reading the local GitX manifest");
+            report::step("Reading the local Nodget manifest");
             let path = source.local_path().expect("local source has a path");
             let manifest_path = path.join(MANIFEST_FILE);
             let manifest = Manifest::from_path(&manifest_path)?;
@@ -90,9 +90,9 @@ pub fn build_report(input: &str) -> Result<InspectReport> {
                             resolve_entry(&checkout.dir, &manifest.entry)?;
                             (Some(manifest), Some(MANIFEST_FILE.to_string()), true)
                         }
-                        Err(GitxError::ManifestMissing { .. }) => {
+                        Err(NodgetError::ManifestMissing { .. }) => {
                             warnings.push(Warning::caution(
-                                "No gitx.toml manifest found at the resolved commit.",
+                                "No nodget.toml manifest found at the resolved commit.",
                             ));
                             (None, Some(MANIFEST_FILE.to_string()), false)
                         }

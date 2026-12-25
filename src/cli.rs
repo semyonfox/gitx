@@ -13,20 +13,20 @@ use search::SearchCommand;
 use crate::{
     cache, contract,
     display::{self, ColorMode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     npm,
     report::{self, ProgressMode},
     tool, toolchain,
 };
 
 #[derive(Debug, Parser)]
-#[command(name = "gitx")]
+#[command(name = "nodget")]
 #[command(version)]
 #[command(
     about = "Find, check and run developer tools from npm, PyPI and Git. You approve exact files once."
 )]
 #[command(
-    after_help = "Start here:\n  gitx search \"pdf to markdown\"\n  gitx run npm:prettier -- --check README.md\n  gitx run pypi:ruff -- check .\n  gitx run github:owner/repo@v1.0.0\n  gitx install npm:prettier\n\nFor agents and scripts:\n  gitx plan run npm:prettier --json -- --check README.md\n  gitx apply p_0123456789abcdef\n  gitx capabilities\n\nExit codes: 10 needs a person's approval, 11 refused by a rule, 12 name not found or unclear, 13 cannot run here, 14 changed since the plan, or the plan is over a day old, 15 source unreachable, 16 wrong hash, 17 busy."
+    after_help = "Start here:\n  nodget search \"pdf to markdown\"\n  nodget run npm:prettier -- --check README.md\n  nodget run pypi:ruff -- check .\n  nodget run github:owner/repo@v1.0.0\n  nodget install npm:prettier\n\nFor agents and scripts:\n  nodget plan run npm:prettier --json -- --check README.md\n  nodget apply p_0123456789abcdef\n  nodget capabilities\n\nExit codes: 10 needs a person's approval, 11 refused by a rule, 12 name not found or unclear, 13 cannot run here, 14 changed since the plan, or the plan is over a day old, 15 source unreachable, 16 wrong hash, 17 busy."
 )]
 pub struct Cli {
     /// Answer with one JSON document on standard output and never ask a question. What a tool prints stays as it is.
@@ -74,24 +74,24 @@ enum Command {
     #[command(flatten)]
     Share(share::ShareCommand),
 
-    /// Run an npm command through the package manager, as older GitX did.
+    /// Run an npm command through the package manager, as older Nodget did.
     #[command(
-        after_help = "Examples:\n  gitx exec prettier@3.6.2 -- --check README.md\n  gitx exec --package @angular/cli@20.0.0 --bin ng -- new app\n  gitx exec vite --preview\n\n`gitx run npm:NAME` is the newer way. It remembers what you approved and starts faster."
+        after_help = "Examples:\n  nodget exec prettier@3.6.2 -- --check README.md\n  nodget exec --package @angular/cli@20.0.0 --bin ng -- new app\n  nodget exec vite --preview\n\n`nodget run npm:NAME` is the newer way. It remembers what you approved and starts faster."
     )]
     Exec(ExecCommand),
 
     /// Find tools by what they do, by name or by author.
     #[command(
-        after_help = "Examples:\n  gitx search \"pdf to markdown\"\n  gitx search formatter --interactive\n  gitx search formatter --source npm,github --details 1\n  gitx search formatter --device\n  gitx search formatter --catalog company-tools\n  gitx search formatter --offline --source installed,cache\n\nSearch never runs anything."
+        after_help = "Examples:\n  nodget search \"pdf to markdown\"\n  nodget search formatter --interactive\n  nodget search formatter --source npm,github --details 1\n  nodget search formatter --device\n  nodget search formatter --catalog company-tools\n  nodget search formatter --offline --source installed,cache\n\nSearch never runs anything."
     )]
     Search(SearchCommand),
 
-    /// Manage the GitX local cache.
+    /// Manage the Nodget local cache.
     Cache(CacheCommand),
 
-    /// Serve GitX to an agent over MCP, on standard input and output.
+    /// Serve Nodget to an agent over MCP, on standard input and output.
     #[command(
-        after_help = "Add it to an agent:\n  claude mcp add gitx -- gitx mcp\n  codex mcp add gitx -- gitx mcp\n\nIt offers the same commands with the same answers. It cannot approve anything."
+        after_help = "Add it to an agent:\n  claude mcp add nodget -- nodget mcp\n  codex mcp add nodget -- nodget mcp\n\nIt offers the same commands with the same answers. It cannot approve anything."
     )]
     Mcp,
 
@@ -102,7 +102,7 @@ enum Command {
         no_browser: bool,
     },
 
-    /// Check the local runtimes GitX can use.
+    /// Check the local runtimes Nodget can use.
     Doctor {
         /// Time npm, Bun and pnpm on made-up packages, then use the fastest.
         #[arg(long)]
@@ -111,7 +111,7 @@ enum Command {
 
     /// Generate a shell completion script to standard output.
     #[command(
-        after_help = "Examples:\n  gitx completion bash > ~/.local/share/bash-completion/completions/gitx\n  gitx completion zsh > ~/.zfunc/_gitx"
+        after_help = "Examples:\n  nodget completion bash > ~/.local/share/bash-completion/completions/nodget\n  nodget completion zsh > ~/.zfunc/_nodget"
     )]
     Completion(CompletionCommand),
 }
@@ -214,8 +214,8 @@ fn usage_error(error: &clap::Error) -> ! {
         error.exit();
     }
     let document = serde_json::json!({
-        "schema": "gitx.error/1",
-        "ended_by": "gitx",
+        "schema": "nodget.error/1",
+        "ended_by": "nodget",
         "code": 2,
         "reason": "usage",
         "message": error.to_string().trim(),
@@ -236,7 +236,7 @@ fn execute(cli: Cli) -> Result<Option<String>> {
         Command::Exec(command) => command.execute().map(|()| None),
         Command::Search(command) => command.execute().map(Some),
         Command::Cache(command) => {
-            report::step("Reading GitX cache");
+            report::step("Reading Nodget cache");
             match command.command {
                 CacheSubcommand::Prune { dry_run } => tool::prune(dry_run),
                 other => run_cache(other).and_then(contract::say),
@@ -253,7 +253,7 @@ fn execute(cli: Cli) -> Result<Option<String>> {
                 .map(|tool| serde_json::json!({"name": tool.name, "version": tool.version}))
                 .collect();
             contract::answer(
-                &serde_json::json!({"schema": "gitx.doctor/1", "programs": found}),
+                &serde_json::json!({"schema": "nodget.doctor/1", "programs": found}),
                 toolchain::render_doctor,
             )
             .map(Some)
@@ -261,7 +261,7 @@ fn execute(cli: Cli) -> Result<Option<String>> {
         Command::Completion(command) => {
             let mut cli = Cli::command();
             let mut script = Vec::new();
-            generate(command.shell, &mut cli, "gitx", &mut script);
+            generate(command.shell, &mut cli, "nodget", &mut script);
             Ok(Some(
                 String::from_utf8_lossy(&script).trim_end().to_string(),
             ))
@@ -278,7 +278,7 @@ fn run_cache(command: CacheSubcommand) -> Result<String> {
         CacheSubcommand::Import { package, from } => {
             let inspection = npm::inspect_package_spec(&package)?;
             let integrity = inspection.integrity.ok_or_else(|| {
-                GitxError::Message(format!(
+                NodgetError::Message(format!(
                     "package {}@{} does not expose an npm integrity hash",
                     inspection.package, inspection.version
                 ))

@@ -146,7 +146,7 @@ impl Go<'_> {
         }
         args.push(&query);
         let answer = self.run(&args)?;
-        serde_json::from_str(&answer).map_err(|source| crate::error::GitxError::Json {
+        serde_json::from_str(&answer).map_err(|source| crate::error::NodgetError::Json {
             context: "reading Go's answer".to_string(),
             source,
         })
@@ -182,7 +182,7 @@ impl Go<'_> {
             format!("Go knows no program at {package}"),
         )
         .next(format!(
-            "gitx search {} --source go",
+            "nodget search {} --source go",
             package.rsplit('/').next().unwrap_or(package)
         ))
         .into())
@@ -253,7 +253,7 @@ fn choose(
             newest.version
         ),
     )
-    .next(format!("gitx plan run {}@{}", tool.id(), newest.version))
+    .next(format!("nodget plan run {}@{}", tool.id(), newest.version))
     .into())
 }
 
@@ -291,7 +291,7 @@ fn zip(downloads: &Path, package: &PackagePin) -> PathBuf {
         .join(format!("{}.zip", escaped(&package.version)))
 }
 
-/// Everything Go keeps for GitX, and whether these tools need it to be built
+/// Everything Go keeps for Nodget, and whether these tools need it to be built
 /// again without a network.
 pub fn stored(paths: &CachePaths, tools: &[&Contents]) -> Result<Vec<(PathBuf, bool)>> {
     let root = paths.root().join("go");
@@ -345,7 +345,7 @@ pub fn resolve(tool: &ToolRef, options: &Options, cache: &FileCache) -> Result<R
     };
     let read = |name: &str| fs::read_to_string(work.path().join(name)).unwrap_or_default();
     report::step("Asking Go for the full package list");
-    write(MOD, "module gitx.invalid/tool\n")?;
+    write(MOD, "module nodget.invalid/tool\n")?;
     let mut notices = Vec::new();
     let module = choose(&go, tool, options, &mut notices)?;
     go.run(&["get", &format!("{}@{}", tool.name, module.version)])?;

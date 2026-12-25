@@ -1,4 +1,4 @@
-//! Tools described by a `gitx.toml` in a Git repository, fixed to a commit.
+//! Tools described by a `nodget.toml` in a Git repository, fixed to a commit.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -39,7 +39,9 @@ pub fn resolve(tool: &ToolRef, options: &Options, cache: &FileCache) -> Result<R
         let stop = |more: &str| {
             Stop::new(
                 StopCode::NotFound,
-                format!("{id} has no {MANIFEST_FILE}, so GitX does not know how to start it{more}"),
+                format!(
+                    "{id} has no {MANIFEST_FILE}, so Nodget does not know how to start it{more}"
+                ),
             )
         };
         return Err(match npm_name(&checkout.dir) {
@@ -48,10 +50,10 @@ pub fn resolve(tool: &ToolRef, options: &Options, cache: &FileCache) -> Result<R
                 terminal_safe(&name)
             ))
             .next(format!(
-                "gitx inspect {}",
+                "nodget inspect {}",
                 shell_quote(&format!("npm:{name}"))
             )),
-            None => stop("").next(format!("gitx search {}", shell_quote(&tool.name))),
+            None => stop("").next(format!("nodget search {}", shell_quote(&tool.name))),
         }
         .into());
     }
@@ -157,7 +159,7 @@ pub fn prepare(resolved: &Resolved, cache: &FileCache, root: &Path) -> Result<Pr
                 contents.tool
             ),
         )
-        .next("gitx cache clear")
+        .next("nodget cache clear")
         .into());
     }
     let manifest = Manifest::from_path(root.join(MANIFEST_FILE))?;
@@ -182,8 +184,8 @@ pub fn prepare(resolved: &Resolved, cache: &FileCache, root: &Path) -> Result<Pr
     let mut args = Vec::new();
     if manifest.runtime == "bun" {
         // otherwise bun runs preloads and .env from the caller's folder
-        fs::write(root.join(".gitx-bunfig.toml"), "").map_err(home::io(root, "writing in"))?;
-        args.push("--config={}/.gitx-bunfig.toml".to_string());
+        fs::write(root.join(".nodget-bunfig.toml"), "").map_err(home::io(root, "writing in"))?;
+        args.push("--config={}/.nodget-bunfig.toml".to_string());
         args.push("--no-env-file".to_string());
     }
     args.push(inside);
@@ -223,7 +225,7 @@ fn runtime_program(runtime: &str) -> Result<String> {
         other => {
             return Err(Stop::new(
                 StopCode::CannotRunHere,
-                format!("this GitX cannot start `{other}` tools"),
+                format!("this Nodget cannot start `{other}` tools"),
             )
             .into());
         }

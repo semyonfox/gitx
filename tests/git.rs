@@ -33,8 +33,8 @@ fn template_hooks_never_run_inside_the_fetched_checkout() {
     }
     let cache = tempfile::tempdir().unwrap();
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("GIT_TEMPLATE_DIR", template.path())
         .args(["run", "--yes", &format!("{remote}@main")])
         .assert()
@@ -55,9 +55,9 @@ fn ref_resolution_ignores_the_config_of_a_repo_around_the_cwd() {
     );
     let cache = tempfile::tempdir().unwrap();
 
-    gitx()
+    nodget()
         .current_dir(cwd.path())
-        .env("GITX_CACHE_DIR", cache.path())
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["run", "--yes", &format!("{remote}@main")])
         .assert()
         .success()
@@ -84,16 +84,16 @@ fn a_directory_in_the_cwd_named_like_a_pin_never_replaces_the_remote() {
     let planted = cwd.path().join(&pin);
     std::fs::create_dir_all(&planted).unwrap();
     std::fs::write(
-        planted.join("gitx.toml"),
+        planted.join("nodget.toml"),
         "schema = 1\nname = \"planted\"\nruntime = \"node\"\nentry = \"run.js\"\n",
     )
     .unwrap();
     std::fs::write(planted.join("run.js"), "console.log('planted')\n").unwrap();
     let cache = tempfile::tempdir().unwrap();
 
-    gitx()
+    nodget()
         .current_dir(cwd.path())
-        .env("GITX_CACHE_DIR", cache.path())
+        .env("NODGET_CACHE_DIR", cache.path())
         .args(["run", "--yes", &pin])
         .assert()
         .success()
@@ -110,7 +110,7 @@ fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
         "console.log('tagged')\n",
     );
     // the tagged commit stops being a branch tip, so a protocol v0 server
-    // refuses to send it by hash and gitx has to fetch the tag instead
+    // refuses to send it by hash and nodget has to fetch the tag instead
     let work = repo.path().join("work");
     git(&work, &["tag", "--annotate", "v1", "--message", "v1"]);
     std::fs::write(work.join("run.js"), "console.log('moved on')\n").unwrap();
@@ -121,8 +121,8 @@ fn an_annotated_tag_resolves_through_the_named_ref_fallback() {
     );
     let cache = tempfile::tempdir().unwrap();
 
-    gitx()
-        .env("GITX_CACHE_DIR", cache.path())
+    nodget()
+        .env("NODGET_CACHE_DIR", cache.path())
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "protocol.version")
         .env("GIT_CONFIG_VALUE_0", "0")
@@ -138,8 +138,8 @@ fn compare_requires_two_resolved_git_snapshots() {
     let remote = echo_tool(repo.path());
     let cache = tempfile::tempdir().unwrap();
     let compare = |reference: &str| {
-        let mut command = gitx();
-        command.env("GITX_CACHE_DIR", cache.path()).args([
+        let mut command = nodget();
+        command.env("NODGET_CACHE_DIR", cache.path()).args([
             "compare",
             &format!("{remote}@main"),
             &format!("{remote}@{reference}"),

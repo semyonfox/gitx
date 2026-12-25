@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report, time, toolchain,
 };
 
@@ -71,8 +71,8 @@ impl Version {
 }
 
 fn ask(name: &str) -> Result<Answer> {
-    let base =
-        std::env::var("GITX_CRATES_API").unwrap_or_else(|_| "https://crates.io/api/v1".to_string());
+    let base = std::env::var("NODGET_CRATES_API")
+        .unwrap_or_else(|_| "https://crates.io/api/v1".to_string());
     let answer = http::client()?
         .get(format!("{base}/crates/{name}"))
         .send()
@@ -87,7 +87,7 @@ fn ask(name: &str) -> Result<Answer> {
             StopCode::NotFound,
             format!("crates.io has no crate called `{name}`"),
         )
-        .next(format!("gitx search {name}"))
+        .next(format!("nodget search {name}"))
         .into());
     }
     answer
@@ -185,7 +185,7 @@ fn choose<'a>(
                     newest.num
                 ),
             )
-            .next(format!("gitx plan run {}@{}", tool.id(), newest.num))
+            .next(format!("nodget plan run {}@{}", tool.id(), newest.num))
         })?;
     if found.num != newest.num {
         notices.push(Notice::new(
@@ -200,7 +200,7 @@ fn choose<'a>(
     Ok(found)
 }
 
-fn missing() -> GitxError {
+fn missing() -> NodgetError {
     Stop::new(
         StopCode::CannotRunHere,
         "this crate has to be built here, and `cargo` is not on PATH",
@@ -273,7 +273,7 @@ fn run(mut command: Command) -> Result<()> {
 
 /// Every crate has one address, so an old plan needs none of its own.
 fn addresses(files: &[FilePin]) -> BTreeMap<String, String> {
-    let base = std::env::var("GITX_CRATES_FILES")
+    let base = std::env::var("NODGET_CRATES_FILES")
         .unwrap_or_else(|_| "https://static.crates.io/crates".to_string());
     files
         .iter()
@@ -335,7 +335,7 @@ fn locked(lock: &str) -> Result<Vec<(PackagePin, String)>> {
         checksum: Option<String>,
     }
     let lock: Lock = toml::from_str(lock).map_err(|error| {
-        GitxError::Message(format!("reading its package list: {}", error.message()))
+        NodgetError::Message(format!("reading its package list: {}", error.message()))
     })?;
     lock.package
         .into_iter()
@@ -526,9 +526,9 @@ pub fn prepare(
             "--path",
             ".",
         ])
-        .args(["--config", "source.crates-io.replace-with='gitx'"])
+        .args(["--config", "source.crates-io.replace-with='nodget'"])
         .arg("--config")
-        .arg(format!("source.gitx.directory={crates}"))
+        .arg(format!("source.nodget.directory={crates}"))
         .arg("--root")
         .arg(root)
         .arg("--target-dir")

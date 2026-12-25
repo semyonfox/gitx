@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 use super::{
@@ -96,7 +96,7 @@ pub struct Verdict {
 }
 
 pub fn user_path() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("GITX_RULES") {
+    if let Some(path) = env::var_os("NODGET_RULES") {
         return Ok(PathBuf::from(path));
     }
     Ok(crate::catalog_config::config_path()?.with_file_name("rules.toml"))
@@ -110,7 +110,7 @@ pub fn read_file(path: &Path) -> Result<Option<RuleFile>> {
     };
     // a rule file that cannot be read must stop everything, never fall open
     let mut file: RuleFile = toml::from_str(&text).map_err(|error| {
-        GitxError::from(Stop::new(
+        NodgetError::from(Stop::new(
             StopCode::Refused,
             format!(
                 "the rules in {}{} could not be read, so nothing is allowed: {}",
@@ -126,7 +126,7 @@ pub fn read_file(path: &Path) -> Result<Option<RuleFile>> {
     // one that can never match anything would refuse nothing
     for tool in file.rules.iter_mut().flat_map(|rule| &mut rule.tools) {
         *tool = spec::pattern(tool).map_err(|error| {
-            GitxError::from(Stop::new(
+            NodgetError::from(Stop::new(
                 StopCode::Refused,
                 format!(
                     "a rule in {} cannot match, so nothing is allowed: {}",
@@ -145,7 +145,7 @@ pub fn read_file(path: &Path) -> Result<Option<RuleFile>> {
 
 pub fn write_user(file: &RuleFile) -> Result<()> {
     let body = toml::to_string_pretty(file)
-        .map_err(|error| GitxError::Message(format!("could not write rules: {error}")))?;
+        .map_err(|error| NodgetError::Message(format!("could not write rules: {error}")))?;
     home::write_atomic(&user_path()?, body.as_bytes(), false)
 }
 
@@ -154,7 +154,7 @@ fn project_file() -> Result<Option<(PathBuf, RuleFile)>> {
         return Ok(None);
     };
     for dir in cwd.ancestors() {
-        let path = dir.join(".gitx").join("rules.toml");
+        let path = dir.join(".nodget").join("rules.toml");
         if let Some(file) = read_file(&path)? {
             return Ok(Some((path, file)));
         }
@@ -367,7 +367,7 @@ impl Rules {
                 ),
             )
             .next(format!(
-                "gitx source bind {} {wanted}",
+                "nodget source bind {} {wanted}",
                 crate::display::shell_quote(&pattern)
             ))
             .into());
@@ -376,12 +376,12 @@ impl Rules {
             return Ok(None);
         };
         let config = self.user.sources.get(&name).cloned().ok_or_else(|| {
-            GitxError::from(
+            NodgetError::from(
                 Stop::new(
                     StopCode::NotFound,
                     format!("`{id}` is bound to `{name}`, which has no address"),
                 )
-                .next(format!("gitx source add {name} <url>")),
+                .next(format!("nodget source add {name} <url>")),
             )
         })?;
         Ok(Some((name, config)))

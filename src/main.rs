@@ -1,5 +1,5 @@
 fn main() {
-    if let Err(error) = gitx::cli::run() {
-        std::process::exit(gitx::report_error(&error));
+    if let Err(error) = nodget::cli::run() {
+        std::process::exit(nodget::report_error(&error));
     }
 }

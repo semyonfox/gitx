@@ -73,7 +73,7 @@ pub fn login(source: &SourceConfig) -> Result<Option<Login>> {
 
 pub fn registry(source: &SourceConfig) -> Result<Registry> {
     let url = crate::catalog_providers::validate_registry_url(&source.url)?;
-    // `gitx login` already said who you are there
+    // `nodget login` already said who you are there
     let home = Home::open()?;
     if source.token_env.is_none() && Logins::load(&home)?.registries.contains_key(&url) {
         return logins::registry(&home, &url);

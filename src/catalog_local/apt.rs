@@ -6,7 +6,7 @@ use super::{literal_regex_pattern, run_command};
 use crate::{
     catalog::{CatalogAction, CatalogCandidate, Compatibility, HostPlatform},
     display::shell_quote,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     search, toolchain,
 };
 
@@ -15,12 +15,12 @@ pub(super) fn apt_cache_candidates(
     query: &str,
 ) -> Result<Vec<CatalogCandidate>> {
     if host.os != "linux" {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "the apt source is available only on Linux hosts".to_string(),
         ));
     }
     if !toolchain::exists_on_path("apt-cache") {
-        return Err(GitxError::MissingToolchain("apt-cache".to_string()));
+        return Err(NodgetError::MissingToolchain("apt-cache".to_string()));
     }
 
     // one word is most likely a name, several describe what it should do

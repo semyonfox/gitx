@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::error::{GitxError, Result};
+use crate::error::{NodgetError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,12 +55,12 @@ impl StopCode {
             Self::Changed => "something changed since the plan",
             Self::SourceUnreachable => "the source could not be reached",
             Self::HashMismatch => "a file does not match its hash",
-            Self::Busy => "another GitX is changing the same tool",
+            Self::Busy => "another Nodget is changing the same tool",
         }
     }
 }
 
-/// A stop GitX chose, as opposed to a tool that failed.
+/// A stop Nodget chose, as opposed to a tool that failed.
 #[derive(Debug, Clone)]
 pub struct Stop {
     pub code: StopCode,
@@ -93,7 +93,7 @@ impl Stop {
     }
 }
 
-impl From<Stop> for GitxError {
+impl From<Stop> for NodgetError {
     fn from(stop: Stop) -> Self {
         Self::Stop(Box::new(stop))
     }
@@ -116,7 +116,7 @@ pub fn json_mode() -> bool {
 /// The same answer for a program or a person.
 pub fn answer(document: &impl Serialize, text: impl FnOnce() -> String) -> Result<String> {
     if json_mode() {
-        serde_json::to_string_pretty(document).map_err(|source| GitxError::Json {
+        serde_json::to_string_pretty(document).map_err(|source| NodgetError::Json {
             context: "encoding the answer".to_string(),
             source,
         })
@@ -128,23 +128,23 @@ pub fn answer(document: &impl Serialize, text: impl FnOnce() -> String) -> Resul
 /// For commands whose whole answer is a sentence or two.
 pub fn say(text: String) -> Result<String> {
     answer(
-        &json!({"schema": "gitx.message/1", "message": text}),
+        &json!({"schema": "nodget.message/1", "message": text}),
         || text.clone(),
     )
 }
 
-pub fn exit_code(error: &GitxError) -> i32 {
+pub fn exit_code(error: &NodgetError) -> i32 {
     match error {
-        GitxError::ToolExit { code, .. } => *code,
+        NodgetError::ToolExit { code, .. } => *code,
         other => stop_code(other).map_or(1, StopCode::exit_code),
     }
 }
 
-pub fn stop_code(error: &GitxError) -> Option<StopCode> {
+pub fn stop_code(error: &NodgetError) -> Option<StopCode> {
     match error {
-        GitxError::Stop(stop) => Some(stop.code),
-        GitxError::MissingToolchain(_) => Some(StopCode::CannotRunHere),
-        GitxError::Http { source, .. } => match source.status() {
+        NodgetError::Stop(stop) => Some(stop.code),
+        NodgetError::MissingToolchain(_) => Some(StopCode::CannotRunHere),
+        NodgetError::Http { source, .. } => match source.status() {
             Some(status) if status == reqwest::StatusCode::NOT_FOUND => Some(StopCode::NotFound),
             _ => Some(StopCode::SourceUnreachable),
         },
@@ -152,16 +152,16 @@ pub fn stop_code(error: &GitxError) -> Option<StopCode> {
     }
 }
 
-pub fn error_document(error: &GitxError) -> Value {
+pub fn error_document(error: &NodgetError) -> Value {
     let code = stop_code(error);
     let mut document = json!({
-        "schema": "gitx.error/1",
-        "ended_by": if matches!(error, GitxError::ToolExit { .. }) { "tool" } else { "gitx" },
+        "schema": "nodget.error/1",
+        "ended_by": if matches!(error, NodgetError::ToolExit { .. }) { "tool" } else { "nodget" },
         "code": exit_code(error),
         "reason": code.map_or(json!("error"), |code| json!(code)),
         "message": crate::render_error(error),
     });
-    if let GitxError::Stop(stop) = error
+    if let NodgetError::Stop(stop) = error
         && let Some(fields) = document.as_object_mut()
     {
         if !stop.next.is_empty() {
@@ -174,9 +174,9 @@ pub fn error_document(error: &GitxError) -> Value {
     document
 }
 
-/// Say why GitX or the tool stopped, and return the process exit code.
-pub fn report_error(error: &GitxError) -> i32 {
-    let is_tool = matches!(error, GitxError::ToolExit { .. });
+/// Say why Nodget or the tool stopped, and return the process exit code.
+pub fn report_error(error: &NodgetError) -> i32 {
+    let is_tool = matches!(error, NodgetError::ToolExit { .. });
     // the tool owns standard output, so its failure only goes to `--report`
     if json_mode() && !is_tool {
         let _ = crate::display::write_stdout(&format!("{:#}\n", error_document(error)));
@@ -184,7 +184,7 @@ pub fn report_error(error: &GitxError) -> i32 {
         return exit_code(error);
     } else {
         eprintln!("error: {}", crate::render_error(error));
-        if let GitxError::Stop(stop) = error {
+        if let NodgetError::Stop(stop) = error {
             for (index, next) in stop.next.iter().enumerate() {
                 let label = if index == 0 { "Next:" } else { "  or:" };
                 eprintln!("{label} {}", crate::display::terminal_safe(next));

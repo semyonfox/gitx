@@ -73,7 +73,7 @@ fn sweeps_only_work_whose_owner_exited_and_old_stale_snapshots() {
     let keep = [
         // a live fetch whose directory mtime never moved
         format!(".fetch-{}-live", std::process::id()),
-        // an older gitx's work dir with no owner in its name
+        // an older nodget's work dir with no owner in its name
         ".fetch-oldfmt".to_string(),
         // moved aside just now, though the rename kept an old mtime
         format!(".stale-{commit}-1-{now}"),
@@ -232,7 +232,7 @@ impl GitFixture {
             &["init", "--quiet", "--initial-branch=main", path(&work)],
         );
         fs::write(
-            work.join("gitx.toml"),
+            work.join("nodget.toml"),
             "schema = 1\nname = \"fixture\"\nruntime = \"node\"\nentry = \"index.js\"\n",
         )
         .unwrap();
@@ -242,9 +242,9 @@ impl GitFixture {
             &work,
             &[
                 "-c",
-                "user.name=GitX Tests",
+                "user.name=Nodget Tests",
                 "-c",
-                "user.email=gitx@example.invalid",
+                "user.email=nodget@example.invalid",
                 "commit",
                 "--quiet",
                 "-m",
@@ -274,9 +274,9 @@ impl GitFixture {
             &self.work,
             &[
                 "-c",
-                "user.name=GitX Tests",
+                "user.name=Nodget Tests",
                 "-c",
-                "user.email=gitx@example.invalid",
+                "user.email=nodget@example.invalid",
                 "commit",
                 "--quiet",
                 "-m",

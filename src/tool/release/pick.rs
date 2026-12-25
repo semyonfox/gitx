@@ -137,7 +137,7 @@ pub(super) fn pick(assets: &[Asset], tool: &ToolRef) -> Result<Asset> {
             StopCode::NotFound,
             format!("{tool} is a release with no files to download"),
         )
-        .next(format!("gitx run {}", tool.id()))
+        .next(format!("nodget run {}", tool.id()))
         .into());
     }
     let short = tool
@@ -181,7 +181,7 @@ pub(super) fn pick(assets: &[Asset], tool: &ToolRef) -> Result<Asset> {
                     .collect::<Vec<_>>(),
             )
             .next(format!(
-                "gitx search {}",
+                "nodget search {}",
                 crate::display::shell_quote(&short)
             ))
             .into()

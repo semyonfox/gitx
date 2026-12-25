@@ -1,4 +1,4 @@
-// tells GitX the page is still open, so it can stop once it is not
+// tells Nodget the page is still open, so it can stop once it is not
 const alive = () => fetch("alive", { method: "POST" }).catch(() => {});
 alive();
 setInterval(alive, 20000);

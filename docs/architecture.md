@@ -1,6 +1,6 @@
 # Architecture
 
-GitX is one Rust program. It is the command line tool, the MCP server and
+Nodget is one Rust program. It is the command line tool, the MCP server and
 the local page.
 
 ## From a name to a running tool
@@ -31,7 +31,7 @@ the sandbox. `apply` works out the number again and stops when it differs.
 **Files** are kept once by hash in the cache (`src/tool/files.rs`). A tool
 folder is built beside its final place, checked, made read-only and moved in,
 so a power cut leaves either all of it or nothing. A lock per tool keeps two
-GitX processes out of each other's way, and a running tool holds one so that
+Nodget processes out of each other's way, and a running tool holds one so that
 cleaning up cannot remove it.
 
 ## Each source
@@ -44,19 +44,19 @@ cleaning up cannot remove it.
 | Go | The Go proxy | Go's public checksum log | `go build` with `-mod=readonly` |
 | Git | `git ls-remote` | The commit | A checkout, filters and hooks off |
 | GitHub release | The release's list of files | GitHub's hash. Older files have none, so the first copy is fixed | Unpacking, links outside refused |
-| GitX registry | npm's own protocol | The registry's Ed25519 signature | As npm |
+| Nodget registry | npm's own protocol | The registry's Ed25519 signature | As npm |
 
 npm tools can be laid out by three engines. They give the same files, and
-`gitx doctor --time-engines` measures which is fastest here. npm resolves for
+`nodget doctor --time-engines` measures which is fastest here. npm resolves for
 all of them, so the choice cannot change what runs.
 
 When npm does not answer, a shared cache may stand in for it. Every file then
-needs npm's own signature, checked against keys that ship with GitX.
+needs npm's own signature, checked against keys that ship with Nodget.
 
 ## Search
 
 `src/find` keeps an SQLite index with three layers: a list that ships with
-GitX, a list from a registry or Homebrew that is refreshed in the background
+Nodget, a list from a registry or Homebrew that is refreshed in the background
 once a day, and what live searches found. `question.rs` decides whether the
 words are a name, an author or a need. `rank.rs` scores how well the words fit,
 then prefers short, runnable and widely used tools. `known.rs` compares a name
@@ -85,6 +85,6 @@ one-time key from the link.
 - Files are checked when a folder is built, not on every start. The folders are
   read-only, but another program with your account can change that.
 - npm, Bun, pnpm, uv, Cargo, Go and Git are trusted to do their part.
-- A `gitx.toml` in a repository names the entry point and what the tool says it
+- A `nodget.toml` in a repository names the entry point and what the tool says it
   needs. Those permissions are shown, not enforced. See the
-  [example](../examples/gitx.toml).
+  [example](../examples/nodget.toml).

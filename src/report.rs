@@ -71,7 +71,7 @@ pub(crate) fn activity(label: impl AsRef<str>) -> Progress {
     Progress::start(label.as_ref(), None)
 }
 
-/// Render byte progress for a transfer GitX owns. Delegated package managers
+/// Render byte progress for a transfer Nodget owns. Delegated package managers
 /// retain control of their own download UI.
 pub(crate) fn transfer(label: impl AsRef<str>, total: Option<u64>) -> Progress {
     Progress::start(label.as_ref(), total)

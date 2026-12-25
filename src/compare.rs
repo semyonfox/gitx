@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::{
     cache::CachePaths,
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     git, inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
     npm::{self, PackageReview},
@@ -71,7 +71,7 @@ pub(crate) fn compare(before: &str, after: &str, json: bool) -> Result<String> {
         },
     };
     if json {
-        return serde_json::to_string_pretty(&comparison).map_err(|source| GitxError::Json {
+        return serde_json::to_string_pretty(&comparison).map_err(|source| NodgetError::Json {
             context: "encoding tool comparison".to_string(),
             source,
         });
@@ -99,7 +99,7 @@ fn snapshot(paths: &CachePaths, source: &Source) -> Result<Snapshot> {
                 warnings,
             }
         }
-        Source::Local { .. } => return Err(GitxError::Message(
+        Source::Local { .. } => return Err(NodgetError::Message(
             "compare needs a Git or npm source with a resolved identity, use inspect for a local directory".to_string(),
         )),
     };

@@ -1,4 +1,4 @@
-//! `gitx.tools.json`, a list beside a skill (or anything else) that fixes the
+//! `nodget.tools.json`, a list beside a skill (or anything else) that fixes the
 //! tools it calls. Another computer gets the same files or an error.
 
 use std::{
@@ -22,12 +22,12 @@ use super::{
 use crate::{
     contract::{Stop, StopCode, answer},
     display::{shell_quote, terminal_safe},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     time,
 };
 
-const FILE: &str = "gitx.tools.json";
-const SCHEMA: &str = "gitx.tools/1";
+const FILE: &str = "nodget.tools.json";
+const SCHEMA: &str = "nodget.tools/1";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,8 +65,8 @@ fn read(path: &Path) -> Result<Option<List>> {
     if let Some(list) = &list
         && list.schema != SCHEMA
     {
-        return Err(GitxError::Message(format!(
-            "{} is a {} list, and this GitX reads {SCHEMA}",
+        return Err(NodgetError::Message(format!(
+            "{} is a {} list, and this Nodget reads {SCHEMA}",
             path.display(),
             terminal_safe(&list.schema)
         )));
@@ -74,9 +74,9 @@ fn read(path: &Path) -> Result<Option<List>> {
     Ok(list)
 }
 
-/// It is shared, so unlike GitX's own files everyone may read it.
+/// It is shared, so unlike Nodget's own files everyone may read it.
 fn write(path: &Path, list: &List) -> Result<()> {
-    let mut body = serde_json::to_string_pretty(list).map_err(|source| GitxError::Json {
+    let mut body = serde_json::to_string_pretty(list).map_err(|source| NodgetError::Json {
         context: "writing the list".to_string(),
         source,
     })?;
@@ -175,10 +175,10 @@ pub fn add(folder: &Path, tools: &[String], allow_scripts: bool, yes: bool) -> R
     }
     all_approved(waiting)?;
     answer(
-        &json!({"schema": "gitx.prepared/1", "list": path, "added": added}),
+        &json!({"schema": "nodget.prepared/1", "list": path, "added": added}),
         || {
             format!(
-                "Put {} on {}\nOn another computer: gitx prepare {}",
+                "Put {} on {}\nOn another computer: nodget prepare {}",
                 added.join(", "),
                 path.display(),
                 shell_quote(&folder.display().to_string())
@@ -196,7 +196,7 @@ pub fn prepare(folder: &Path, yes: bool) -> Result<String> {
             format!("there is no {FILE} in {}", folder.display()),
         )
         .next(format!(
-            "gitx prepare {} --add npm:prettier",
+            "nodget prepare {} --add npm:prettier",
             shell_quote(&folder.display().to_string())
         ))
     })?;
@@ -212,7 +212,7 @@ pub fn prepare(folder: &Path, yes: bool) -> Result<String> {
         .map(|pinned| json!({"tool": pinned.tool, "run": run_line(pinned)}))
         .collect();
     answer(
-        &json!({"schema": "gitx.prepared/1", "list": path, "tools": ready}),
+        &json!({"schema": "nodget.prepared/1", "list": path, "tools": ready}),
         || {
             let lines = list
                 .tools
@@ -227,7 +227,7 @@ pub fn prepare(folder: &Path, yes: bool) -> Result<String> {
 /// asked for all of them in one go. True when it waits.
 fn later(result: Result<()>, waiting: &mut Vec<Stop>) -> Result<bool> {
     match result {
-        Err(GitxError::Stop(stop))
+        Err(NodgetError::Stop(stop))
             if stop.code == StopCode::NeedsApproval && !super::ask::at_terminal() =>
         {
             waiting.push(*stop);
@@ -238,7 +238,7 @@ fn later(result: Result<()>, waiting: &mut Vec<Stop>) -> Result<bool> {
 }
 
 fn all_approved(mut waiting: Vec<Stop>) -> Result<()> {
-    let again = "# then run this `gitx prepare` command again";
+    let again = "# then run this `nodget prepare` command again";
     if waiting.len() < 2 {
         return waiting
             .pop()
@@ -248,7 +248,7 @@ fn all_approved(mut waiting: Vec<Stop>) -> Result<()> {
         .iter()
         .filter_map(|stop| stop.detail.get("plan")?.as_str())
         .collect();
-    let approve = format!("gitx approve {}", ids.join(" "));
+    let approve = format!("nodget approve {}", ids.join(" "));
     let message = format!(
         "{} tools need a person's approval. None of them ran",
         waiting.len()
@@ -263,7 +263,7 @@ fn all_approved(mut waiting: Vec<Stop>) -> Result<()> {
 
 fn run_line(pinned: &Pinned) -> String {
     format!(
-        "gitx run {} --command {}",
+        "nodget run {} --command {}",
         shell_quote(&pinned.tool),
         shell_quote(&pinned.command)
     )
@@ -335,7 +335,7 @@ fn prepare_one(
 /// Choose what it depends on as it was chosen when the list was made.
 fn as_listed(session: &Session, pinned: &Pinned) -> Result<Options> {
     let until = time::parse_rfc3339(&pinned.until).ok_or_else(|| {
-        GitxError::Message(format!("`{}` is not a date", terminal_safe(&pinned.until)))
+        NodgetError::Message(format!("`{}` is not a date", terminal_safe(&pinned.until)))
     })?;
     Ok(Options {
         command: Some(pinned.command.clone()),

@@ -43,7 +43,7 @@ fn shared(cell: &'static OnceLock<Client>, request_timeout: Duration) -> Result<
 
 fn build_client(request_timeout: Duration) -> Result<Client> {
     Client::builder()
-        .user_agent(format!("gitx/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("nodget/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(request_timeout)
         .build()
@@ -52,7 +52,7 @@ fn build_client(request_timeout: Duration) -> Result<Client> {
         .map_err(|_| {
             Stop::new(
                 StopCode::CannotRunHere,
-                "this computer has no trusted certificates, so GitX cannot connect to anything safely",
+                "this computer has no trusted certificates, so Nodget cannot connect to anything safely",
             )
             .next("# install the ca-certificates package, such as: apt-get install ca-certificates")
             .into()

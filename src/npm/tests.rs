@@ -1,8 +1,9 @@
 use std::{collections::HashMap, fs};
 
+use super::platform::package_compatibility;
 use super::policy::lifecycle_scripts;
 use super::registry::{BinField, PackageDist, PackageVersion};
-use super::resolve::{looks_like_exact_version, package_compatibility};
+use super::resolve::looks_like_exact_version;
 use super::version_cache::{PackageVersionCache, read_version_cache, write_version_cache};
 use super::{PackageSpec, parse_package_spec, validate_command_name};
 use crate::{

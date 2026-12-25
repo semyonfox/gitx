@@ -1,4 +1,4 @@
-//! `gitx update`: find the newer one, compare, then switch the record over.
+//! `nodget update`: find the newer one, compare, then switch the record over.
 
 use serde::Serialize;
 use serde_json::json;
@@ -52,7 +52,7 @@ pub fn update(request: UpdateRequest) -> Result<String> {
     if let Some(name) = &request.name {
         let outcome = update_one(&session, name, &request)?;
         return answer(
-            &json!({"schema": "gitx.update/1", "tools": [&outcome]}),
+            &json!({"schema": "nodget.update/1", "tools": [&outcome]}),
             || outcome_text(&outcome),
         );
     }
@@ -65,7 +65,7 @@ pub fn update(request: UpdateRequest) -> Result<String> {
             Err(error) => {
                 let waits = crate::contract::stop_code(&error) == Some(StopCode::NeedsApproval);
                 let (plan, next) = match &error {
-                    crate::error::GitxError::Stop(stop) => (
+                    crate::error::NodgetError::Stop(stop) => (
                         stop.detail
                             .get("plan")
                             .and_then(|plan| plan.as_str().map(str::to_string)),
@@ -87,7 +87,7 @@ pub fn update(request: UpdateRequest) -> Result<String> {
             }
         }
     }
-    let document = json!({"schema": "gitx.update/1", "tools": outcomes});
+    let document = json!({"schema": "nodget.update/1", "tools": outcomes});
     let text = if outcomes.is_empty() {
         "No tools installed.".to_string()
     } else {
@@ -125,11 +125,13 @@ fn outcome_text(outcome: &Outcome) -> String {
             format!("{name} {to} is the newest, and what it needs has newer versions")
         }
         "updated" if same => {
-            format!("{name} {to} has newer versions of what it needs. `gitx undo {name}` goes back")
+            format!(
+                "{name} {to} has newer versions of what it needs. `nodget undo {name}` goes back"
+            )
         }
         "current" => format!("{name} {to} is up to date"),
         "available" => format!("{name} {from} -> {to} is available"),
-        "updated" => format!("{name} {from} -> {to}. `gitx undo {name}` goes back"),
+        "updated" => format!("{name} {from} -> {to}. `nodget undo {name}` goes back"),
         _ => format!(
             "{name}: {}",
             outcome.message.as_deref().unwrap_or("was not updated")
@@ -267,11 +269,11 @@ fn is_older(new: &str, old: &str) -> bool {
 }
 
 /// Approving a plan and asking for the update again finishes it.
-fn update_help(error: crate::error::GitxError, name: &str) -> crate::error::GitxError {
+fn update_help(error: crate::error::NodgetError, name: &str) -> crate::error::NodgetError {
     match error {
-        crate::error::GitxError::Stop(stop) if stop.code == StopCode::NeedsApproval => (*stop)
+        crate::error::NodgetError::Stop(stop) if stop.code == StopCode::NeedsApproval => (*stop)
             .next(format!(
-                "gitx update {}  # after it is approved",
+                "nodget update {}  # after it is approved",
                 shell_quote(name)
             ))
             .into(),
@@ -279,7 +281,7 @@ fn update_help(error: crate::error::GitxError, name: &str) -> crate::error::Gitx
     }
 }
 
-/// Move a tool an older GitX installed over to the new layout.
+/// Move a tool an older Nodget installed over to the new layout.
 fn convert(session: &Session, name: &str, request: &UpdateRequest) -> Result<Outcome> {
     let paths = paths(&session.home);
     let old = legacy::records(&paths)?
@@ -290,7 +292,7 @@ fn convert(session: &Session, name: &str, request: &UpdateRequest) -> Result<Out
     if shim.exists() && !is_our_shim(&shim) {
         return stop(
             StopCode::Refused,
-            format!("{} was not written by GitX, so it stays", shim.display()),
+            format!("{} was not written by Nodget, so it stays", shim.display()),
         );
     }
     let source = old.source.split("#sha512-").next().unwrap_or(&old.source);

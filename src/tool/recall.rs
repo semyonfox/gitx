@@ -89,7 +89,7 @@ pub fn check(home: &Home, resolved: &Resolved) -> Result<()> {
                 StopCode::Refused,
                 format!("{what} did not start, because it was found harmful after you approved it: {why}"),
             )
-            .next(format!("gitx approvals --forget {}", contents.tool))
+            .next(format!("nodget approvals --forget {}", contents.tool))
             .into());
         }
     }
@@ -135,7 +135,7 @@ fn ask(home: &Home, resolved: &Resolved) -> Result<Standing> {
     match tool.origin {
         Origin::Npm => npm::standing(&adapter::file_cache(&rules)?, &name, version),
         Origin::Pypi => pypi::about::standing(&name, version),
-        Origin::Gitx => {
+        Origin::Nodget => {
             let registry = logins::registry(home, &logins::default_url(home)?)?;
             crate::share::standing(&registry, &name, version)
         }

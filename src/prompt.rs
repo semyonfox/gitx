@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 /// Ask whoever is at the terminal, or stop with `otherwise`.
@@ -12,7 +12,7 @@ pub fn confirm(question: &str, otherwise: Stop) -> Result<()> {
     }
 
     eprint!("{question} [y/N] ");
-    io::stderr().flush().map_err(|source| GitxError::Io {
+    io::stderr().flush().map_err(|source| NodgetError::Io {
         context: "flushing confirmation prompt".to_string(),
         source,
     })?;
@@ -20,7 +20,7 @@ pub fn confirm(question: &str, otherwise: Stop) -> Result<()> {
     let mut line = String::new();
     io::stdin()
         .read_line(&mut line)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: "reading confirmation prompt".to_string(),
             source,
         })?;

@@ -17,13 +17,13 @@ use crate::{
 pub(super) enum ToolCommand {
     /// Run a tool once, leaving nothing on your PATH.
     #[command(
-        after_help = "Examples:\n  gitx run npm:prettier -- --check README.md\n  gitx run pypi:ruff@0.14.0 -- check .\n  gitx run github:owner/repo@v1.0.0 -- --check\n  gitx run ./my-tool -- --fix\n\nThe first run asks. After that the same files start without a question or a network. Add @latest to look for a newer version. A name with no source means a tool you installed."
+        after_help = "Examples:\n  nodget run npm:prettier -- --check README.md\n  nodget run pypi:ruff@0.14.0 -- check .\n  nodget run github:owner/repo@v1.0.0 -- --check\n  nodget run ./my-tool -- --fix\n\nThe first run asks. After that the same files start without a question or a network. Add @latest to look for a newer version. A name with no source means a tool you installed."
     )]
     Run(RunArgs),
 
     /// Work out exactly what would run, without running it.
     #[command(
-        after_help = "Examples:\n  gitx plan run npm:prettier --json -- --check README.md\n  gitx plan install pypi:ruff\n\nExit code 0 means it is already allowed, 10 that a person has to approve it, 11 that a rule refuses it."
+        after_help = "Examples:\n  nodget plan run npm:prettier --json -- --check README.md\n  nodget plan install pypi:ruff\n\nExit code 0 means it is already allowed, 10 that a person has to approve it, 11 that a rule refuses it."
     )]
     Plan(PlanArgs),
 
@@ -45,13 +45,13 @@ pub(super) enum ToolCommand {
 
     /// Install a tool as a command you keep.
     #[command(
-        after_help = "Examples:\n  gitx install npm:prettier\n  gitx install pypi:ruff --as ruff\n  gitx install github:owner/repo@v1.0.0\n  gitx install brew:ripgrep\n\nHomebrew, apt, dnf, pacman and winget install for the whole computer, so GitX shows what they would do and hands over."
+        after_help = "Examples:\n  nodget install npm:prettier\n  nodget install pypi:ruff --as ruff\n  nodget install github:owner/repo@v1.0.0\n  nodget install brew:ripgrep\n\nHomebrew, apt, dnf, pacman and winget install for the whole computer, so Nodget shows what they would do and hands over."
     )]
     Install(InstallArgs),
 
     /// Move installed tools to a newer version and show what changed.
     #[command(
-        after_help = "Examples:\n  gitx update prettier\n  gitx update --all --check\n\nAsks first when there is a new publisher or install script, or a package nobody has had for three months. The old version is kept, so `gitx undo` works offline."
+        after_help = "Examples:\n  nodget update prettier\n  nodget update --all --check\n\nAsks first when there is a new publisher or install script, or a package nobody has had for three months. The old version is kept, so `nodget undo` works offline."
     )]
     Update(UpdateArgs),
 
@@ -85,7 +85,7 @@ pub(super) enum ToolCommand {
 
     /// See or change what may run without asking.
     #[command(
-        after_help = "Examples:\n  gitx rules\n  gitx rules allow \"npm:@acme/*\" --reason \"our own tools\"\n  gitx rules refuse npm:left-pad\n  gitx rules forget npm:left-pad\n  gitx rules set wait-hours 72\n\nRules cover what GitX fetches. A project's own tasks and your own folders run as they are."
+        after_help = "Examples:\n  nodget rules\n  nodget rules allow \"npm:@acme/*\" --reason \"our own tools\"\n  nodget rules refuse npm:left-pad\n  nodget rules forget npm:left-pad\n  nodget rules set wait-hours 72\n\nRules cover what Nodget fetches. A project's own tasks and your own folders run as they are."
     )]
     Rules {
         #[command(subcommand)]
@@ -94,7 +94,7 @@ pub(super) enum ToolCommand {
 
     /// Say which registry your private packages come from.
     #[command(
-        after_help = "Examples:\n  gitx source add acme https://npm.acme.example --token-env ACME_TOKEN\n  gitx source bind \"@acme/*\" acme\n  gitx source remove acme"
+        after_help = "Examples:\n  nodget source add acme https://npm.acme.example --token-env ACME_TOKEN\n  nodget source bind \"@acme/*\" acme\n  nodget source remove acme"
     )]
     Source {
         #[command(subcommand)]
@@ -103,13 +103,13 @@ pub(super) enum ToolCommand {
 
     /// Add a package to the project you are in, with the manager it already uses.
     #[command(
-        after_help = "Examples:\n  gitx add zod\n  gitx add --dev npm:vitest\n  gitx add pypi:httpx --preview\n\nNever changes the manager or converts a lockfile. The package becomes part of the project, so its manager runs it from then on."
+        after_help = "Examples:\n  nodget add zod\n  nodget add --dev npm:vitest\n  nodget add pypi:httpx --preview\n\nNever changes the manager or converts a lockfile. The package becomes part of the project, so its manager runs it from then on."
     )]
     Add(AddArgs),
 
     /// Run one of the project's own tasks, or list them.
     #[command(
-        after_help = "Examples:\n  gitx task\n  gitx task dev\n  gitx task test -- --watch\n\nReads package.json, deno.json, justfile and Makefile."
+        after_help = "Examples:\n  nodget task\n  nodget task dev\n  nodget task test -- --watch\n\nReads package.json, deno.json, justfile and Makefile."
     )]
     Task {
         /// Name of the task. Lists them all when left out.
@@ -121,7 +121,7 @@ pub(super) enum ToolCommand {
 
     /// Get every tool a skill or project lists ready to run.
     #[command(
-        after_help = "Examples:\n  gitx prepare ./my-skill --add npm:prettier --add pypi:ruff\n  gitx prepare ./my-skill\n\nThe list is gitx.tools.json. It fixes exact files, so another computer gets the same tools or an error."
+        after_help = "Examples:\n  nodget prepare ./my-skill --add npm:prettier --add pypi:ruff\n  nodget prepare ./my-skill\n\nThe list is nodget.tools.json. It fixes exact files, so another computer gets the same tools or an error."
     )]
     Prepare {
         /// Folder with the list, such as the one with SKILL.md.
@@ -138,7 +138,7 @@ pub(super) enum ToolCommand {
         yes: bool,
     },
 
-    /// List what this GitX can do on this computer, as JSON.
+    /// List what this Nodget can do on this computer, as JSON.
     Capabilities,
 
     /// What installed shortcuts call.
@@ -334,7 +334,7 @@ pub(super) enum RulesCommand {
     Refuse(RuleArgs),
     /// Take back a rule.
     Forget {
-        /// As `gitx rules` shows it.
+        /// As `nodget rules` shows it.
         #[arg(required = true)]
         tools: Vec<String>,
     },
@@ -354,7 +354,7 @@ pub(super) struct RuleArgs {
 
 #[derive(Debug, Subcommand)]
 pub(super) enum SourceCommand {
-    /// Take `gitx:` names from this GitX registry. Reading public packages needs no account.
+    /// Take `nodget:` names from this Nodget registry. Reading public packages needs no account.
     Use { url: String },
     /// Name a private registry.
     Add {
@@ -379,7 +379,7 @@ impl ToolCommand {
                 if limits.is_some() && matches!(command.action, PlanAction::Install) {
                     return crate::contract::stop(
                         StopCode::CannotRunHere,
-                        "a sandbox is for one run. Use `gitx plan run --sandbox`",
+                        "a sandbox is for one run. Use `nodget plan run --sandbox`",
                     );
                 }
                 if matches!(command.action, PlanAction::Install)
@@ -504,7 +504,7 @@ impl RunArgs {
             if limits.is_some() {
                 return crate::contract::stop(
                     StopCode::CannotRunHere,
-                    "--sandbox is for tools GitX fetched. A folder of yours runs as it is",
+                    "--sandbox is for tools Nodget fetched. A folder of yours runs as it is",
                 );
             }
             return run::run_folder(&RunRequest {

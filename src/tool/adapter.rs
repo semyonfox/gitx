@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 use super::{
@@ -29,13 +29,13 @@ pub struct Options {
 }
 
 pub fn shared_cache(rules: &Rules) -> Option<String> {
-    std::env::var("GITX_SHARED_CACHE")
+    std::env::var("NODGET_SHARED_CACHE")
         .ok()
         .filter(|url| !url.is_empty())
         .or_else(|| rules.user().shared_cache.clone())
 }
 
-pub fn unreachable(error: &GitxError) -> bool {
+pub fn unreachable(error: &NodgetError) -> bool {
     crate::contract::stop_code(error) == Some(StopCode::SourceUnreachable)
 }
 
@@ -66,10 +66,10 @@ fn from_source(tool: &ToolRef, options: &Options, rules: &Rules) -> Result<Resol
                 (direct, _) => direct,
             }
         }
-        (Origin::Npm | Origin::Gitx, Some((_, source))) => {
+        (Origin::Npm | Origin::Nodget, Some((_, source))) => {
             npm::resolve(tool, options, &cache, &super::source::registry(&source)?)
         }
-        (Origin::Gitx, None) => {
+        (Origin::Nodget, None) => {
             let home = super::home::Home::open()?;
             let url = super::logins::default_url(&home)?;
             npm::resolve(
@@ -93,7 +93,7 @@ fn from_source(tool: &ToolRef, options: &Options, rules: &Rules) -> Result<Resol
             StopCode::CannotRunHere,
             format!("{origin} installs for the whole computer, so {tool} cannot run just once"),
         )
-        .next(format!("gitx install {tool}"))
+        .next(format!("nodget install {tool}"))
         .into()),
     }
 }
@@ -110,7 +110,7 @@ pub fn prepare(
     let engine = options.engine.as_deref().or(rules.user().engine.as_deref());
     let login = match rules.bound_source(tool)? {
         Some((_, source)) => super::source::login(&source)?,
-        None if tool.origin == Origin::Gitx => {
+        None if tool.origin == Origin::Nodget => {
             let home = super::home::Home::open()?;
             let url = super::logins::default_url(&home)?;
             super::logins::registry(&home, &url)?.login().cloned()
@@ -119,7 +119,7 @@ pub fn prepare(
     };
     let login = login.as_ref();
     match tool.origin {
-        Origin::Npm | Origin::Gitx => {
+        Origin::Npm | Origin::Nodget => {
             npm::prepare::prepare(tool, resolved, engine, &cache, login, root)
         }
         Origin::Git => git::prepare(resolved, &cache, root),
@@ -129,7 +129,7 @@ pub fn prepare(
         Origin::Cargo => cargo::prepare(tool, resolved, &cache, root),
         origin => Err(Stop::new(
             StopCode::CannotRunHere,
-            format!("this GitX cannot prepare {origin} tools yet"),
+            format!("this Nodget cannot prepare {origin} tools yet"),
         )
         .into()),
     }
@@ -152,7 +152,7 @@ pub fn choose_command(
             StopCode::NotFound,
             format!("{tool} is a library. It has no command to run"),
         )
-        .next(format!("gitx add {tool}"))
+        .next(format!("nodget add {tool}"))
         .into()),
         _ => {
             let mut stop = Stop::new(
@@ -165,7 +165,7 @@ pub fn choose_command(
             .with("commands", commands);
             for command in commands.iter().take(5) {
                 stop = stop.next(format!(
-                    "gitx run {} --command {}",
+                    "nodget run {} --command {}",
                     crate::display::shell_quote(&tool.to_string()),
                     crate::display::shell_quote(command)
                 ));

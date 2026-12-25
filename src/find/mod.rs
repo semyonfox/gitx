@@ -1,4 +1,4 @@
-//! `gitx search`: find a tool by need, name or author. Never runs one.
+//! `nodget search`: find a tool by need, name or author. Never runs one.
 
 use std::collections::BTreeMap;
 
@@ -48,7 +48,7 @@ const WELL_KNOWN: u32 = 12_000;
 pub(crate) use feeds::popular;
 
 /// The far more used name this one is easily mistaken for, and why. Reads
-/// only what ships with GitX.
+/// only what ships with Nodget.
 pub(crate) fn slip(origin: &str, name: &str) -> Option<(String, String)> {
     let names: Vec<_> = feeds::popular()
         .filter(|(_, from, _)| from == origin)
@@ -166,7 +166,7 @@ pub fn search(request: Request) -> Result<String> {
     show::show(&question, &finder, outcome)
 }
 
-/// `gitx refresh-lists`, which a search starts and does not wait for.
+/// `nodget refresh-lists`, which a search starts and does not wait for.
 pub fn refresh_lists() -> Result<()> {
     let paths = CachePaths::discover()?;
     let index = index_address(&Rules::load()?);
@@ -174,13 +174,13 @@ pub fn refresh_lists() -> Result<()> {
 }
 
 fn index_address(rules: &Rules) -> Option<String> {
-    std::env::var("GITX_INDEX")
+    std::env::var("NODGET_INDEX")
         .ok()
         .filter(|address| !address.is_empty())
         .or_else(|| {
             let shared = tool::shared_cache(rules)?;
             Some(format!(
-                "{}/-/gitx/index.jsonl.gz",
+                "{}/-/nodget/index.jsonl.gz",
                 shared.trim_end_matches('/')
             ))
         })
@@ -189,7 +189,7 @@ fn index_address(rules: &Rules) -> Option<String> {
 fn private_name(question: &Question, pattern: &str, url: &str) -> Result<String> {
     let note = format!("{pattern} only comes from {url}, so no public source was asked");
     let document = json!({
-        "schema": "gitx.search/1", "query": question.text, "status": "private",
+        "schema": "nodget.search/1", "query": question.text, "status": "private",
         "note": note, "results": [], "not_checked": [],
     });
     answer(&document, || note.clone())
@@ -472,9 +472,9 @@ impl Finder {
                 (Status::NoSuchName, Some(note))
             } else {
                 let why = if self.request.offline {
-                    "That list is not complete, so offline GitX cannot tell whether it exists. Leave out --offline to find out"
+                    "That list is not complete, so offline Nodget cannot tell whether it exists. Leave out --offline to find out"
                 } else {
-                    "Not every source answered, so GitX cannot tell whether it exists"
+                    "Not every source answered, so Nodget cannot tell whether it exists"
                 };
                 let note = format!("{name} is not in the list saved here. {why}{more}");
                 (Status::NotFoundHere, Some(note))
@@ -535,7 +535,7 @@ fn quoted(words: &[String]) -> String {
     words.join(", ")
 }
 
-/// The source GitX can start it from, before ones it only knows about.
+/// The source Nodget can start it from, before ones it only knows about.
 fn best_tool(found: &Found) -> &Entry {
     let order = |entry: &&Entry| {
         ["npm", "pypi", "cargo", "go", "release", "brew", "github"]

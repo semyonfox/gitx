@@ -1,6 +1,6 @@
 # Product scope
 
-What GitX promises, who it is for and what it leaves alone. For how it works,
+What Nodget promises, who it is for and what it leaves alone. For how it works,
 see [Architecture](architecture.md).
 
 ## What it is
@@ -14,7 +14,7 @@ the people who own the computer and the decision.
 
 ## What it promises
 
-1. **A name is never enough to run code.** GitX first turns it into exact
+1. **A name is never enough to run code.** Nodget first turns it into exact
    files: a version, every dependency and a hash for each.
 2. **A yes covers those files.** Not the name, not the next version. A later
    version needs a new yes, or one that explicitly covers routine updates.
@@ -25,24 +25,24 @@ the people who own the computer and the decision.
 5. **What worked keeps working.** An approved tool starts offline. An update
    keeps the version before it. A failed install leaves the old one in place.
 6. **Claims are shown as claims.** A publisher's name or a description comes
-   from strangers, and GitX says how far each fact was checked.
+   from strangers, and Nodget says how far each fact was checked.
 7. **Search finds by need,** and says so when a name does not exist instead of
    offering the nearest spelling as if it were meant.
 
 ## What it leaves alone
 
-- **Your project's package manager.** GitX hands over to the one the lockfile
+- **Your project's package manager.** Nodget hands over to the one the lockfile
   names, and never converts a lockfile for speed.
 - **Resolving and laying out packages.** npm, Bun, pnpm, uv, Cargo and Go do
-  that. GitX fixes what they are given and checks what comes out.
+  that. Nodget fixes what they are given and checks what comes out.
 - **Language versions.** mise, uv or your system installs Node and Python.
 - **Administrator rights.** System packages are handed to their own manager,
   which asks for the password itself.
-- **Judging code.** GitX can show an audit and who signed it. It does not call
+- **Judging code.** Nodget can show an audit and who signed it. It does not call
   a tool safe.
 - **Containing a tool,** unless you ask for the sandbox where one works.
 
-It needs no account, no background service and no GitX server. Those are only
+It needs no account, no background service and no Nodget server. Those are only
 for publishing and private packages.
 
 ## When goals conflict

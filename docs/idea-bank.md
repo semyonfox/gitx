@@ -36,11 +36,11 @@ Workspace sync, lazy repository mounts, or deeper VCS behavior may eventually gr
 
 ## Open Product Questions
 
-- What useful access controls can GitX enforce consistently across Linux, macOS, and Windows?
+- What useful access controls can Nodget enforce consistently across Linux, macOS, and Windows?
 - Should manifests ever permit install or build steps, and how would those steps be scanned and confirmed?
-- How should GitX expose the gap between declared permissions and actual OS-level access?
-- What private-repository UX works with existing credentials without GitX collecting secrets?
+- How should Nodget expose the gap between declared permissions and actual OS-level access?
+- What private-repository UX works with existing credentials without Nodget collecting secrets?
 
 ## Brand Fallbacks
 
-The working name is GitX. Check naming and package/binary conflicts before public distribution. If a change is required, earlier alternatives were RepoX, RPX, RunRepo, GitRun, FetchRun, and RepoExec.
+The working name is Nodget. Check naming and package/binary conflicts before public distribution. If a change is required, earlier alternatives were RepoX, RPX, RunRepo, GitRun, FetchRun, and RepoExec.

@@ -17,7 +17,7 @@ use crate::{
 
 const WORKERS: usize = 8;
 
-/// npm's keys as they were when this GitX was built. They are not asked for,
+/// npm's keys as they were when this Nodget was built. They are not asked for,
 /// because whoever could swap a file could swap a key.
 pub fn npm_keys() -> Vec<PublicKey> {
     serde_json::from_str(include_str!("../../../fixtures/npm-keys.json")).unwrap_or_default()

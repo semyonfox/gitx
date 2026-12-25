@@ -19,11 +19,11 @@ fn a_first_run_waits_for_a_yes_and_later_runs_need_no_network() {
     let (code, plan) = pc.json(&["run", "npm:holler", "--", "hi"]);
     assert_eq!(code, 10);
     assert_eq!(plan["version"], "1.0.0");
-    assert!(next(&plan).contains("gitx approve p_"), "{plan}");
+    assert!(next(&plan).contains("nodget approve p_"), "{plan}");
     assert!(!plan.to_string().contains("--yes"), "{plan}");
     assert!(!pc.path("home/tools").exists() || pc.find("home/tools", "cli.js").is_empty());
 
-    pc.gitx(&["run", "npm:holler", "--yes", "--", "hi", "two words"])
+    pc.nodget(&["run", "npm:holler", "--yes", "--", "hi", "two words"])
         .assert()
         .success()
         .stdout("holler 1.0.0 [\"hi\",\"two words\"]\n");
@@ -31,15 +31,15 @@ fn a_first_run_waits_for_a_yes_and_later_runs_need_no_network() {
     pc.registry.publish("holler", "2.0.0", json!({}));
     pc.registry.go_down();
     pc.an_hour_passes();
-    pc.gitx(&["run", "npm:holler"])
+    pc.nodget(&["run", "npm:holler"])
         .assert()
         .success()
         .stdout("holler 1.0.0 []\n");
-    pc.gitx(&["run", "npm:holler", "--", "exit", "14"])
+    pc.nodget(&["run", "npm:holler", "--", "exit", "14"])
         .assert()
         .code(14);
     let report = pc.path("report.json");
-    pc.gitx(&["run", "npm:holler", "--report"])
+    pc.nodget(&["run", "npm:holler", "--report"])
         .arg(&report)
         .args(["--", "exit", "14"])
         .assert()
@@ -52,7 +52,9 @@ fn a_first_run_waits_for_a_yes_and_later_runs_need_no_network() {
 fn a_changed_byte_after_approval_stops_the_run() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
-    pc.gitx(&["run", "npm:holler", "--yes"]).assert().success();
+    pc.nodget(&["run", "npm:holler", "--yes"])
+        .assert()
+        .success();
 
     let entry = pc.find("home/tools", "cli.js").pop().unwrap();
     // same length, so only the contents give it away
@@ -68,10 +70,10 @@ fn a_changed_byte_after_approval_stops_the_run() {
     fs::write(&entry, edited).unwrap();
     let (code, error) = pc.json(&["run", "npm:holler"]);
     assert_eq!(code, 14);
-    assert!(next(&error).contains("gitx repair"), "{error}");
+    assert!(next(&error).contains("nodget repair"), "{error}");
 
-    pc.gitx(&["repair", "npm:holler"]).assert().success();
-    pc.gitx(&["run", "npm:holler"])
+    pc.nodget(&["repair", "npm:holler"]).assert().success();
+    pc.nodget(&["run", "npm:holler"])
         .assert()
         .success()
         .stdout("holler 1.0.0 []\n");
@@ -138,7 +140,7 @@ fn an_agent_cannot_approve_its_own_plan() {
     assert_eq!(pc.json(&["rules", "allow", "npm:holler"]).0, 10);
     assert_eq!(pc.json(&["rules", "refuse", "npm:holler"]).0, 0);
     assert_eq!(pc.json(&["rules", "forget", "npm:holler"]).0, 10);
-    pc.gitx(&["rules", "set", "default", "refuse"])
+    pc.nodget(&["rules", "set", "default", "refuse"])
         .assert()
         .success();
     assert_eq!(pc.json(&["rules", "set", "default", "ask"]).0, 10);
@@ -151,7 +153,7 @@ fn an_agent_cannot_approve_its_own_plan() {
 fn install_update_and_undo_keep_a_working_command() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
-    pc.gitx(&["install", "npm:holler", "--yes"])
+    pc.nodget(&["install", "npm:holler", "--yes"])
         .assert()
         .success();
     assert_eq!(
@@ -166,15 +168,15 @@ fn install_update_and_undo_keep_a_working_command() {
     assert_eq!((code, &check["tools"][0]["to"]), (0, &json!("1.1.0")));
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.0.0 []");
     // the same author and nothing risky, so the yes given before covers it
-    pc.gitx(&["update", "holler"]).assert().success();
+    pc.nodget(&["update", "holler"]).assert().success();
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.1.0 []");
 
     // naming another version replaces it, and undo knows the one before
-    pc.gitx(&["install", "npm:holler@1.0.0", "--yes"])
+    pc.nodget(&["install", "npm:holler@1.0.0", "--yes"])
         .assert()
         .success();
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.0.0 []");
-    pc.gitx(&["undo", "holler"]).assert().success();
+    pc.nodget(&["undo", "holler"]).assert().success();
 
     pc.registry
         .publish_as("holler", "1.2.0", json!({}), "mallory", 400);
@@ -185,13 +187,13 @@ fn install_update_and_undo_keep_a_working_command() {
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.1.0 []");
 
     pc.registry.go_down();
-    pc.gitx(&["undo", "holler"]).assert().success();
+    pc.nodget(&["undo", "holler"]).assert().success();
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.0.0 []");
-    pc.gitx(&["cache", "prune"]).assert().success();
-    pc.gitx(&["undo", "holler"]).assert().success();
+    pc.nodget(&["cache", "prune"]).assert().success();
+    pc.nodget(&["undo", "holler"]).assert().success();
     assert_eq!(pc.installed("holler", &[]).1, "holler 1.1.0 []");
 
-    pc.gitx(&["remove", "holler"]).assert().success();
+    pc.nodget(&["remove", "holler"]).assert().success();
     assert!(!pc.command("holler").exists());
 }
 
@@ -200,7 +202,7 @@ fn a_yes_reaches_no_further_than_what_was_asked() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
     pc.registry.publish("holler", "1.1.0", json!({}));
-    pc.gitx(&["install", "npm:holler@1.1.0", "--yes"])
+    pc.nodget(&["install", "npm:holler@1.1.0", "--yes"])
         .assert()
         .success();
     // routine updates go forward, or a hole that was closed could come back
@@ -210,7 +212,9 @@ fn a_yes_reaches_no_further_than_what_was_asked() {
     assert_eq!((code, &plan["installed_as"]), (10, &json!("git")), "{plan}");
     assert!(plan["hides"].is_string(), "{plan}");
     // switching a source off also stops what came from it before
-    pc.gitx(&["rules", "set", "off", "npm"]).assert().success();
+    pc.nodget(&["rules", "set", "off", "npm"])
+        .assert()
+        .success();
     assert_eq!(pc.installed("holler", &[]).0, 11);
 }
 
@@ -219,8 +223,8 @@ fn malware_found_after_a_yes_stops_the_tool() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
     let osv = |args: &[&str]| {
-        let mut command = pc.gitx(args);
-        command.env("GITX_OSV_URL", &pc.registry.url);
+        let mut command = pc.nodget(args);
+        command.env("NODGET_OSV_URL", &pc.registry.url);
         command.output().unwrap()
     };
     let (_, plan) = pc.json(&["run", "npm:holler"]);
@@ -229,7 +233,7 @@ fn malware_found_after_a_yes_stops_the_tool() {
     let found = json!({"results": [{"vulns": [{"id": "MAL-2026-1"}]}]});
     pc.registry.serve("/v1/querybatch", &found);
     // only the person can switch the check off, never the project
-    let project = pc.path("work/.gitx");
+    let project = pc.path("work/.nodget");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("rules.toml"), "off = [\"osv\"]\n").unwrap();
     // what a run starts by itself once a day
@@ -259,7 +263,7 @@ fn install_scripts_are_refused_until_they_are_part_of_the_plan() {
     let (code, _) = pc.json(&["run", "npm:setup", "--yes"]);
     assert_eq!(code, 11);
     assert!(!marker.exists());
-    pc.gitx(&["run", "npm:setup", "--allow-scripts", "--yes"])
+    pc.nodget(&["run", "npm:setup", "--allow-scripts", "--yes"])
         .assert()
         .success();
     assert!(marker.exists());
@@ -287,7 +291,7 @@ fn a_private_name_is_never_looked_up_in_public() {
         private.url
     );
     fs::write(pc.path("rules.toml"), rules).unwrap();
-    pc.gitx(&["run", "npm:@acme/holler"])
+    pc.nodget(&["run", "npm:@acme/holler"])
         .assert()
         .success()
         .stdout("holler 1.0.0 []\n");
@@ -302,7 +306,7 @@ fn a_private_name_is_never_looked_up_in_public() {
 fn a_project_can_tighten_your_rules_but_not_loosen_them() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
-    let project = pc.path("work/.gitx");
+    let project = pc.path("work/.nodget");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("rules.toml"), "default = \"allow\"\n").unwrap();
     assert_eq!(pc.json(&["run", "npm:holler"]).0, 10);
@@ -332,7 +336,7 @@ fn install_never_hides_or_replaces_a_command_it_did_not_make() {
     let pc = Computer::new();
     pc.registry.publish("git", "1.0.0", json!({}));
     assert_eq!(pc.json(&["install", "npm:git", "--yes"]).0, 11);
-    pc.gitx(&["install", "npm:git", "--as", "other-git", "--yes"])
+    pc.nodget(&["install", "npm:git", "--as", "other-git", "--yes"])
         .assert()
         .success();
     let shim = pc.command("other-git");
@@ -343,17 +347,17 @@ fn install_never_hides_or_replaces_a_command_it_did_not_make() {
 
 #[cfg(unix)]
 #[test]
-fn a_tool_from_an_older_gitx_is_listed_and_moved_over_by_update() {
+fn a_tool_from_an_older_nodget_is_listed_and_moved_over_by_update() {
     let pc = Computer::new();
     pc.registry.publish("demo", "1.0.0", json!({}));
     seed_installed_npm_tool(&pc.path("home"), "demo", "npm:demo", "npm:demo@1.0.0");
     fs::write(pc.path("home/installed/broken.json"), "{ not json").unwrap();
-    pc.gitx(&["list"])
+    pc.nodget(&["list"])
         .assert()
         .success()
         .stdout(predicates::str::contains("demo"))
         .stderr(predicates::str::contains("skipping damaged install record"));
-    pc.gitx(&["update", "demo", "--yes"]).assert().success();
+    pc.nodget(&["update", "demo", "--yes"]).assert().success();
     assert_eq!(pc.installed("demo", &["x"]).1, "demo 1.0.0 [\"x\"]");
 }
 
@@ -366,7 +370,7 @@ fn a_git_tool_goes_through_the_same_steps() {
     let remote = git_tool_remote(repo.path(), manifest, "run.js", body);
     let tool = format!("{remote}@main");
     assert_eq!(pc.json(&["install", &tool]).0, 10);
-    pc.gitx(&["install", &tool, "--yes"]).assert().success();
+    pc.nodget(&["install", &tool, "--yes"]).assert().success();
     fs::remove_dir_all(repo.path().join("remote.git")).unwrap();
     assert_eq!(pc.installed("text-tool", &["ok"]).1, "ran ok");
 }
@@ -375,7 +379,7 @@ fn a_git_tool_goes_through_the_same_steps() {
 fn every_command_answers_a_program_in_json() {
     let pc = Computer::new();
     pc.registry.publish("holler", "1.0.0", json!({}));
-    pc.gitx(&["install", "npm:holler", "--yes"])
+    pc.nodget(&["install", "npm:holler", "--yes"])
         .assert()
         .success();
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/minimal-tool");
@@ -412,11 +416,11 @@ fn a_list_of_new_tools_waits_for_one_yes_command() {
     pc.registry.publish("holler", "1.0.0", json!({}));
     pc.registry.publish("whisper", "1.0.0", json!({}));
     let add = ["--add", "npm:holler", "--add", "npm:whisper", "--yes"];
-    pc.gitx(&["prepare", "."]).args(add).assert().success();
+    pc.nodget(&["prepare", "."]).args(add).assert().success();
     // another computer, which has the list and nothing else
     let output = pc
-        .gitx(&["prepare", ".", "--json"])
-        .env("GITX_HOME", pc.path("second"))
+        .nodget(&["prepare", ".", "--json"])
+        .env("NODGET_HOME", pc.path("second"))
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(10));

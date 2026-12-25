@@ -3,7 +3,7 @@
 
 usage: pack.py PROGRAMS DIST PACKAGING
 
-PROGRAMS has one folder per platform, called gitx-TARGET. DIST gets one archive
+PROGRAMS has one folder per platform, called nodget-TARGET. DIST gets one archive
 per platform and SHA256SUMS. PACKAGING gets the Homebrew formula and the winget
 manifests for exactly these archives. nothing is sent anywhere
 """
@@ -78,7 +78,7 @@ def licences(crates):
         if not files:
             without.append(crate)
     mit = (ROOT / "LICENSE").read_text(encoding="utf-8").split("\n\n", 2)[2]
-    parts = ["GitX contains the work below. GitX itself is under the MIT licence, in LICENSE.\n"]
+    parts = ["Nodget contains the work below. Nodget itself is under the MIT licence, in LICENSE.\n"]
     parts += [f"{crate['name']} {crate['version']}  {crate['license'] or 'see its text'}  {crate['repository'] or ''}".rstrip()
               for crate in crates]
     parts += ["", rule("Bundled lists and SQLite"), DATA.format(mit=mit)]
@@ -106,7 +106,7 @@ def parts_list(crates, version, target, commit):
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
         "metadata": {"component": {
-            "type": "application", "name": "gitx", "version": version,
+            "type": "application", "name": "nodget", "version": version,
             "properties": [{"name": "target", "value": target}, {"name": "commit", "value": commit}]}},
         "components": [{
             "type": "library", "name": crate["name"], "version": crate["version"],
@@ -145,18 +145,18 @@ def main():
     library = Path(run("rustc", "--print", "sysroot").strip()) / "share/doc/rust/COPYRIGHT-library.html"
     fill = {"version": version}
     for source in sorted(programs.iterdir()):
-        target = source.name.removeprefix("gitx-")
-        program = "gitx.exe" if "windows" in target else "gitx"
+        target = source.name.removeprefix("nodget-")
+        program = "nodget.exe" if "windows" in target else "nodget"
         crates = compiled_in(target)
         files = [
             (program, (source / program).read_bytes(), 0o755),
             ("LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
             ("THIRD-PARTY.txt", licences(crates).encode(), 0o644),
             ("rust-standard-library.html", library.read_bytes(), 0o644),
-            ("gitx.cdx.json", json.dumps(parts_list(crates, version, target, commit), indent=1).encode(), 0o644),
+            ("nodget.cdx.json", json.dumps(parts_list(crates, version, target, commit), indent=1).encode(), 0o644),
             ("BUILD.txt", (source / "BUILD.txt").read_bytes(), 0o644),
         ]
-        folder = f"gitx-v{version}-{target}"
+        folder = f"nodget-v{version}-{target}"
         path = dist / (folder + (".zip" if "windows" in target else ".tar.gz"))
         archive(path, folder, files, int(stamp))
         fill[target] = hashlib.sha256(path.read_bytes()).hexdigest()

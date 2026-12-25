@@ -12,7 +12,7 @@ use super::{
     spec::{Origin, ToolRef},
 };
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, report,
 };
 
@@ -47,13 +47,13 @@ struct Problem {
 /// own are nobody else's business.
 fn address(origin: Origin) -> Option<(String, &'static str)> {
     let (kind, own) = match origin {
-        Origin::Npm => ("npm", "GITX_NPM_REGISTRY"),
-        Origin::Pypi => ("PyPI", "GITX_PYPI_INDEX"),
-        Origin::Cargo => ("crates.io", "GITX_CRATES_FILES"),
+        Origin::Npm => ("npm", "NODGET_NPM_REGISTRY"),
+        Origin::Pypi => ("PyPI", "NODGET_PYPI_INDEX"),
+        Origin::Cargo => ("crates.io", "NODGET_CRATES_FILES"),
         Origin::Go => ("Go", "GOPROXY"),
         _ => return None,
     };
-    match env::var("GITX_OSV_URL") {
+    match env::var("NODGET_OSV_URL") {
         Ok(url) => Some((url, kind)),
         Err(_) => env::var_os(own)
             .is_none()
@@ -70,7 +70,7 @@ pub fn greet(tool: &ToolRef, rules: &Rules) {
     if let Some((address, _)) = address(tool.origin) {
         std::thread::spawn(move || {
             let answer = http::search_client()?.get(address).send();
-            Ok::<_, GitxError>(answer.map(drop))
+            Ok::<_, NodgetError>(answer.map(drop))
         });
     }
 }
@@ -111,7 +111,7 @@ pub fn ask(tool: &ToolRef, resolved: &Resolved, rules: &Rules) -> Result<Option<
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .and_then(reqwest::blocking::Response::json)
-            .map_err(|source| GitxError::Http {
+            .map_err(|source| NodgetError::Http {
                 context: "asking osv.dev about known problems".to_string(),
                 source,
             })?;

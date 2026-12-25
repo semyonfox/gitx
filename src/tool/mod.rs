@@ -59,7 +59,7 @@ pub(crate) fn npm_name(name: &str) -> crate::error::Result<spec::ToolRef> {
     }
 }
 
-/// `gitx exec` hands over to a package manager, so your rules are asked here.
+/// `nodget exec` hands over to a package manager, so your rules are asked here.
 pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
     let package = package.strip_prefix("npm:").unwrap_or(package);
     let tool =
@@ -69,13 +69,13 @@ pub(crate) fn forbid_npm(package: &str) -> crate::error::Result<()> {
         return Err(crate::contract::Stop::new(
             crate::contract::StopCode::Refused,
             format!(
-                "{} only comes from {}, and `gitx exec` cannot ask there. `gitx run` can, with the same arguments",
+                "{} only comes from {}, and `nodget exec` cannot ask there. `nodget run` can, with the same arguments",
                 tool.id(),
                 source.url
             ),
         )
         .next(format!(
-            "gitx run {}",
+            "nodget run {}",
             crate::display::shell_quote(&tool.to_string())
         ))
         .into());

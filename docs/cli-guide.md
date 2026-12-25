@@ -1,6 +1,6 @@
 # CLI guide
 
-`gitx <command> --help` has examples for every command. This page explains how
+`nodget <command> --help` has examples for every command. This page explains how
 they fit together.
 
 ## Names
@@ -13,25 +13,25 @@ A tool's name starts with where it comes from.
 | `pypi:ruff@0.14.0` | A PyPI package | `uv`, which also gets Python |
 | `cargo:ripgrep` | A crate, built here from its source | Cargo |
 | `go:github.com/air-verse/air@v1.62.0` | A Go module | Go |
-| `github:owner/repo@v1.0.0`, `gitlab:`, `codeberg:`, `gitea:host/owner/repo` | A repository with a `gitx.toml`. `#` and 40 characters name one commit | Git, and what the tool is written in |
+| `github:owner/repo@v1.0.0`, `gitlab:`, `codeberg:`, `gitea:host/owner/repo` | A repository with a `nodget.toml`. `#` and 40 characters name one commit | Git, and what the tool is written in |
 | `release:owner/repo@v1.0.0` | The finished program on a GitHub release page | Nothing |
-| `gitx:mira/shipit` | A package on a GitX registry | `gitx login` for private ones |
+| `nodget:mira/shipit` | A package on a Nodget registry | `nodget login` for private ones |
 | `brew:jq`, `apt:jq`, `dnf:jq`, `pacman:jq`, `winget:jqlang.jq` | A system package | That package manager |
-| `./folder` | A folder of yours with a `gitx.toml` | What the tool is written in |
+| `./folder` | A folder of yours with a `nodget.toml` | What the tool is written in |
 
 Without a version you get the newest one that is at least a day old. Hijacked
 releases of popular packages are often removed within a day, so waiting avoids
 many of them. It does not catch every bad release. Add `@latest` or a version
-to skip the wait, or change it with `gitx rules set wait-hours 0`.
+to skip the wait, or change it with `nodget rules set wait-hours 0`.
 
 ## Find a tool
 
 ```bash
-gitx search "convert heic to jpg"   # by what it does
-gitx search ripgrep                 # by name
-gitx search @biomejs                # by author
-gitx search "pdf tools" --source pypi,npm --limit 5
-gitx search "pdf tools" --offline   # only the lists saved here
+nodget search "convert heic to jpg"   # by what it does
+nodget search ripgrep                 # by name
+nodget search @biomejs                # by author
+nodget search "pdf tools" --source pypi,npm --limit 5
+nodget search "pdf tools" --offline   # only the lists saved here
 ```
 
 Each result says why it is there. A name nobody has published is reported as
@@ -39,8 +39,8 @@ that, with real tools for the same job when there are any. A name one letter
 away from a much more used one is marked. A retired tool comes with the
 replacement its author named. Search never runs anything.
 
-GitX ships with a small list of tools and reads Homebrew's list once a day in
-the background. With a GitX registry as shared cache it reads that registry's
+Nodget ships with a small list of tools and reads Homebrew's list once a day in
+the background. With a Nodget registry as shared cache it reads that registry's
 larger list instead.
 
 `--device` searches only what is installed on this computer.
@@ -49,9 +49,9 @@ larger list instead.
 ## Run a tool once
 
 ```bash
-gitx run npm:prettier -- --check README.md
-gitx run npm:typescript --command tsc -- --version
-gitx run pypi:ruff --preview
+nodget run npm:prettier -- --check README.md
+nodget run npm:typescript --command tsc -- --version
+nodget run pypi:ruff --preview
 ```
 
 Everything after `--` goes to the tool. The first run shows who published it,
@@ -64,19 +64,19 @@ when, how big it is and anything unusual, and asks:
 | `n` | Nothing. The plan is thrown away |
 | `?` | Shows every package first |
 
-After a yes, the same files start straight away, also with no network. GitX
-adds nothing to `PATH`, and `gitx cache prune` clears the files later.
+After a yes, the same files start straight away, also with no network. Nodget
+adds nothing to `PATH`, and `nodget cache prune` clears the files later.
 
 npm install scripts do not run, and a tool that needs them says so. Add
 `--allow-scripts` to include them in what you approve.
 
 ### Known problems
 
-While planning, GitX asks the open database at [osv.dev](https://osv.dev) about
+While planning, Nodget asks the open database at [osv.dev](https://osv.dev) about
 the tool and everything it brings. Reported malware does not run. Other known
 security problems are shown and leave the choice to you. Only names and versions
 of public npm, PyPI, crates.io and Go packages are sent, never a private name.
-`gitx rules set off osv` stops it.
+`nodget rules set off osv` stops it.
 
 Once a day, starting a tool you approved also checks in the background whether
 it was withdrawn since. A withdrawn version keeps working and says so. One that
@@ -95,9 +95,9 @@ the tool does not start.
 For when the one who asks is not the one who decides:
 
 ```bash
-gitx plan run npm:prettier -- --check .   # fixes everything, runs nothing
-gitx approve p_0123456789abcdef           # a person, at a terminal
-gitx apply p_0123456789abcdef             # does exactly that
+nodget plan run npm:prettier -- --check .   # fixes everything, runs nothing
+nodget approve p_0123456789abcdef           # a person, at a terminal
+nodget apply p_0123456789abcdef             # does exactly that
 ```
 
 A plan lasts a day. If a rule changed or the plan was edited, `apply` stops.
@@ -105,17 +105,17 @@ A plan lasts a day. If a rule changed or the plan was edited, `apply` stops.
 ## Keep a tool
 
 ```bash
-gitx install npm:prettier          # a command called prettier
-gitx install pypi:ruff --as ruff14
-gitx install npm:prettier@3.0.0    # replaces the version you have
-gitx list
-gitx update prettier               # or --all, or --check to only look
-gitx undo prettier                 # the version before, without a network
-gitx remove prettier
-gitx repair prettier               # when its files were damaged
+nodget install npm:prettier          # a command called prettier
+nodget install pypi:ruff --as ruff14
+nodget install npm:prettier@3.0.0    # replaces the version you have
+nodget list
+nodget update prettier               # or --all, or --check to only look
+nodget undo prettier                 # the version before, without a network
+nodget remove prettier
+nodget repair prettier               # when its files were damaged
 ```
 
-Commands go in `~/.gitx/bin`. GitX says so when that is not on your `PATH`. A
+Commands go in `~/.nodget/bin`. Nodget says so when that is not on your `PATH`. A
 name that already runs something needs `--as`, and the question says what the new
 command would start instead of.
 
@@ -129,41 +129,41 @@ PyPI only has a name the author wrote, which anyone can write. When that changes
 you see it, and the update goes on. A changed publisher the source did check
 always stops.
 
-Homebrew, apt, dnf, pacman and winget install for the whole computer. GitX
+Homebrew, apt, dnf, pacman and winget install for the whole computer. Nodget
 shows what they would do and hands over. `sudo` asks for the password itself,
 and `undo` does not cover these.
 
 ## Work in a project
 
 ```bash
-gitx add zod                  # with the manager the project already uses
-gitx add --dev npm:vitest
-gitx task                     # lists tasks from package.json, deno.json, justfile and Makefile
-gitx task test -- --watch
+nodget add zod                  # with the manager the project already uses
+nodget add --dev npm:vitest
+nodget task                     # lists tasks from package.json, deno.json, justfile and Makefile
+nodget task test -- --watch
 ```
 
-`gitx add` reads the lockfile to pick npm, pnpm, Yarn, Bun, uv, Poetry, PDM,
+`nodget add` reads the lockfile to pick npm, pnpm, Yarn, Bun, uv, Poetry, PDM,
 Cargo or Go. It never converts a lockfile, and stops when there are two of them or when a name
 is one letter away from a better known one.
 
-`gitx prepare --add npm:prettier` writes `gitx.tools.json`, which fixes exact
-tools for a skill or a project. On another computer `gitx prepare` gets the
+`nodget prepare --add npm:prettier` writes `nodget.tools.json`, which fixes exact
+tools for a skill or a project. On another computer `nodget prepare` gets the
 same files or fails. When several tools are new there, it lists them all with
-one `gitx approve` command. `until` in that file is a date. Nothing published after it is
+one `nodget approve` command. `until` in that file is a date. Nothing published after it is
 used, so the packages a tool depends on are also chosen the same way later.
 
 ## Rules
 
 Rules say what may run without asking. They live in
-`~/.config/gitx/rules.toml`.
+`~/.config/nodget/rules.toml`.
 
 ```bash
-gitx rules
-gitx rules allow "npm:@acme/*" --reason "our own tools"
-gitx rules ask npm:eslint
-gitx rules refuse npm:left-pad
-gitx rules forget npm:left-pad
-gitx rules set wait-hours 72
+nodget rules
+nodget rules allow "npm:@acme/*" --reason "our own tools"
+nodget rules ask npm:eslint
+nodget rules refuse npm:left-pad
+nodget rules forget npm:left-pad
+nodget rules set wait-hours 72
 ```
 
 | Setting | Meaning | Default |
@@ -173,14 +173,14 @@ gitx rules set wait-hours 72
 | `yes-flag` | Whether `--yes` counts as an approval. Only your own file can switch it on | off |
 | `cache-limit-mb` | Space for files no installed tool needs | 5000 |
 | `engine` | `npm`, `bun` or `pnpm` for npm tools, or `auto` | `auto` |
-| `shared-cache` | Address of a GitX registry to get npm files from, or `off` | off |
+| `shared-cache` | Address of a Nodget registry to get npm files from, or `off` | off |
 | `off`, `on` | Switch a source such as `pypi`, or the `osv` check, off or on | all on |
 
 A rule is for every version of a tool. `ask` wants a yes for each new version, and
 one you approved stays approved. `refuse` and `off` also stop tools you approved
 or installed.
 
-Refuse beats ask, and ask beats allow. A project can add `.gitx/rules.toml`,
+Refuse beats ask, and ask beats allow. A project can add `.nodget/rules.toml`,
 which can only make things stricter. A rule that loosens something needs a
 person at a terminal.
 
@@ -190,7 +190,7 @@ Nobody is there to ask, so give the job a rules file of its own. Allowing only
 the tools it needs is safest:
 
 ```toml
-# ci/gitx-rules.toml, used with GITX_RULES=ci/gitx-rules.toml
+# ci/nodget-rules.toml, used with NODGET_RULES=ci/nodget-rules.toml
 [[rule]]
 tools = ["npm:prettier"]
 answer = "allow"
@@ -198,39 +198,39 @@ answer = "allow"
 
 Add `yes_flag = true` instead if every `--yes` in the job should count.
 
-Rules cover what GitX fetches. `gitx task` and a folder of your own run what the
+Rules cover what Nodget fetches. `nodget task` and a folder of your own run what the
 project says, whatever the rules are.
 
-`gitx approvals` lists every yes and every waiting plan. `gitx approvals
+`nodget approvals` lists every yes and every waiting plan. `nodget approvals
 --forget npm:prettier` takes one back. An installed command goes on working until
 you remove it.
 
 ## Private packages
 
 ```bash
-gitx source add acme https://npm.acme.example --token-env ACME_TOKEN
-gitx source bind "@acme/*" acme
+nodget source add acme https://npm.acme.example --token-env ACME_TOKEN
+nodget source bind "@acme/*" acme
 ```
 
 From then on `@acme` packages come from that address only, also when a public
 package has the same name. Binding a name needs a person at a terminal, because it
 changes what the name means. For a build server, copy `rules.toml` there and point
-`GITX_RULES` at it. GitX saves the name of the variable, never the
+`NODGET_RULES` at it. Nodget saves the name of the variable, never the
 token.
 
-For a GitX registry, `gitx login https://registry.example` opens a page once.
-Then `gitx run gitx:team/tool` works, and a source bound to the same address uses
-that login. Public packages need no account. `gitx source use
+For a Nodget registry, `nodget login https://registry.example` opens a page once.
+Then `nodget run nodget:team/tool` works, and a source bound to the same address uses
+that login. Public packages need no account. `nodget source use
 https://registry.example` is enough.
 
 ## Share something
 
 ```bash
-gitx publish --dry-run            # the files, and anything that looks like a secret
-gitx publish --public             # this folder, to your GitX registry
-gitx publish ./tidy.sh --private  # a single script
-gitx publish --to both            # and npm, with npm's own login
-gitx unpublish gitx:mira/shipit@1.0.0 --reason "broken on macOS"
+nodget publish --dry-run            # the files, and anything that looks like a secret
+nodget publish --public             # this folder, to your Nodget registry
+nodget publish ./tidy.sh --private  # a single script
+nodget publish --to both            # and npm, with npm's own login
+nodget unpublish nodget:mira/shipit@1.0.0 --reason "broken on macOS"
 ```
 
 A release can be taken back for a short time. After that, or when others
@@ -238,16 +238,16 @@ depend on it, it gets a warning instead, so their installs keep working.
 
 ## In a browser
 
-`gitx page` opens a page with waiting plans, tools, approvals, space and
-settings. Only this computer can open it, only with the link GitX prints, and
+`nodget page` opens a page with waiting plans, tools, approvals, space and
+settings. Only this computer can open it, only with the link Nodget prints, and
 it stops when you close it. Everything on it has a command too.
 
 ## Space
 
 ```bash
-gitx cache prune --dry-run
-gitx cache prune
-gitx cache clear
+nodget cache prune --dry-run
+nodget cache prune
+nodget cache clear
 ```
 
 `prune` keeps what installed tools need. `clear` empties the cache. Installed
@@ -255,16 +255,16 @@ tools have their own copy and keep working.
 
 | Place | Holds | Change it with |
 | --- | --- | --- |
-| `~/.gitx` | Installed tools, approvals, plans | `GITX_HOME` |
-| `~/.cache/gitx` | Downloads and search lists | `GITX_CACHE_DIR` |
-| `~/.config/gitx` | Rules and catalogs | `GITX_RULES` |
+| `~/.nodget` | Installed tools, approvals, plans | `NODGET_HOME` |
+| `~/.cache/nodget` | Downloads and search lists | `NODGET_CACHE_DIR` |
+| `~/.config/nodget` | Rules and catalogs | `NODGET_RULES` |
 
 Tool folders are read-only, so a tool cannot change itself. To delete one by
 hand, run `chmod -R u+w` on it first.
 
 ## Older commands
 
-`gitx inspect` shows a repository or package without running it. `gitx compare`
-shows what changed between two versions. `gitx exec` runs an npm command
+`nodget inspect` shows a repository or package without running it. `nodget compare`
+shows what changed between two versions. `nodget exec` runs an npm command
 through npm or pnpm, as earlier versions did. It is for the few packages that
-need several packages at once. `gitx run` is faster and remembers approvals.
+need several packages at once. `nodget run` is faster and remembers approvals.

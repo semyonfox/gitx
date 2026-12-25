@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Every mutable cache lives below BENCH_ROOT. A benchmark-created root moves to
 # the desktop trash on exit when gio is available. Existing npm, Bun, pnpm,
-# APT, and GitX caches are never cleared or reused.
+# APT, and Nodget caches are never cleared or reused.
 
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-GITX_BIN="${GITX_BIN:-$ROOT_DIR/target/release/gitx}"
+NODGET_BIN="${NODGET_BIN:-$ROOT_DIR/target/release/nodget}"
 PACKAGE="${PACKAGE:-cowsay@1.6.0}"
 PACKAGE_BIN="${PACKAGE_BIN:-cowsay}"
-PACKAGE_RUN_ARGS="${PACKAGE_RUN_ARGS:-gitx benchmark}"
+PACKAGE_RUN_ARGS="${PACKAGE_RUN_ARGS:-nodget benchmark}"
 LOCAL_QUERY="${LOCAL_QUERY:-ripgrep}"
 REGISTRY_QUERY="${REGISTRY_QUERY:-cowsay}"
-FORGE_QUERY="${FORGE_QUERY:-gitx}"
+FORGE_QUERY="${FORGE_QUERY:-nodget}"
 LIMIT="${LIMIT:-5}"
 REPEATS="${REPEATS:-3}"
 PUBLIC_REGISTRY="https://registry.npmjs.org"
@@ -25,7 +25,7 @@ fi
 if [[ -n "${BENCH_ROOT:-}" ]]; then
   BENCH_ROOT_CREATED=0
 else
-  BENCH_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/gitx-bench.XXXXXX")"
+  BENCH_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nodget-bench.XXXXXX")"
   BENCH_ROOT_CREATED=1
 fi
 
@@ -99,7 +99,7 @@ measure() {
     local function_name="$1"
     shift
     export -f "$function_name"
-    export GITX_BIN PACKAGE PACKAGE_BIN PACKAGE_RUN_ARGS PUBLIC_REGISTRY
+    export NODGET_BIN PACKAGE PACKAGE_BIN PACKAGE_RUN_ARGS PUBLIC_REGISTRY
     command=(bash -c "$function_name \"\$@\"" "$function_name" "$@")
   fi
 
@@ -190,12 +190,12 @@ raw_npm_global_list() {
     | jq -e --arg query "$query" '.dependencies | keys | any(. | ascii_downcase | contains($query | ascii_downcase))' >/dev/null
 }
 
-gitx_npm() {
+nodget_npm() {
   local cache_dir="$1"
   local -a args=()
   read -r -a args <<< "$PACKAGE_RUN_ARGS"
-  env GITX_RULES="$BENCH_ROOT/rules.toml" GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
-    "$GITX_BIN" exec "$PACKAGE" --backend npm --yes -- "${args[@]}"
+  env NODGET_RULES="$BENCH_ROOT/rules.toml" NODGET_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
+    "$NODGET_BIN" exec "$PACKAGE" --backend npm --yes -- "${args[@]}"
 }
 
 raw_npm() {
@@ -212,12 +212,12 @@ raw_bun_shared() {
   bunx "$PACKAGE" "${args[@]}"
 }
 
-gitx_pnpm() {
+nodget_pnpm() {
   local cache_dir="$1"
   local -a args=()
   read -r -a args <<< "$PACKAGE_RUN_ARGS"
-  env GITX_RULES="$BENCH_ROOT/rules.toml" GITX_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
-    "$GITX_BIN" exec "$PACKAGE" --backend pnpm --yes -- "${args[@]}"
+  env NODGET_RULES="$BENCH_ROOT/rules.toml" NODGET_CACHE_DIR="$cache_dir" npm_config_registry="$PUBLIC_REGISTRY" \
+    "$NODGET_BIN" exec "$PACKAGE" --backend pnpm --yes -- "${args[@]}"
 }
 
 raw_pnpm() {
@@ -230,7 +230,7 @@ raw_pnpm() {
 
 write_environment() {
   {
-    printf 'GitX comparison benchmark\n'
+    printf 'Nodget comparison benchmark\n'
     printf 'timestamp=%s\n' "$(date -Is)"
     printf 'package=%s\n' "$PACKAGE"
     printf 'package_bin=%s\n' "$PACKAGE_BIN"
@@ -244,7 +244,7 @@ write_environment() {
       . /etc/os-release
       printf 'os=%s %s\n' "$ID" "$VERSION_ID"
     fi
-    for tool in gitx npm bun pnpm git curl apt-cache dpkg-query snap cargo python3 jq; do
+    for tool in nodget npm bun pnpm git curl apt-cache dpkg-query snap cargo python3 jq; do
       if have "$tool"; then
         printf '%s=%s\n' "$tool" "$("$tool" --version 2>/dev/null | head -n 1)"
       else
@@ -254,8 +254,8 @@ write_environment() {
   } > "$ENVIRONMENT_TXT"
 }
 
-if [[ ! -x "$GITX_BIN" ]]; then
-  printf 'Building release GitX binary.\n'
+if [[ ! -x "$NODGET_BIN" ]]; then
+  printf 'Building release Nodget binary.\n'
   (cd "$ROOT_DIR" && cargo build --release --locked) || exit 1
 fi
 
@@ -265,96 +265,96 @@ printf 'Raw timing data: %s\n' "$RESULTS_TSV"
 
 printf '\nLocal catalog searches\n'
 if have dpkg-query; then
-  run_repeats gitx-system local 'GitX installed-system catalog' \
-    "$GITX_BIN" search "$LOCAL_QUERY" --source system --limit "$LIMIT" --format json
+  run_repeats nodget-system local 'Nodget installed-system catalog' \
+    "$NODGET_BIN" search "$LOCAL_QUERY" --source system --limit "$LIMIT" --format json
   run_repeats raw-dpkg local 'raw dpkg-query with equivalent filtering' raw_dpkg_query "$LOCAL_QUERY"
 else
   record_skip 'dpkg-query is unavailable'
 fi
 
 if have apt-cache; then
-  run_repeats gitx-apt local 'GitX APT cache catalog' \
-    "$GITX_BIN" search "$LOCAL_QUERY" --source apt --limit "$LIMIT" --format json
+  run_repeats nodget-apt local 'Nodget APT cache catalog' \
+    "$NODGET_BIN" search "$LOCAL_QUERY" --source apt --limit "$LIMIT" --format json
   run_repeats raw-apt local 'raw apt-cache search plus package details' raw_apt_cache "$LOCAL_QUERY"
 else
   record_skip 'apt-cache is unavailable'
 fi
 
 if have snap; then
-  run_repeats gitx-snap local 'GitX Snap catalog' \
-    "$GITX_BIN" search core --source snap --limit "$LIMIT" --format json
+  run_repeats nodget-snap local 'Nodget Snap catalog' \
+    "$NODGET_BIN" search core --source snap --limit "$LIMIT" --format json
   run_repeats raw-snap local 'raw snap list with filtering' raw_snap_list core
 else
   record_skip 'snap is unavailable'
 fi
 
 if have cargo; then
-  run_repeats gitx-cargo local 'GitX Cargo install catalog' \
-    "$GITX_BIN" search cargo --source cargo --limit "$LIMIT" --format json
+  run_repeats nodget-cargo local 'Nodget Cargo install catalog' \
+    "$NODGET_BIN" search cargo --source cargo --limit "$LIMIT" --format json
   run_repeats raw-cargo local 'raw cargo install list with filtering' raw_cargo_list cargo
 else
   record_skip 'cargo is unavailable'
 fi
 
 if have python3 && have jq; then
-  run_repeats gitx-python local 'GitX Python package catalog' \
-    "$GITX_BIN" search pip --source python --limit "$LIMIT" --format json
+  run_repeats nodget-python local 'Nodget Python package catalog' \
+    "$NODGET_BIN" search pip --source python --limit "$LIMIT" --format json
   run_repeats raw-python local 'raw pip JSON list with filtering' raw_python_list pip
 else
   record_skip 'python3 or jq is unavailable'
 fi
 
 if have npm && have jq; then
-  run_repeats gitx-npm-global local 'GitX global npm catalog' \
-    "$GITX_BIN" search codex --source npm-global --limit "$LIMIT" --format json
+  run_repeats nodget-npm-global local 'Nodget global npm catalog' \
+    "$NODGET_BIN" search codex --source npm-global --limit "$LIMIT" --format json
   run_repeats raw-npm-global local 'raw npm global JSON list with filtering' raw_npm_global_list codex
 else
   record_skip 'npm or jq is unavailable'
 fi
 
 printf '\nRemote discovery searches\n'
-run_repeats gitx-npm-search remote 'GitX npm registry search' \
-  env NPM_CONFIG_REGISTRY="$PUBLIC_REGISTRY" "$GITX_BIN" search "$REGISTRY_QUERY" --source npm --limit "$LIMIT" --format json
+run_repeats nodget-npm-search remote 'Nodget npm registry search' \
+  env NPM_CONFIG_REGISTRY="$PUBLIC_REGISTRY" "$NODGET_BIN" search "$REGISTRY_QUERY" --source npm --limit "$LIMIT" --format json
 run_repeats npm-search remote 'npm CLI registry search' \
   env npm_config_registry="$PUBLIC_REGISTRY" npm search "$REGISTRY_QUERY" --searchlimit="$LIMIT" --json
 run_repeats raw-npm-search remote 'raw npm registry search endpoint' \
   curl --fail --silent --show-error --connect-timeout 10 --max-time 15 \
-    --user-agent 'gitx-benchmark/0.2.0' \
+    --user-agent 'nodget-benchmark/0.2.0' \
     "$PUBLIC_REGISTRY/-/v1/search?text=$REGISTRY_QUERY&size=$LIMIT"
 
-run_repeats gitx-bun-search remote 'GitX Bun-selected registry search' \
+run_repeats nodget-bun-search remote 'Nodget Bun-selected registry search' \
   env BUN_CONFIG_REGISTRY="$PUBLIC_REGISTRY" NPM_CONFIG_REGISTRY="$PUBLIC_REGISTRY" \
-    "$GITX_BIN" search "$REGISTRY_QUERY" --source bun --limit "$LIMIT" --format json
+    "$NODGET_BIN" search "$REGISTRY_QUERY" --source bun --limit "$LIMIT" --format json
 run_repeats raw-bun-registry remote 'raw registry endpoint used by the Bun source' \
   curl --fail --silent --show-error --connect-timeout 10 --max-time 15 \
-    --user-agent 'gitx-benchmark/0.2.0' \
+    --user-agent 'nodget-benchmark/0.2.0' \
     "$PUBLIC_REGISTRY/-/v1/search?text=$REGISTRY_QUERY&size=$LIMIT"
 
-run_repeats gitx-github-search remote 'GitX GitHub repository search' \
-  env -u GITHUB_TOKEN "$GITX_BIN" search "$FORGE_QUERY" --source github --limit "$LIMIT" --format json
+run_repeats nodget-github-search remote 'Nodget GitHub repository search' \
+  env -u GITHUB_TOKEN "$NODGET_BIN" search "$FORGE_QUERY" --source github --limit "$LIMIT" --format json
 run_repeats raw-github-search remote 'raw GitHub repository search endpoint' \
   curl --fail --silent --show-error --connect-timeout 10 --max-time 15 \
-    --user-agent 'gitx-benchmark/0.2.0' -H 'Accept: application/vnd.github+json' \
+    --user-agent 'nodget-benchmark/0.2.0' -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/search/repositories?q=$FORGE_QUERY&per_page=$LIMIT"
 
-run_repeats gitx-gitlab-search remote 'GitX GitLab project search' \
-  env -u GITLAB_TOKEN "$GITX_BIN" search "$FORGE_QUERY" --source gitlab --limit "$LIMIT" --format json
+run_repeats nodget-gitlab-search remote 'Nodget GitLab project search' \
+  env -u GITLAB_TOKEN "$NODGET_BIN" search "$FORGE_QUERY" --source gitlab --limit "$LIMIT" --format json
 run_repeats raw-gitlab-search remote 'raw GitLab project search endpoint' \
   curl --fail --silent --show-error --connect-timeout 10 --max-time 15 \
-    --user-agent 'gitx-benchmark/0.2.0' \
+    --user-agent 'nodget-benchmark/0.2.0' \
     "https://gitlab.com/api/v4/projects?search=$FORGE_QUERY&simple=true&per_page=$LIMIT&order_by=star_count&sort=desc"
 
-run_repeats gitx-codeberg-search remote 'GitX Codeberg repository search' \
-  env -u CODEBERG_TOKEN "$GITX_BIN" search "$FORGE_QUERY" --source codeberg --limit "$LIMIT" --format json
+run_repeats nodget-codeberg-search remote 'Nodget Codeberg repository search' \
+  env -u CODEBERG_TOKEN "$NODGET_BIN" search "$FORGE_QUERY" --source codeberg --limit "$LIMIT" --format json
 run_repeats raw-codeberg-search remote 'raw Codeberg repository search endpoint' \
   curl --fail --silent --show-error --connect-timeout 10 --max-time 15 \
-    --user-agent 'gitx-benchmark/0.2.0' \
+    --user-agent 'nodget-benchmark/0.2.0' \
     "https://codeberg.org/api/v1/repos/search?q=$FORGE_QUERY&limit=$LIMIT"
 
 printf '\nIsolated package execution\n'
 printf 'npm and pnpm use a fresh cache for every cold sample. Bun may satisfy an exact package from its shared cache before writing the requested cache directory, so its native row is a warm-path measurement.\n'
 if have npm; then
-  run_package_pairs gitx-npm 'GitX preflight plus npm exec' gitx_npm
+  run_package_pairs nodget-npm 'Nodget preflight plus npm exec' nodget_npm
   run_package_pairs raw-npm 'npm exec with scripts ignored' raw_npm
 else
   record_skip 'npm is unavailable'
@@ -367,7 +367,7 @@ else
 fi
 
 if have pnpm; then
-  run_package_pairs gitx-pnpm 'GitX preflight plus pnpm dlx with an isolated cache' gitx_pnpm
+  run_package_pairs nodget-pnpm 'Nodget preflight plus pnpm dlx with an isolated cache' nodget_pnpm
   run_package_pairs raw-pnpm 'pnpm dlx with an isolated cache' raw_pnpm
 else
   record_skip 'pnpm is unavailable'

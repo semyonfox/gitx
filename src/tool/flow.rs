@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::{
     contract::{Stop, StopCode, json_mode, stop},
     display::shell_quote,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report, time,
 };
 
@@ -66,7 +66,7 @@ impl Session {
             Parsed::Local(path) => stop(
                 StopCode::CannotRunHere,
                 format!(
-                    "`{path}` is a folder on this computer. `gitx run {path}` starts it as it is"
+                    "`{path}` is a folder on this computer. `nodget run {path}` starts it as it is"
                 ),
             ),
             // a private name you tied to one source can only mean that one
@@ -87,17 +87,17 @@ impl Session {
                     .strip_prefix('@')
                     .filter(|_| super::logins::default_url(&self.home).is_ok());
                 if let Some(ours) = ours {
-                    stop = stop.next(format!("gitx {} gitx:{ours}", action.as_str()));
+                    stop = stop.next(format!("nodget {} nodget:{ours}", action.as_str()));
                 }
                 for prefix in ["npm", "pypi"] {
                     stop = stop.next(format!(
-                        "gitx {} {}",
+                        "nodget {} {}",
                         action.as_str(),
                         shell_quote(&format!("{prefix}:{name}"))
                     ));
                 }
                 Err(stop
-                    .next(format!("gitx search {}", shell_quote(plain(&name))))
+                    .next(format!("nodget search {}", shell_quote(plain(&name))))
                     .into())
             }
         }
@@ -151,7 +151,7 @@ impl Session {
                     &resolved.command,
                     options.command.as_deref(),
                 )?;
-                Ok::<_, GitxError>(resolved)
+                Ok::<_, NodgetError>(resolved)
             })
             .transpose()?;
         // installing without a version means the newest, running means the
@@ -177,7 +177,7 @@ impl Session {
     }
 
     /// Offline is easier to bear with the name of something that works.
-    fn offline_help(&self, tool: &ToolRef, error: GitxError) -> GitxError {
+    fn offline_help(&self, tool: &ToolRef, error: NodgetError) -> NodgetError {
         if !adapter::unreachable(&error) {
             return error;
         }
@@ -189,7 +189,7 @@ impl Session {
             stop = stop
                 .with("approved_version", &decision.version)
                 .next(format!(
-                    "gitx run {}",
+                    "nodget run {}",
                     shell_quote(&tool.at(&decision.version))
                 ));
         } else if let Ok(known) = decisions::all(&self.home) {
@@ -260,7 +260,7 @@ impl Session {
         }
     }
 
-    pub(super) fn refusal(&self, plan: &Plan, judged: &Judged) -> GitxError {
+    pub(super) fn refusal(&self, plan: &Plan, judged: &Judged) -> NodgetError {
         Stop::new(
             StopCode::Refused,
             format!(
@@ -324,7 +324,7 @@ impl Session {
                     ),
                 )
                 .next(format!(
-                    "gitx plan run {}",
+                    "nodget plan run {}",
                     shell_quote(&tool_of(resolved)?.at(&resolved.contents.version))
                 ))
                 .into());
@@ -361,7 +361,7 @@ impl Session {
         let status = status.map_err(home::io(&folder.path, "starting the tool in"))?;
         let code = exit_code(status);
         let body = json!({
-            "schema": "gitx.report/1",
+            "schema": "nodget.report/1",
             "ended_by": "tool",
             "code": code,
             "tool": resolved.contents.tool,
@@ -382,7 +382,7 @@ impl Session {
 fn default_scope(action: Action) -> Scope {
     match action {
         Action::Run => Scope::Exact,
-        // `gitx update` is itself a request, and still stops for risky changes
+        // `nodget update` is itself a request, and still stops for risky changes
         Action::Install => Scope::SafeUpdates,
     }
 }
@@ -390,10 +390,10 @@ fn default_scope(action: Action) -> Scope {
 /// A failure before the tool started also belongs in the report file.
 pub fn reported(path: Option<&PathBuf>, result: Result<()>) -> Result<()> {
     if let (Some(path), Err(error)) = (path, &result)
-        && !matches!(error, GitxError::ToolExit { .. })
+        && !matches!(error, NodgetError::ToolExit { .. })
     {
         let mut body = crate::contract::error_document(error);
-        body["schema"] = json!("gitx.report/1");
+        body["schema"] = json!("nodget.report/1");
         home::write_json(path, &body)?;
     }
     result
@@ -427,7 +427,7 @@ fn run_inner(request: Request) -> Result<()> {
     )
 }
 
-/// `gitx plan`: everything up to the question, and exit code 10 when a person
+/// `nodget plan`: everything up to the question, and exit code 10 when a person
 /// has to answer it.
 pub fn show_plan(action: Action, request: Request) -> Result<i32> {
     let session = Session::open()?;
@@ -438,7 +438,7 @@ pub fn show_plan(action: Action, request: Request) -> Result<i32> {
         Standing::Allowed => (
             0,
             format!(
-                "Allowed: {}\nNext: gitx apply {}",
+                "Allowed: {}\nNext: nodget apply {}",
                 judged.reasons.join(". "),
                 plan.id
             ),
@@ -446,7 +446,7 @@ pub fn show_plan(action: Action, request: Request) -> Result<i32> {
         Standing::NeedsApproval => (
             StopCode::NeedsApproval.exit_code(),
             format!(
-                "Needs approval. Nothing ran.\nNext: gitx approve {}",
+                "Needs approval. Nothing ran.\nNext: nodget approve {}",
                 plan.id
             ),
         ),
@@ -463,9 +463,9 @@ pub fn show_plan(action: Action, request: Request) -> Result<i32> {
 }
 
 pub(super) fn approved(id: &str, because: &str) -> Result<String> {
-    let next = format!("gitx apply {id}");
+    let next = format!("nodget apply {id}");
     crate::contract::answer(
-        &json!({"schema": "gitx.approval/1", "plan": id, "because": because, "next": [next]}),
+        &json!({"schema": "nodget.approval/1", "plan": id, "because": because, "next": [next]}),
         || format!("Allowed: {because}\nNext: {next}"),
     )
 }

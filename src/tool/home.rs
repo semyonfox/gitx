@@ -10,11 +10,11 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     install::InstallPaths,
 };
 
-/// Plans, yeses, tool folders and locks, all under `~/.gitx`.
+/// Plans, yeses, tool folders and locks, all under `~/.nodget`.
 #[derive(Debug, Clone)]
 pub struct Home {
     root: PathBuf,
@@ -71,7 +71,7 @@ impl Home {
         let path = self.lock_path(name);
         let file = open_lock(&path)?;
         let started = Instant::now();
-        let wait = std::env::var("GITX_LOCK_WAIT_MS")
+        let wait = std::env::var("NODGET_LOCK_WAIT_MS")
             .ok()
             .and_then(|value| value.parse().ok())
             .map_or(LOCK_WAIT, Duration::from_millis);
@@ -84,7 +84,7 @@ impl Home {
                 Err(TryLockError::WouldBlock) => {
                     return Err(Stop::new(
                         StopCode::Busy,
-                        format!("another GitX is changing `{name}`"),
+                        format!("another Nodget is changing `{name}`"),
                     )
                     .with("retry_after_seconds", RETRY_AFTER_SECONDS)
                     .into());
@@ -105,9 +105,9 @@ pub fn open_lock(path: &Path) -> Result<File> {
         .map_err(io(path, "opening lock"))
 }
 
-pub fn io(path: &Path, doing: &str) -> impl FnOnce(std::io::Error) -> GitxError + use<> {
+pub fn io(path: &Path, doing: &str) -> impl FnOnce(std::io::Error) -> NodgetError + use<> {
     let context = format!("{doing} {}", path.display());
-    move |source| GitxError::Io { context, source }
+    move |source| NodgetError::Io { context, source }
 }
 
 #[cfg(unix)]
@@ -129,7 +129,7 @@ pub fn read_json<T: DeserializeOwned>(path: &Path, what: &str) -> Result<Option<
     };
     serde_json::from_slice(&body)
         .map(Some)
-        .map_err(|source| GitxError::Json {
+        .map_err(|source| NodgetError::Json {
             context: format!("reading {what} {}", path.display()),
             source,
         })
@@ -140,7 +140,7 @@ pub fn read_json<T: DeserializeOwned>(path: &Path, what: &str) -> Result<Option<
 pub fn write_atomic(path: &Path, body: &[u8], executable: bool) -> Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| GitxError::Message(format!("{} has no parent", path.display())))?;
+        .ok_or_else(|| NodgetError::Message(format!("{} has no parent", path.display())))?;
     fs::create_dir_all(parent).map_err(io(parent, "creating"))?;
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(io(parent, "writing a file in"))?;
@@ -167,7 +167,7 @@ pub fn write_atomic(path: &Path, body: &[u8], executable: bool) -> Result<()> {
 }
 
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let body = serde_json::to_vec_pretty(value).map_err(|source| GitxError::Json {
+    let body = serde_json::to_vec_pretty(value).map_err(|source| NodgetError::Json {
         context: format!("encoding {}", path.display()),
         source,
     })?;

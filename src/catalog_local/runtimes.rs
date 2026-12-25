@@ -6,7 +6,7 @@ use super::{LOCAL_CATALOG_OUTPUT_LIMIT, installed_compatibility, matches_query, 
 use crate::{
     catalog::{CatalogAction, CatalogCandidate},
     display::shell_quote,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     toolchain,
 };
 
@@ -33,7 +33,7 @@ runpy.run_module("pip", run_name="__main__", alter_sys=True)
 
 pub(super) fn python_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     let python = python_program()
-        .ok_or_else(|| GitxError::MissingToolchain("python3 or python".to_string()))?;
+        .ok_or_else(|| NodgetError::MissingToolchain("python3 or python".to_string()))?;
     let context = "reading installed Python packages";
     let output = run_command(python, ["-c", PYTHON_LIST_PACKAGES], context)
         .or_else(|_| run_command(python, ["-c", PYTHON_PIP_LIST], context))?;
@@ -42,7 +42,7 @@ pub(super) fn python_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
 
 pub(super) fn npm_global_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
     if !toolchain::exists_on_path("npm") {
-        return Err(GitxError::MissingToolchain("npm".to_string()));
+        return Err(NodgetError::MissingToolchain("npm".to_string()));
     }
     // `npm ls` loads the whole global tree, but only its top level is listed
     if let Ok(root) = run_command("npm", ["root", "--global"], "finding the npm global root")
@@ -119,7 +119,7 @@ pub(super) fn parse_python_packages(
     query: &str,
 ) -> Result<Vec<CatalogCandidate>> {
     let packages: Vec<PythonPackage> =
-        serde_json::from_str(output).map_err(|source| GitxError::Json {
+        serde_json::from_str(output).map_err(|source| NodgetError::Json {
             context: "decoding installed Python package list".to_string(),
             source,
         })?;
@@ -164,7 +164,7 @@ pub(super) fn parse_npm_global_packages(
     output: &str,
     query: &str,
 ) -> Result<Vec<CatalogCandidate>> {
-    let list: NpmGlobalList = serde_json::from_str(output).map_err(|source| GitxError::Json {
+    let list: NpmGlobalList = serde_json::from_str(output).map_err(|source| NodgetError::Json {
         context: "decoding globally installed npm package list".to_string(),
         source,
     })?;

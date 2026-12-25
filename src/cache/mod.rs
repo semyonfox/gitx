@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 mod entries;
@@ -22,9 +22,9 @@ use entries::{
 use safety::{ensure_cache_marker, validate_cache_marker, validate_cache_root_for_removal};
 pub(crate) use safety::{home_dir, validate_managed_root};
 
-const CACHE_MARKER: &str = ".gitx-cache-v1";
-const CACHE_MARKER_CONTENTS: &str = "gitx-cache-v1\n";
-const CACHE_MARKER_TEMP_PREFIX: &str = ".gitx-cache-marker-";
+const CACHE_MARKER: &str = ".nodget-cache-v1";
+const CACHE_MARKER_CONTENTS: &str = "nodget-cache-v1\n";
+const CACHE_MARKER_TEMP_PREFIX: &str = ".nodget-cache-marker-";
 
 #[derive(Debug, Clone)]
 pub struct CachePaths {
@@ -76,27 +76,27 @@ impl CachePaths {
     pub fn discover() -> Result<Self> {
         // absolute, because backends are handed paths inside the cache and
         // resolve a relative one from their own working directory
-        if let Some(root) = env::var_os("GITX_CACHE_DIR") {
-            let root = std::path::absolute(&root).map_err(|source| GitxError::Io {
-                context: "resolving GITX_CACHE_DIR".to_string(),
+        if let Some(root) = env::var_os("NODGET_CACHE_DIR") {
+            let root = std::path::absolute(&root).map_err(|source| NodgetError::Io {
+                context: "resolving NODGET_CACHE_DIR".to_string(),
                 source,
             })?;
             return Ok(Self { root });
         }
 
         // the XDG spec says relative values are invalid, and an empty one
-        // would put the cache in whatever directory gitx runs from
+        // would put the cache in whatever directory nodget runs from
         if let Some(root) = env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .filter(|root| root.is_absolute())
         {
             return Ok(Self {
-                root: root.join("gitx"),
+                root: root.join("nodget"),
             });
         }
 
         Ok(Self {
-            root: home_dir("GITX_CACHE_DIR")?.join(".cache").join("gitx"),
+            root: home_dir("NODGET_CACHE_DIR")?.join(".cache").join("nodget"),
         })
     }
 
@@ -181,14 +181,14 @@ impl CachePaths {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(source) => {
-                return Err(GitxError::Io {
+                return Err(NodgetError::Io {
                     context: format!("inspecting cache root {}", self.root.display()),
                     source,
                 });
             }
         };
         if !root_metadata.is_dir() {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "cache root {} is not a safe directory",
                 self.root.display()
             )));
@@ -214,7 +214,7 @@ impl CachePaths {
     }
 
     fn canonical_root(&self) -> Result<PathBuf> {
-        self.root.canonicalize().map_err(|source| GitxError::Io {
+        self.root.canonicalize().map_err(|source| NodgetError::Io {
             context: format!("resolving cache root {}", self.root.display()),
             source,
         })
@@ -228,16 +228,16 @@ impl CachePaths {
 
     fn ensure_cache_root(&self) -> Result<()> {
         validate_managed_root(&self.root, "cache root")?;
-        fs::create_dir_all(&self.root).map_err(|source| GitxError::Io {
+        fs::create_dir_all(&self.root).map_err(|source| NodgetError::Io {
             context: format!("creating cache root {}", self.root.display()),
             source,
         })?;
-        let metadata = fs::symlink_metadata(&self.root).map_err(|source| GitxError::Io {
+        let metadata = fs::symlink_metadata(&self.root).map_err(|source| NodgetError::Io {
             context: format!("inspecting cache root {}", self.root.display()),
             source,
         })?;
         if !metadata.is_dir() {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "cache root {} is not a directory",
                 self.root.display()
             )));
@@ -248,7 +248,7 @@ impl CachePaths {
 
     fn ensure_managed_dir_inner(&self, path: &Path, canonical_root: &Path) -> Result<()> {
         if path == self.root || !path.starts_with(&self.root) {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "cache directory {} is outside the managed cache root",
                 path.display()
             )));
@@ -260,7 +260,7 @@ impl CachePaths {
         let mut current = self.root.clone();
         for component in relative.components() {
             let Component::Normal(part) = component else {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "cache directory {} is outside the managed cache root",
                     path.display()
                 )));
@@ -269,7 +269,7 @@ impl CachePaths {
             if let Err(source) = fs::create_dir(&current)
                 && source.kind() != std::io::ErrorKind::AlreadyExists
             {
-                return Err(GitxError::Io {
+                return Err(NodgetError::Io {
                     context: format!("creating cache directory {}", current.display()),
                     source,
                 });
@@ -277,7 +277,7 @@ impl CachePaths {
             let is_real_dir =
                 fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.is_dir());
             if !is_real_dir {
-                return Err(GitxError::Message(format!(
+                return Err(NodgetError::Message(format!(
                     "refusing unsafe cache directory {}",
                     current.display()
                 )));
@@ -288,16 +288,16 @@ impl CachePaths {
 
     fn validate_existing_managed_dir(&self, path: &Path, canonical_root: &Path) -> Result<()> {
         if path == self.root || !path.starts_with(&self.root) {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "cache directory {} is outside the managed cache root",
                 path.display()
             )));
         }
-        let metadata = fs::symlink_metadata(path).map_err(|source| GitxError::Io {
+        let metadata = fs::symlink_metadata(path).map_err(|source| NodgetError::Io {
             context: format!("inspecting cache directory {}", path.display()),
             source,
         })?;
-        let resolved = path.canonicalize().map_err(|source| GitxError::Io {
+        let resolved = path.canonicalize().map_err(|source| NodgetError::Io {
             context: format!("resolving cache directory {}", path.display()),
             source,
         })?;
@@ -306,7 +306,7 @@ impl CachePaths {
             || !resolved.starts_with(canonical_root)
             || resolved == canonical_root
         {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "refusing unsafe cache directory {}",
                 path.display()
             )));
@@ -353,7 +353,7 @@ pub fn clear_cache() -> Result<String> {
     if paths.root().exists() {
         validate_cache_root_for_removal(paths.root())?;
         validate_cache_marker(paths.root())?;
-        fs::remove_dir_all(paths.root()).map_err(|source| GitxError::Io {
+        fs::remove_dir_all(paths.root()).map_err(|source| NodgetError::Io {
             context: format!("clearing cache {}", paths.root().display()),
             source,
         })?;
@@ -364,7 +364,7 @@ pub fn clear_cache() -> Result<String> {
 
 pub fn remove_cache_key(key: &str) -> Result<String> {
     if key.is_empty() || key.chars().any(char::is_control) {
-        return Err(GitxError::Message(
+        return Err(NodgetError::Message(
             "cache keys cannot be empty or contain control characters".to_string(),
         ));
     }
@@ -379,7 +379,7 @@ pub fn remove_cache_key(key: &str) -> Result<String> {
         return Ok(format!("Removed cached {}", removed.join(", ")));
     }
 
-    Err(GitxError::Message(format!(
+    Err(NodgetError::Message(format!(
         "no cache entry found for `{key}`; cache root is {}",
         paths.root().display()
     )))

@@ -53,7 +53,7 @@ impl Decision {
     pub fn new(plan: &Plan, scope: Scope, via: Via) -> Self {
         let resolved = &plan.resolved;
         Self {
-            schema: "gitx.decision/1".to_string(),
+            schema: "nodget.decision/1".to_string(),
             tool_id: resolved.contents.id(),
             tool: resolved.contents.tool.clone(),
             version: resolved.contents.version.clone(),
@@ -126,7 +126,7 @@ fn read(home: &Home, start: &str) -> Result<Vec<Decision>> {
     Ok(found)
 }
 
-/// The newest approved release, which a plain `gitx run` uses again. By
+/// The newest approved release, which a plain `nodget run` uses again. By
 /// release date, so trying an old version once does not move you back to it.
 pub fn latest_for(home: &Home, tool: &str) -> Result<Option<Decision>> {
     Ok(of(home, tool)?

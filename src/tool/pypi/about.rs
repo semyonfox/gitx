@@ -6,7 +6,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 
 use crate::{
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http, time,
     tool::{
         model::{Facts, Notice, Weight},
@@ -37,7 +37,7 @@ impl Project {
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .and_then(reqwest::blocking::Response::json)
-            .map_err(|source| GitxError::Http {
+            .map_err(|source| NodgetError::Http {
                 context: format!("reading facts about {name}"),
                 source,
             })
@@ -91,7 +91,7 @@ pub fn public_facts(name: &str, version: &str, facts: &mut Facts) {
 pub fn standing(name: &str, version: &str) -> Result<Standing> {
     let project = match Project::fetch(name) {
         Ok(project) => project,
-        Err(GitxError::Http { source, .. }) if source.status() == Some(StatusCode::NOT_FOUND) => {
+        Err(NodgetError::Http { source, .. }) if source.status() == Some(StatusCode::NOT_FOUND) => {
             return Ok(Standing::Withdrawn("PyPI no longer has it".to_string()));
         }
         Err(error) => return Err(error),

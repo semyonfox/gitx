@@ -1,4 +1,4 @@
-//! `gitx page`: what GitX manages here, in your own browser. It listens on
+//! `nodget page`: what Nodget manages here, in your own browser. It listens on
 //! this computer only, at an address only the browser it opened knows, and ends
 //! when you close it. Everything on it is also a command.
 
@@ -24,7 +24,7 @@ use serde::Deserialize;
 
 use crate::{
     contract::{self, Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     share,
     tool::{self, Answer, UpdateRequest, manage, waiting},
 };
@@ -54,7 +54,7 @@ struct Page {
 fn random() -> Result<String> {
     let mut bytes = [0; 24];
     aws_lc_rs::rand::fill(&mut bytes)
-        .map_err(|_| GitxError::Message("this computer gave no random numbers".to_string()))?;
+        .map_err(|_| NodgetError::Message("this computer gave no random numbers".to_string()))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -66,7 +66,7 @@ pub fn serve(no_browser: bool) -> Result<()> {
         )
         .into());
     }
-    let io = |source| GitxError::Io {
+    let io = |source| NodgetError::Io {
         context: "opening the page".to_string(),
         source,
     };
@@ -90,7 +90,7 @@ pub fn serve(no_browser: bool) -> Result<()> {
             end: tokio::sync::Notify::new(),
             over: tokio::sync::Notify::new(),
         });
-        eprintln!("GitX is open at\n\n  {link}\n\nThe link works once. Close the page or press Ctrl+C to stop.");
+        eprintln!("Nodget is open at\n\n  {link}\n\nThe link works once. Close the page or press Ctrl+C to stop.");
         if !no_browser {
             share::open_page(&link);
         }
@@ -188,7 +188,7 @@ async fn guard(State(page): State<Arc<Page>>, request: Request, next: Next) -> R
     if !given.is_some_and(|given| same(given, &page.secret)) {
         return plain(
             StatusCode::FORBIDDEN,
-            "This page belongs to another browser. Run `gitx page` again to open it here.",
+            "This page belongs to another browser. Run `nodget page` again to open it here.",
         );
     }
     if let Ok(mut last) = page.last.lock() {
@@ -214,7 +214,7 @@ async fn open(State(page): State<Arc<Page>>, Query(given): Query<Key>) -> Respon
     if !right {
         return plain(
             StatusCode::FORBIDDEN,
-            "This link was used already. Run `gitx page` again for a new one.",
+            "This link was used already. Run `nodget page` again for a new one.",
         );
     }
     Redirect::to(&format!("/{}/", page.secret)).into_response()
@@ -231,7 +231,7 @@ async fn close(State(page): State<Arc<Page>>) -> Response {
         tokio::time::sleep(Duration::from_secs(1)).await;
         page.end.notify_one();
     });
-    shell(&html! { h1 { "GitX has stopped" } p { "You can close this tab. Run " code { "gitx page" } " to open it again." } }, false)
+    shell(&html! { h1 { "Nodget has stopped" } p { "You can close this tab. Run " code { "nodget page" } " to open it again." } }, false)
         .into_response()
 }
 
@@ -258,7 +258,7 @@ async fn act(State(page): State<Arc<Page>>, Form(form): Form<Act>) -> Redirect {
         Ok(Err(error)) => (false, crate::render_error(&error)),
         Err(_) => (
             false,
-            "GitX failed while doing that. Nothing else was changed".to_string(),
+            "Nodget failed while doing that. Nothing else was changed".to_string(),
         ),
     };
     if let Ok(mut last) = page.message.lock() {
@@ -331,7 +331,7 @@ fn perform(act: &Act) -> Result<String> {
         "unrule" => read(manage::forget_rule(&[name.to_string()]))
             .map(|_| format!("The rule for {name} is gone")),
         "set" => read(manage::set_rule(name, act.value.trim())).map(|_| "Saved".to_string()),
-        _ => Err(GitxError::Message(
+        _ => Err(NodgetError::Message(
             "that is not something this page does".to_string(),
         )),
     }
@@ -353,7 +353,7 @@ async fn show(State(page): State<Arc<Page>>) -> Response {
             .into_response(),
         Err(_) => plain(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "GitX could not read its own files",
+            "Nodget could not read its own files",
         ),
     }
 }

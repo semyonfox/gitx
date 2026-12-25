@@ -5,15 +5,14 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cache::{CachePaths, unix_now},
     catalog::HostPlatform,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
 };
 
 use super::DEFAULT_REGISTRY;
 use super::PackageSearchMatch;
+use super::platform::{engine_requirements, package_compatibility, platform_constraints};
 use super::registry::{PackageVersion, resolution_registry};
-use super::resolve::{
-    bin_names, engine_requirements, metadata_text, package_compatibility, platform_constraints,
-};
+use super::resolve::{bin_names, metadata_text};
 
 /// Bumped when older entries cannot be trusted. Schema 1 entries could hold
 /// script-less data copied from the abbreviated packument.
@@ -40,7 +39,7 @@ pub(super) struct PackageTagCache {
     pub(super) tags: HashMap<String, String>,
 }
 
-/// Return exact package versions already known to GitX without contacting the
+/// Return exact package versions already known to Nodget without contacting the
 /// registry. Corrupt or unsafe cache entries are ignored rather than trusted.
 pub fn search_cached(query: &str) -> Result<Vec<PackageSearchMatch>> {
     let paths = CachePaths::discover()?;
@@ -56,49 +55,55 @@ pub fn search_cached(query: &str) -> Result<Vec<PackageSearchMatch>> {
     let host = HostPlatform::detect();
     let mut matches = Vec::new();
     let versions_dir = paths.npm_versions_dir();
-    for package_entry in fs::read_dir(&versions_dir).map_err(|source| GitxError::Io {
+    for package_entry in fs::read_dir(&versions_dir).map_err(|source| NodgetError::Io {
         context: format!("reading npm version cache {}", versions_dir.display()),
         source,
     })? {
-        let package_entry = package_entry.map_err(|source| GitxError::Io {
+        let package_entry = package_entry.map_err(|source| NodgetError::Io {
             context: format!(
                 "reading npm version cache entry in {}",
                 versions_dir.display()
             ),
             source,
         })?;
-        let package_type = package_entry.file_type().map_err(|source| GitxError::Io {
-            context: format!(
-                "inspecting npm version cache entry {}",
-                package_entry.path().display()
-            ),
-            source,
-        })?;
+        let package_type = package_entry
+            .file_type()
+            .map_err(|source| NodgetError::Io {
+                context: format!(
+                    "inspecting npm version cache entry {}",
+                    package_entry.path().display()
+                ),
+                source,
+            })?;
         if !package_type.is_dir() || package_type.is_symlink() {
             continue;
         }
 
-        for version_entry in fs::read_dir(package_entry.path()).map_err(|source| GitxError::Io {
-            context: format!(
-                "reading npm package cache {}",
-                package_entry.path().display()
-            ),
-            source,
-        })? {
-            let version_entry = version_entry.map_err(|source| GitxError::Io {
+        for version_entry in
+            fs::read_dir(package_entry.path()).map_err(|source| NodgetError::Io {
+                context: format!(
+                    "reading npm package cache {}",
+                    package_entry.path().display()
+                ),
+                source,
+            })?
+        {
+            let version_entry = version_entry.map_err(|source| NodgetError::Io {
                 context: format!(
                     "reading npm package cache entry in {}",
                     package_entry.path().display()
                 ),
                 source,
             })?;
-            let version_type = version_entry.file_type().map_err(|source| GitxError::Io {
-                context: format!(
-                    "inspecting npm package cache entry {}",
-                    version_entry.path().display()
-                ),
-                source,
-            })?;
+            let version_type = version_entry
+                .file_type()
+                .map_err(|source| NodgetError::Io {
+                    context: format!(
+                        "inspecting npm package cache entry {}",
+                        version_entry.path().display()
+                    ),
+                    source,
+                })?;
             if !version_type.is_file() || version_type.is_symlink() {
                 continue;
             }
@@ -204,7 +209,7 @@ pub(super) fn write_version_cache(paths: &CachePaths, version: &PackageVersion) 
         registry: Some(resolution_registry()?),
         metadata: version.clone(),
     };
-    let body = serde_json::to_string_pretty(&cache).map_err(|source| GitxError::Json {
+    let body = serde_json::to_string_pretty(&cache).map_err(|source| NodgetError::Json {
         context: format!("encoding version cache {}", path.display()),
         source,
     })?;
@@ -246,7 +251,7 @@ pub(super) fn write_tag_cache(
         cached_at: unix_now(),
         tags: tags.clone(),
     };
-    let body = serde_json::to_string_pretty(&cache).map_err(|source| GitxError::Json {
+    let body = serde_json::to_string_pretty(&cache).map_err(|source| NodgetError::Json {
         context: format!("encoding tag cache {}", path.display()),
         source,
     })?;
@@ -258,10 +263,10 @@ pub(super) fn write_cache_file(path: &Path, body: &[u8], kind: &str) -> Result<(
     // callers create the directory through the managed cache checks
     let parent = path
         .parent()
-        .ok_or_else(|| GitxError::Message(format!("invalid cache path {}", path.display())))?;
+        .ok_or_else(|| NodgetError::Message(format!("invalid cache path {}", path.display())))?;
 
     let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|source| GitxError::Io {
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| NodgetError::Io {
             context: format!(
                 "creating temporary {kind} cache file in {}",
                 parent.display()
@@ -269,15 +274,17 @@ pub(super) fn write_cache_file(path: &Path, body: &[u8], kind: &str) -> Result<(
             source,
         })?;
     // no fsync: a torn entry after a crash is discarded as corrupt on read
-    temporary.write_all(body).map_err(|source| GitxError::Io {
-        context: format!("writing temporary {kind} cache file for {}", path.display()),
-        source,
-    })?;
+    temporary
+        .write_all(body)
+        .map_err(|source| NodgetError::Io {
+            context: format!("writing temporary {kind} cache file for {}", path.display()),
+            source,
+        })?;
 
     temporary
         .persist(path)
         .map(|_| ())
-        .map_err(|error| GitxError::Io {
+        .map_err(|error| NodgetError::Io {
             context: format!("persisting {kind} cache file {}", path.display()),
             source: error.error,
         })
@@ -309,7 +316,7 @@ pub(super) fn discard_cache_file(path: &Path, kind: &str) -> Result<()> {
     } else {
         fs::remove_file(path)
     };
-    removed.map_err(|source| GitxError::Io {
+    removed.map_err(|source| NodgetError::Io {
         context: format!("removing {kind} cache {}", path.display()),
         source,
     })

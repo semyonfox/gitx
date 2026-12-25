@@ -6,7 +6,7 @@ use std::{
 use crate::{
     contract::{Stop, StopCode},
     display::terminal_safe,
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     inspect,
     manifest::{MANIFEST_FILE, Manifest, resolve_entry},
     preflight, prompt, report,
@@ -25,15 +25,15 @@ pub struct RunRequest {
 /// Run a folder of yours as it is.
 pub fn run_folder(request: &RunRequest) -> Result<()> {
     let path = request.source.local_path().ok_or_else(|| {
-        GitxError::Message("only a folder on this computer runs this way".to_string())
+        NodgetError::Message("only a folder on this computer runs this way".to_string())
     })?;
     if !path.is_dir() {
-        return Err(GitxError::Message(format!(
+        return Err(NodgetError::Message(format!(
             "local source `{}` is not a directory",
             path.display()
         )));
     }
-    let dir = path.canonicalize().map_err(|io_error| GitxError::Io {
+    let dir = path.canonicalize().map_err(|io_error| NodgetError::Io {
         context: format!("resolving local source {}", path.display()),
         source: io_error,
     })?;
@@ -45,7 +45,7 @@ fn run_tool(dir: &Path, request: &RunRequest) -> Result<()> {
     let entry_path = resolve_entry(dir, &manifest.entry)?;
     let warnings = inspect::tool_warnings(&request.source, None, &manifest);
 
-    eprintln!("GitX run preflight");
+    eprintln!("Nodget run preflight");
     eprintln!("Source: {}", terminal_safe(request.source.raw()));
     eprintln!("Directory: {}", terminal_safe(&dir.display().to_string()));
     for line in inspect::manifest_lines(&manifest) {
@@ -75,7 +75,7 @@ fn run_tool(dir: &Path, request: &RunRequest) -> Result<()> {
         let empty = tempfile::Builder::new()
             .suffix(".toml")
             .tempfile()
-            .map_err(|source| GitxError::Io {
+            .map_err(|source| NodgetError::Io {
                 context: "creating an empty bun config".to_string(),
                 source,
             })?;
@@ -92,7 +92,7 @@ fn run_tool(dir: &Path, request: &RunRequest) -> Result<()> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    let status = command.status().map_err(|io_error| GitxError::Io {
+    let status = command.status().map_err(|io_error| NodgetError::Io {
         context: format!("running entrypoint {}", entry_path.display()),
         source: io_error,
     })?;
@@ -100,7 +100,7 @@ fn run_tool(dir: &Path, request: &RunRequest) -> Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(GitxError::ToolExit {
+        Err(NodgetError::ToolExit {
             command: manifest.name.clone(),
             code: status.code().unwrap_or(1),
         })
@@ -115,7 +115,7 @@ fn runtime_command(runtime: &str) -> Result<Command> {
         "python" => &["python3", "python"],
         "shell" => &["sh"],
         other => {
-            return Err(GitxError::Message(format!(
+            return Err(NodgetError::Message(format!(
                 "runtime `{other}` is not supported for execution yet"
             )));
         }
@@ -127,5 +127,5 @@ fn runtime_command(runtime: &str) -> Result<Command> {
         }
     }
 
-    Err(GitxError::MissingToolchain(candidates.join(", ")))
+    Err(NodgetError::MissingToolchain(candidates.join(", ")))
 }

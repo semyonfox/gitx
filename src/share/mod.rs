@@ -1,4 +1,4 @@
-//! `gitx login`, `gitx publish` and `gitx unpublish`.
+//! `nodget login`, `nodget publish` and `nodget unpublish`.
 
 use std::{
     env,
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     contract::{Stop, StopCode, answer, json_mode, stop},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     http,
     tool::{
         home::Home,
@@ -53,7 +53,7 @@ fn send(request: RequestBuilder, url: &str) -> Result<Response> {
     };
     let stop = Stop::new(code, said);
     Err(if code == StopCode::NeedsApproval {
-        stop.next(format!("gitx login {url}"))
+        stop.next(format!("nodget login {url}"))
     } else {
         stop
     }
@@ -64,7 +64,7 @@ fn read(answer: Response, url: &str) -> Result<Value> {
     answer.json().map_err(|_| {
         Stop::new(
             StopCode::SourceUnreachable,
-            format!("{url} gave an answer GitX cannot read"),
+            format!("{url} gave an answer Nodget cannot read"),
         )
         .into()
     })
@@ -91,7 +91,7 @@ pub fn login(request: &LoginRequest) -> Result<String> {
             StopCode::HashMismatch,
             format!("{url} now signs with another key than it did before. Ask whoever runs it whether they changed it"),
         )
-        .next(format!("gitx logout {url}  # forgets the old key"))
+        .next(format!("nodget logout {url}  # forgets the old key"))
         .into());
     }
     let token = match &request.key_from_input {
@@ -122,10 +122,10 @@ pub fn login(request: &LoginRequest) -> Result<String> {
         logins.default = Some(url.clone());
     })?;
     answer(
-        &json!({ "schema": "gitx.login/1", "registry": url, "name": name, "next": ["gitx publish --dry-run"] }),
+        &json!({ "schema": "nodget.login/1", "registry": url, "name": name, "next": ["nodget publish --dry-run"] }),
         || {
             format!(
-                "Signed in to {url} as {name}.\nNames such as gitx:{name}/tool now come from there."
+                "Signed in to {url} as {name}.\nNames such as nodget:{name}/tool now come from there."
             )
         },
     )
@@ -135,7 +135,7 @@ fn with_key(url: &str, name: &str) -> Result<String> {
     let mut key = String::new();
     std::io::stdin()
         .read_line(&mut key)
-        .map_err(|source| GitxError::Io {
+        .map_err(|source| NodgetError::Io {
             context: "reading the account key".to_string(),
             source,
         })?;
@@ -284,7 +284,7 @@ pub fn logout(url: Option<&str>) -> Result<String> {
         }
     })?;
     answer(
-        &json!({ "schema": "gitx.logout/1", "registry": url, "token_ended": ended }),
+        &json!({ "schema": "nodget.logout/1", "registry": url, "token_ended": ended }),
         || {
             if ended {
                 format!("Signed out of {url}.")
@@ -301,11 +301,11 @@ pub fn unpublish(release: &str, reason: &str, bring_back: bool, yes: bool) -> Re
     let home = Home::open()?;
     let url = logins::default_url(&home)?;
     let registry = logins::registry(&home, &url)?;
-    let name = release.strip_prefix("gitx:").unwrap_or(release);
+    let name = release.strip_prefix("nodget:").unwrap_or(release);
     let Some((name, version)) = name.rsplit_once('@').filter(|(name, _)| !name.is_empty()) else {
         return stop(
             StopCode::NotFound,
-            "name one release, such as gitx:mira/shipit@1.0.0",
+            "name one release, such as nodget:mira/shipit@1.0.0",
         );
     };
     let package = if name.starts_with('@') {
@@ -332,17 +332,17 @@ pub fn unpublish(release: &str, reason: &str, bring_back: bool, yes: bool) -> Re
     let body = json!({ "package": package, "version": version, "reason": reason });
     let request = signed(
         http::client()?
-            .post(format!("{url}/-/gitx/{what}"))
+            .post(format!("{url}/-/nodget/{what}"))
             .json(&body),
         &registry,
     );
     let done = read(send(request, &url)?, &url)?;
     let state = done["state"].as_str().unwrap_or_default().to_string();
     answer(
-        &json!({ "schema": "gitx.unpublish/1", "package": package, "version": version, "state": state }),
+        &json!({ "schema": "nodget.unpublish/1", "package": package, "version": version, "state": state }),
         || match state.as_str() {
             "withdrawn" => format!(
-                "Took back {package}@{version}. New installs skip it, and projects that already name it still work.\nThe number {version} can't be used again. To bring it back: gitx unpublish --undo {release}"
+                "Took back {package}@{version}. New installs skip it, and projects that already name it still work.\nThe number {version} can't be used again. To bring it back: nodget unpublish --undo {release}"
             ),
             "discouraged" => format!(
                 "{package}@{version} is too old or too widely used to take back, so it now carries a warning: {}",
@@ -394,7 +394,7 @@ fn ci_token(url: &str, package: &str) -> Result<Option<String>> {
 }
 
 pub(crate) fn here() -> Result<PathBuf> {
-    env::current_dir().map_err(|source| GitxError::Io {
+    env::current_dir().map_err(|source| NodgetError::Io {
         context: "finding the current folder".to_string(),
         source,
     })

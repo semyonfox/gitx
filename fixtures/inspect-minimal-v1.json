@@ -7,7 +7,7 @@
   "resolvedCommit": null,
   "package": null,
   "packageVersion": null,
-  "manifestPath": "./fixtures/minimal-tool/gitx.toml",
+  "manifestPath": "./fixtures/minimal-tool/nodget.toml",
   "manifestFound": true,
   "toolName": "minimal",
   "entrypoint": "index.js",

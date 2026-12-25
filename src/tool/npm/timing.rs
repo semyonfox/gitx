@@ -12,7 +12,7 @@ use super::{lock::Lock, prepare};
 use crate::{
     contract,
     display::{Style, colorize},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     report,
     tool::{
         engine::Engine,
@@ -151,7 +151,7 @@ pub fn measure() -> Result<String> {
         .map(|(name, timed)| (name, timed.ms))
         .collect();
     contract::answer(
-        &json!({"schema": "gitx.engines/1", "ms": times, "failed": failed, "used": used}),
+        &json!({"schema": "nodget.engines/1", "ms": times, "failed": failed, "used": used}),
         || {
             let mut lines = vec![format!("{PACKAGES} made-up packages, best of {ROUNDS}")];
             for (name, ms) in &times {
@@ -187,7 +187,7 @@ fn made_up(room: &std::path::Path) -> Result<MadeUp> {
     let mut places = serde_json::Map::new();
     let mut files = BTreeMap::new();
     for number in 0..PACKAGES {
-        let name = format!("gitx-timing-{number}");
+        let name = format!("nodget-timing-{number}");
         let manifest = json!({"name": name, "version": "1.0.0"}).to_string();
         let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
@@ -220,24 +220,23 @@ fn made_up(room: &std::path::Path) -> Result<MadeUp> {
         wanted.insert(name, json!("1.0.0"));
     }
     let package =
-        json!({"name": "gitx-tool", "version": "0.0.0", "private": true, "dependencies": wanted});
+        json!({"name": "nodget-tool", "version": "0.0.0", "private": true, "dependencies": wanted});
     places.insert(
         String::new(),
-        json!({"name": "gitx-tool", "version": "0.0.0", "dependencies": wanted}),
+        json!({"name": "nodget-tool", "version": "0.0.0", "dependencies": wanted}),
     );
     let lock = Lock::parse(
-        &json!({"name": "gitx-tool", "version": "0.0.0", "lockfileVersion": 3, "requires": true, "packages": places}).to_string(),
+        &json!({"name": "nodget-tool", "version": "0.0.0", "lockfileVersion": 3, "requires": true, "packages": places}).to_string(),
     )?;
-    let packages = lock
-        .for_this_computer()?
-        .into_iter()
-        .map(|entry| {
-            let path = files
-                .get(&entry.name)
-                .cloned()
-                .ok_or_else(|| GitxError::Message(format!("no test package {}", entry.name)))?;
-            Ok((entry, path))
-        })
-        .collect::<Result<_>>()?;
+    let packages =
+        lock.for_this_computer()?
+            .into_iter()
+            .map(|entry| {
+                let path = files.get(&entry.name).cloned().ok_or_else(|| {
+                    NodgetError::Message(format!("no test package {}", entry.name))
+                })?;
+                Ok((entry, path))
+            })
+            .collect::<Result<_>>()?;
     Ok((package.to_string(), lock, packages))
 }

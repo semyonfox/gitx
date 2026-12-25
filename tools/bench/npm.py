@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dev-only comparison of one-off package runners on a synthetic loopback registry
 
-usage: ./tools/bench/npm.py [--gitx PATH] [--iterations N] [--output PATH]
+usage: ./tools/bench/npm.py [--nodget PATH] [--iterations N] [--output PATH]
                           [--only checks|timings]
 
 every home, cache and package lives in a temporary directory, and nothing
@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # workloads are not comparable
 WORKLOAD = "npm-1"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RUNNERS = ("gitx-npm", "gitx-pnpm", "npm", "pnpm", "bun")
+RUNNERS = ("nodget-npm", "nodget-pnpm", "npm", "pnpm", "bun")
 
 
 def cli(text):
@@ -112,9 +112,9 @@ class Registry:
 class Host:
     """a throwaway home with its own caches, PATH and working directory"""
 
-    def __init__(self, scratch, registry, gitx):
+    def __init__(self, scratch, registry, nodget):
         self.root = pathlib.Path(tempfile.mkdtemp(dir=scratch))
-        self.registry, self.gitx = registry, gitx
+        self.registry, self.nodget = registry, nodget
         self.work, self.bin = self.root / "work", self.root / "bin"
         for directory in (self.work, self.bin, self.root / "tmp"):
             directory.mkdir()
@@ -123,10 +123,10 @@ class Host:
             "HOME": str(self.root),
             "TMPDIR": str(self.root / "tmp"),
             "PATH": f"{self.bin}:{os.environ['PATH']}",
-            "GITX_CACHE_DIR": str(self.root / "gitx"),
-            "GITX_HOME": str(self.root / "gitx-home"),
-            "GITX_RULES": str(self.root / "agreed.toml"),
-            "GITX_NPM_REGISTRY": registry.url,
+            "NODGET_CACHE_DIR": str(self.root / "nodget"),
+            "NODGET_HOME": str(self.root / "nodget-home"),
+            "NODGET_RULES": str(self.root / "agreed.toml"),
+            "NODGET_NPM_REGISTRY": registry.url,
             "npm_config_registry": f"{registry.url}/",
             "npm_config_update_notifier": "false",
             "pnpm_config_registry": f"{registry.url}/",
@@ -136,8 +136,8 @@ class Host:
 
     def command(self, runner, spec, args=("ok",)):
         return {
-            "gitx-npm": [self.gitx, "exec", spec, "--backend", "npm", "--yes", "--", *args],
-            "gitx-pnpm": [self.gitx, "exec", spec, "--backend", "pnpm", "--yes", "--", *args],
+            "nodget-npm": [self.nodget, "exec", spec, "--backend", "npm", "--yes", "--", *args],
+            "nodget-pnpm": [self.nodget, "exec", spec, "--backend", "pnpm", "--yes", "--", *args],
             "npm": ["npm", "exec", "--yes", "--", spec, *args],
             "pnpm": ["pnpm", "dlx", spec, *args],
             "bun": ["bunx", spec, *args],
@@ -219,13 +219,13 @@ def outcome(result):
     return f"exit {result['code']}: {text[-1][:160] if text else '(no output)'}"
 
 
-def check_runner(runner, scratch, gitx):
+def check_runner(runner, scratch, nodget):
     # its own registry and marker, so moving a tag cannot reach another check
     marker = pathlib.Path(scratch) / f"hook-ran-{runner}"
     registry = workload_registry(marker)
 
     def host():
-        return Host(scratch, registry, gitx)
+        return Host(scratch, registry, nodget)
 
     results = {}
     local = host()
@@ -261,27 +261,27 @@ UPDATES = {
 }
 
 
-def check_update(case, scratch, gitx):
+def check_update(case, scratch, nodget):
     """decline, then accept, the update of a working install"""
     change, signal = UPDATES[case]
     registry = workload_registry(pathlib.Path(scratch) / f"hook-ran-update-{case}")
     files = {"cli.js": cli("'tool', '1.0.0'")}
     plain = {"bin": {"tool": "cli.js"}, "_npmUser": {"name": "usual"}}
     registry.publish("tool", "1.0.0", files, **plain)
-    host = Host(scratch, registry, gitx)
-    installed = host.run([gitx, "install", "tool", "--as", "bench-tool", "--yes"])
+    host = Host(scratch, registry, nodget)
+    installed = host.run([nodget, "install", "tool", "--as", "bench-tool", "--yes"])
     if installed["code"] != 0:
         raise SystemExit(f"could not install the {case} fixture: {outcome(installed)}")
 
     text = cli("'tool', '2.0.0'")
     hidden = ("scripts",) if case == "hidden_script" else ()
     registry.publish("tool", "2.0.0", {"cli.js": text, "other.js": text}, hidden, **{**plain, **change})
-    home = host.root / "gitx-home"
+    home = host.root / "nodget-home"
     managed = [home / "installed" / "bench-tool.json", home / "bin" / "bench-tool"]
     before = [path.read_bytes() for path in managed]
-    code, screen = host.answer([gitx, "update", "bench-tool"], b"n\n")
+    code, screen = host.answer([nodget, "update", "bench-tool"], b"n\n")
     kept = [path.read_bytes() for path in managed] == before
-    update = host.run([gitx, "update", "bench-tool", "--yes"])
+    update = host.run([nodget, "update", "bench-tool", "--yes"])
     return {
         "change_shown_before_deciding": signal in screen if signal else "publisher changed" not in screen.lower(),
         "screen_lines": len(screen.splitlines()),
@@ -291,14 +291,14 @@ def check_update(case, scratch, gitx):
     }
 
 
-def run_checks(runners, scratch, gitx):
+def run_checks(runners, scratch, nodget):
     # a busy shared host gets one runner at a time
     workers = 2 if os.getloadavg()[0] < (os.cpu_count() or 1) else 1
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        jobs = {runner: pool.submit(check_runner, runner, scratch, gitx) for runner in runners}
-        updates = {name: pool.submit(check_update, name, scratch, gitx) for name in UPDATES}
+        jobs = {runner: pool.submit(check_runner, runner, scratch, nodget) for runner in runners}
+        updates = {name: pool.submit(check_update, name, scratch, nodget) for name in UPDATES}
         checks = {runner: job.result() for runner, job in jobs.items()}
-        checks["gitx-update"] = {name: job.result() for name, job in updates.items()}
+        checks["nodget-update"] = {name: job.result() for name, job in updates.items()}
     return checks
 
 
@@ -325,13 +325,13 @@ def summarise(samples):
     }
 
 
-def time_runners(runners, iterations, scratch, gitx):
+def time_runners(runners, iterations, scratch, nodget):
     registry = workload_registry(pathlib.Path(scratch) / "hook-ran-timings")
     samples = {}
     # interleaved, so a load spike on a shared host hits every runner alike
     for _ in range(iterations):
         for runner in runners:
-            host = Host(scratch, registry, gitx)
+            host = Host(scratch, registry, nodget)
             for phase in ("cold", "warm"):
                 result = host.run(host.command(runner, "demo@2.0.0"))
                 if result["code"] != 0 or result["stdout"] != "demo 2.0.0 leaf-1.0.0 ok":
@@ -350,26 +350,26 @@ def first_line(*command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--gitx", default=str(ROOT / "target/release/gitx"))
+    parser.add_argument("--nodget", default=str(ROOT / "target/release/nodget"))
     parser.add_argument("--iterations", type=int, default=5)
     parser.add_argument("--output")
     parser.add_argument("--only", choices=("checks", "timings"))
     options = parser.parse_args()
-    gitx = str(pathlib.Path(options.gitx).resolve(strict=True))
+    nodget = str(pathlib.Path(options.nodget).resolve(strict=True))
     runners = [runner for runner in RUNNERS if shutil.which({"bun": "bunx"}.get(runner, runner.split("-")[-1]))]
 
     load = os.getloadavg()[0]
-    scratch = tempfile.mkdtemp(prefix="gitx-npm-bench-")
+    scratch = tempfile.mkdtemp(prefix="nodget-npm-bench-")
     try:
-        checks = {} if options.only == "timings" else run_checks(runners, scratch, gitx)
-        scenarios = {} if options.only == "checks" else time_runners(runners, options.iterations, scratch, gitx)
+        checks = {} if options.only == "timings" else run_checks(runners, scratch, nodget)
+        scenarios = {} if options.only == "checks" else time_runners(runners, options.iterations, scratch, nodget)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
     report = {
         "workload": WORKLOAD,
         "commit": first_line("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"),
-        "gitx_sha256": hashlib.sha256(pathlib.Path(gitx).read_bytes()).hexdigest(),
+        "nodget_sha256": hashlib.sha256(pathlib.Path(nodget).read_bytes()).hexdigest(),
         "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "host": {
             "cores": os.cpu_count(),

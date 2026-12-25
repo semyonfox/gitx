@@ -1,4 +1,4 @@
-//! npm packages. npm works out the package list, GitX fetches and checks the
+//! npm packages. npm works out the package list, Nodget fetches and checks the
 //! files, and an engine only unpacks them.
 
 use std::{collections::BTreeMap, path::Path};
@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     contract::{Stop, StopCode},
-    error::{GitxError, Result},
+    error::{NodgetError, Result},
     toolchain,
 };
 
@@ -48,7 +48,7 @@ pub fn resolve(
         .map_err(|error| why_missing(tool, registry, error))?;
     let package = |spec: &str| {
         serde_json::json!({
-            "name": "gitx-tool",
+            "name": "nodget-tool",
             "version": "0.0.0",
             "private": true,
             "dependencies": { name: spec },
@@ -68,7 +68,7 @@ pub fn resolve(
     root.check_platform(&tool.id())?;
 
     let packages = lock.for_this_computer()?;
-    // npm's packages arrive through a GitX registry with npm's own signatures
+    // npm's packages arrive through a Nodget registry with npm's own signatures
     let keys = registry.trusted_keys();
     if !keys.is_empty() {
         signed::check(&packages, registry, cache, &keys)?;
@@ -141,11 +141,11 @@ pub fn first_release(cache: &FileCache, name: &str) -> Option<u64> {
 
 /// A version that was taken back is missing for a reason, which the registry
 /// knows.
-fn why_missing(tool: &ToolRef, registry: &Registry, error: GitxError) -> GitxError {
-    let (GitxError::Stop(stop), Some(version)) = (&error, &tool.requested) else {
+fn why_missing(tool: &ToolRef, registry: &Registry, error: NodgetError) -> NodgetError {
+    let (NodgetError::Stop(stop), Some(version)) = (&error, &tool.requested) else {
         return error;
     };
-    if tool.origin != super::spec::Origin::Gitx || stop.code != StopCode::NotFound {
+    if tool.origin != super::spec::Origin::Nodget || stop.code != StopCode::NotFound {
         return error;
     }
     let (word, why) = match crate::share::standing(registry, &tool.npm_name(), version) {
@@ -193,7 +193,7 @@ pub fn node_version() -> Result<String> {
         .to_string())
 }
 
-pub fn missing(program: &str) -> GitxError {
+pub fn missing(program: &str) -> NodgetError {
     Stop::new(
         StopCode::CannotRunHere,
         format!("npm tools need `{program}`, which is not on PATH"),

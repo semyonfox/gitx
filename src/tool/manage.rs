@@ -1,4 +1,4 @@
-//! Rules, private sources, saved approvals, and what this GitX can do.
+//! Rules, private sources, saved approvals, and what this Nodget can do.
 
 use serde_json::json;
 
@@ -28,7 +28,7 @@ pub(crate) fn needs_person(what: &str) -> Result<()> {
     let otherwise = Stop::new(
         StopCode::NeedsApproval,
         format!(
-            "{what} changes what may run without asking, so a person has to do it at a terminal or on `gitx page`"
+            "{what} changes what may run without asking, so a person has to do it at a terminal or on `nodget page`"
         ),
     );
     prompt::confirm(&format!("This is {what}. Go ahead?"), otherwise)
@@ -91,7 +91,7 @@ pub fn forget_rule(tools: &[String]) -> Result<String> {
                 StopCode::NotFound,
                 format!("you have no rule for `{}`", terminal_safe(tool)),
             )
-            .next("gitx rules")
+            .next("nodget rules")
             .into());
         }
         if loosens {
@@ -110,7 +110,7 @@ pub fn show_rules() -> Result<String> {
     let rules = Rules::load()?;
     let user = rules.user();
     let document = json!({
-        "schema": "gitx.rules/1",
+        "schema": "nodget.rules/1",
         "path": rules::user_path()?,
         "default": user.default.unwrap_or(Answer::Ask),
         "min_age_hours": rules.min_age_seconds() / 3_600,
@@ -192,7 +192,7 @@ pub fn set_rule(key: &str, value: &str) -> Result<String> {
     };
     let number = || {
         value.parse::<u64>().map_err(|_| {
-            crate::error::GitxError::from(Stop::new(
+            crate::error::NodgetError::from(Stop::new(
                 StopCode::NotFound,
                 format!("`{key}` is a whole number"),
             ))
@@ -307,7 +307,7 @@ pub fn add_source(name: &str, url: &str, token_env: Option<String>) -> Result<St
     file.sources.insert(name.to_string(), source);
     rules::write_user(&file)?;
     say(format!(
-        "Added {}. Nothing uses it until a name is bound to it.\nNext: gitx source bind \"@scope/*\" {name}",
+        "Added {}. Nothing uses it until a name is bound to it.\nNext: nodget source bind \"@scope/*\" {name}",
         terminal_safe(name)
     ))
 }
@@ -320,7 +320,7 @@ pub fn bind_source(pattern: &str, source: &str) -> Result<String> {
             format!("there is no source called `{source}`"),
         )
         .with("sources", file.sources.keys().collect::<Vec<_>>())
-        .next(format!("gitx source add {source} <url>"))
+        .next(format!("nodget source add {source} <url>"))
         .into());
     }
     // the names could already be allowed, and would now come from elsewhere
@@ -385,7 +385,7 @@ pub fn approvals() -> Result<String> {
         .collect();
     answer(
         &json!({
-            "schema": "gitx.approvals/1",
+            "schema": "nodget.approvals/1",
             "approvals": rows,
             "waiting": waiting.iter().map(|plan| json!({"plan": plan.id, "title": plan.title})).collect::<Vec<_>>(),
         }),
@@ -394,7 +394,7 @@ pub fn approvals() -> Result<String> {
                 .iter()
                 .map(|plan| {
                     format!(
-                        "waiting: {}. gitx approve {}",
+                        "waiting: {}. nodget approve {}",
                         terminal_safe(&plan.title),
                         plan.id
                     )
@@ -443,7 +443,7 @@ pub fn forget(tool: &str) -> Result<String> {
             String::new()
         } else {
             format!(
-                ". The installed `{0}` still starts. `gitx remove {0}` takes it away",
+                ". The installed `{0}` still starts. `nodget remove {0}` takes it away",
                 kept.join("`, `")
             )
         }
@@ -489,7 +489,7 @@ pub fn capabilities() -> Result<String> {
         .into_iter()
         .map(|origin| {
             let (needs, undo): (&[&str], bool) = match origin {
-                Origin::Npm | Origin::Gitx => (&["node", "npm"], true),
+                Origin::Npm | Origin::Nodget => (&["node", "npm"], true),
                 Origin::Pypi => (&["uv"], true),
                 Origin::Git => (&["git"], true),
                 Origin::Cargo => (&["cargo"], true),
@@ -515,24 +515,24 @@ pub fn capabilities() -> Result<String> {
         .map(|code| json!({"code": code.exit_code(), "reason": code, "meaning": code.meaning()}))
         .collect();
     let document = json!({
-        "schema": "gitx.capabilities/1",
+        "schema": "nodget.capabilities/1",
         "version": env!("CARGO_PKG_VERSION"),
         "platform": super::model::platform(),
         "sources": sources,
         "sandbox": super::sandbox::works_here(),
         "engines": Engine::ALL.into_iter().filter(|engine| has(engine.as_str())).map(Engine::as_str).collect::<Vec<_>>(),
-        "formats": ["gitx.error/1", "gitx.search/1", "gitx.device-search/2", "gitx.plan/1", "gitx.report/1", "gitx.prepared/1", "gitx.list/1", "gitx.update/1", "gitx.undo/1", "gitx.tools/1"],
+        "formats": ["nodget.error/1", "nodget.search/1", "nodget.device-search/2", "nodget.plan/1", "nodget.report/1", "nodget.prepared/1", "nodget.list/1", "nodget.update/1", "nodget.undo/1", "nodget.tools/1"],
         "exit_codes": codes,
         "steps": [
-            "gitx search \"what you need\" --json",
-            "gitx plan run <source>:<name> --json -- <args>",
-            "gitx apply <plan>",
+            "nodget search \"what you need\" --json",
+            "nodget plan run <source>:<name> --json -- <args>",
+            "nodget apply <plan>",
         ],
         "contains_running_tools": false,
     });
     if !json_mode() {
         return serde_json::to_string_pretty(&document).map_err(|source| {
-            crate::error::GitxError::Json {
+            crate::error::NodgetError::Json {
                 context: "listing capabilities".to_string(),
                 source,
             }

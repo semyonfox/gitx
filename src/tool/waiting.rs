@@ -96,9 +96,10 @@ pub fn approve(ids: &[String]) -> Result<String> {
     for id in ids {
         approve_one(&session, id)?;
     }
-    answer(&json!({"schema": "gitx.approval/1", "plans": ids}), || {
-        format!("Allowed {} plans", ids.len())
-    })
+    answer(
+        &json!({"schema": "nodget.approval/1", "plans": ids}),
+        || format!("Allowed {} plans", ids.len()),
+    )
 }
 
 fn approve_one(session: &Session, id: &str) -> Result<String> {
@@ -156,7 +157,7 @@ pub fn say_yes(id: &str, safe_updates: bool) -> Result<String> {
         return Ok(text);
     }
     Ok(format!(
-        "{} may run now. Go back to whoever asked, or run `gitx apply {id}`",
+        "{} may run now. Go back to whoever asked, or run `nodget apply {id}`",
         plan.pinned()
     ))
 }
@@ -186,7 +187,7 @@ pub(super) fn discard_for(home: &Home, tool: &str) {
     }
 }
 
-/// `gitx inspect`: the same facts, for someone who is only curious.
+/// `nodget inspect`: the same facts, for someone who is only curious.
 pub fn look(input: &str) -> Result<String> {
     let session = Session::open()?;
     let tool = session.exact_tool(input, Action::Run)?;
@@ -195,10 +196,10 @@ pub fn look(input: &str) -> Result<String> {
     let mut document = plan.document(&judged);
     if let Some(fields) = document.as_object_mut() {
         fields.retain(|key, _| !matches!(key.as_str(), "plan" | "id" | "next" | "expires_at"));
-        fields.insert("schema".to_string(), json!("gitx.facts/1"));
+        fields.insert("schema".to_string(), json!("nodget.facts/1"));
     }
     answer(&document, || {
         let run = crate::display::shell_quote(&plan.pinned());
-        format!("{}\nNext: gitx run {run}", ask::facts(&plan, &judged))
+        format!("{}\nNext: nodget run {run}", ask::facts(&plan, &judged))
     })
 }
