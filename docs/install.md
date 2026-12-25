@@ -77,11 +77,47 @@ and the commit it came from.
 
 Do the same again with the new version. Installed tools and approvals stay.
 
+## Coming from GitX 0.4
+
+Nodget is GitX with a new name. It keeps its files in new folders and does not
+read the old ones, so nothing carries over by itself. Your old commands go on
+working until you remove them.
+
+1. Write down what you have, and remove it. `list` shows the source and version
+   to install again:
+
+   ```bash
+   gitx list
+   gitx remove NAME
+   ```
+
+2. Install Nodget as above. Put `~/.nodget/bin` on your `PATH` in place of
+   `~/.gitx/bin`.
+3. Install each tool again. Nodget asks you about each one, because 0.4 kept no
+   approvals:
+
+   ```bash
+   nodget install npm:cowsay@1.5.0
+   ```
+
+4. If you had `~/.config/gitx/catalogs.toml`, copy it to `~/.config/nodget/`.
+5. Delete the old program and its folders. Use `cargo uninstall gitx` instead of
+   the last path if you built it with Cargo:
+
+   ```bash
+   rm -rf ~/.gitx ~/.cache/gitx ~/.config/gitx ~/.local/bin/gitx
+   ```
+
+Two more names changed. A repository that describes its own tool needs
+`nodget.toml` in place of `gitx.toml`, and settings that began with `GITX_` now
+begin with `NODGET_`.
+
+On Windows, 0.4 could not install tools, so only steps 2, 4 and 5 apply.
+
 ## Go back
 
-Put the older program in the same place. To go from 0.5 to 0.4, first remove
-your tools with `nodget remove NAME`, because 0.4 cannot start what 0.5 installed.
-Then put 0.4 back and install them again.
+Put the older program in the same place. GitX 0.4 keeps to its own folders, so
+you can also install it again next to Nodget.
 
 ## Remove
 

@@ -42,17 +42,18 @@ class Person:
         self.bin.mkdir(parents=True)
         self.nodget = self.bin / ("nodget.exe" if WINDOWS else "nodget")
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("NODGET_", "GITHUB_", "RUNNER_", "XDG_")) and key != "CI"}
+                    if not key.startswith(("NODGET_", "GITX_", "GITHUB_", "RUNNER_", "XDG_")) and key != "CI"}
         self.env |= {"HOME": str(self.home), "USERPROFILE": str(self.home), "TERM": "xterm-256color"}
         self.env["PATH"] = os.pathsep.join([str(self.home / ".nodget" / "bin"), str(self.bin), self.env["PATH"]])
 
-    def unpack(self, archive):
+    def unpack(self, archive, to=None):
+        to = to or self.nodget
         opened = zipfile.ZipFile(archive) if archive.suffix == ".zip" else tarfile.open(archive)
         with opened as files:
             files.extractall(self.home / "unpacked")
-        found = [path for path in (self.home / "unpacked").rglob(self.nodget.name)]
-        self.nodget.unlink(missing_ok=True)
-        shutil.copy(found[0], self.nodget)
+        found = [path for path in (self.home / "unpacked").rglob(to.name)]
+        to.unlink(missing_ok=True)
+        shutil.copy(found[0], to)
         shutil.rmtree(self.home / "unpacked")
 
     def alone(self, *args):
@@ -146,7 +147,7 @@ def other_sources(diary, person):
 
 
 def fetch_old(person):
-    name = f"nodget-v{OLD}-{person.target}" + (".zip" if WINDOWS else ".tar.gz")
+    name = f"gitx-v{OLD}-{person.target}" + (".zip" if WINDOWS else ".tar.gz")
     wanted = {}
     for file in ("SHA256SUMS", name):
         with urllib.request.urlopen(f"{OLD_SUMS}/{file}", timeout=60) as answer:
@@ -155,38 +156,39 @@ def fetch_old(person):
         raise ValueError(f"{name} does not match its checksum")
     path = person.home / name
     path.write_bytes(wanted[name])
-    person.unpack(path)
+    old = person.bin / ("gitx.exe" if WINDOWS else "gitx")
+    person.unpack(path, old)
+    return old
 
 
 def from_the_old_one(diary, person, archive):
+    """what docs/install.md says about coming from GitX 0.4"""
     if person.target.startswith("aarch64") and not MAC:
-        diary.step(f"update from {OLD}", "skipped", f"{OLD} had no files for {person.target}")
+        diary.step(f"move from GitX {OLD}", "skipped", f"{OLD} had no files for {person.target}")
         return
-    fetch_old(person)
-    diary.expect(f"{OLD} starts", lambda: person.alone("--version"), 0, OLD)
+    old = fetch_old(person)
+
+    def gitx(*args):
+        return plain([str(old), *args], person.env, person.work)
+
+    person.env["PATH"] = os.pathsep.join([str(person.home / ".gitx" / "bin"), person.env["PATH"]])
+    diary.expect(f"GitX {OLD} starts", lambda: gitx("--version"), 0, OLD)
+    person.unpack(archive)
     if WINDOWS:
         # the old one could not install on Windows, so there is nothing to carry over
-        diary.expect(f"{OLD} runs a package", lambda: person.alone("exec", "semver@7.6.0", "--yes", "--", "1.2.3"), 0, "1.2.3")
-        person.unpack(archive)
-        diary.expect("the new one starts in its place", lambda: person.alone("list"), 0)
+        diary.expect("the new one starts next to it", lambda: person.alone("list"), 0)
         return
-    diary.expect(f"{OLD} installs a tool", lambda: person.alone("install", "npm:semver@7.6.0", "--as", "sv", "--yes"), 0)
-    old = person.home / "nodget-old"
-    shutil.copy(person.nodget, old)
-    person.unpack(archive)
-    diary.expect("the new one lists it", lambda: person.alone("list"), 0, "sv")
-    started = time.monotonic()
-    code, output = person.command("sv", "1.2.3")
-    diary.step("its old command, before updating it", "seen", f"exit {code}\n{output}", time.monotonic() - started)
-    diary.expect("a script cannot move it over", lambda: person.alone("update", "sv"), 10)
-    diary.expect("update moves it over", lambda: person.says(["y"], "update", "sv"), 0)
+    diary.expect(f"GitX {OLD} installs a tool", lambda: gitx("install", "npm:semver@7.6.0", "--as", "sv", "--yes"), 0)
+    diary.expect("the new one does not list it", lambda: person.alone("list"), 0, never=("sv",))
+    diary.expect("the old command still works", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
+    diary.expect("the old list says what to install again", lambda: gitx("list"), 0, "npm:semver@7.6.0")
+    diary.expect("remove it there", lambda: gitx("remove", "sv"), 0)
+    diary.expect("install it again", lambda: person.says(["y"], "install", "npm:semver@7.6.0", "--as", "sv"), 0)
     diary.expect("its command works", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
-    diary.expect("remove it before going back", lambda: person.alone("remove", "sv"), 0)
-    person.nodget.unlink()
-    shutil.copy(old, person.nodget)
-    diary.expect(f"going back to {OLD}: it starts", lambda: person.alone("list"), 0)
-    diary.expect(f"going back to {OLD}: installing again works", lambda: person.alone("install", "npm:semver@7.6.0", "--as", "sv", "--yes"), 0)
-    diary.expect(f"going back to {OLD}: the command works", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
+    for folder in (".gitx", ".cache/gitx", ".config/gitx"):
+        shutil.rmtree(person.home / folder, ignore_errors=True)
+    old.unlink()
+    diary.expect("it works without the old folders", lambda: person.command("sv", "1.2.3"), 0, "1.2.3")
 
 
 def uninstall(diary, person):
