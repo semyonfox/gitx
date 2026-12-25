@@ -1,4 +1,4 @@
-pub(crate) mod legacy;
+pub(crate) mod names;
 mod paths;
 
 pub(crate) use paths::InstallPaths;

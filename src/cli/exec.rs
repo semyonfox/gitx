@@ -2,7 +2,6 @@ use clap::{Args, ValueEnum};
 
 use crate::{
     error::{NodgetError, Result},
-    install::legacy,
     npm::{self, PackageBackend, PackageRunRequest},
     report, tool,
 };
@@ -83,18 +82,6 @@ impl ExecCommand {
             tool::forbid_npm(package)?;
         }
         let agreed = self.yes && tool::yes_counts()?;
-        // a command installed by an older Nodget starts itself with exactly this
-        let as_installed = self.yes
-            && !agreed
-            && self.packages.is_empty()
-            && matches!(self.backend, Backend::Auto)
-            && !self.allow_scripts
-            && !self.allow_dangerous_scripts;
-        let agreed_file = if as_installed {
-            legacy::installed_file(&format!("npm:{target}"))?
-        } else {
-            None
-        };
         report::step(format!("Preparing package command {target}"));
         npm::run_package(PackageRunRequest {
             target,
@@ -102,7 +89,6 @@ impl ExecCommand {
             args: self.args,
             backend: self.backend.into(),
             agreed,
-            agreed_file,
             allow_scripts: self.allow_scripts,
             allow_dangerous_scripts: self.allow_dangerous_scripts,
             preview: self.preview,

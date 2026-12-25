@@ -10,14 +10,7 @@ use std::{
 
 use serde_json::json;
 
-use crate::{
-    cache::CachePaths,
-    contract::answer,
-    error::Result,
-    git,
-    install::{InstallPaths, legacy},
-    source::Source,
-};
+use crate::{cache::CachePaths, contract::answer, error::Result, git};
 
 use super::{adapter, flow::Session, folder, golang, home, installed, model::size};
 
@@ -136,18 +129,9 @@ impl Space {
         // only the index for crates without a package list. The crates
         // themselves are with the files above
         stores.push((paths.root().join("cargo"), None, false));
-        // the ones an older Nodget installed still start from their snapshot
-        let older = legacy::records(&InstallPaths {
-            home: session.home.root().to_path_buf(),
-        })?;
         let snapshots: BTreeSet<PathBuf> = tools
             .iter()
             .filter_map(super::git::pinned)
-            .chain(
-                older
-                    .iter()
-                    .filter_map(|record| Source::parse(&record.pinned).ok()),
-            )
             .filter_map(|source| git::snapshot_path(paths, &source))
             .collect();
         for path in git::snapshots(paths)? {

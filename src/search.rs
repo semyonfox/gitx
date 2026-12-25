@@ -621,9 +621,6 @@ fn installed_candidates(query: &str) -> Result<Vec<CatalogCandidate>> {
                 if !tool.commands.is_empty() {
                     information.insert("Binaries".to_string(), tool.commands.join(", "));
                 }
-                for (key, value) in &tool.metadata {
-                    information.insert(format!("Metadata.{key}"), value.clone());
-                }
                 CatalogCandidate {
                     source: "Nodget install".to_string(),
                     origin: "Nodget managed install record on this device".to_string(),

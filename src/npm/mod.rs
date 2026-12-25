@@ -53,8 +53,6 @@ pub struct PackageRunRequest {
     pub backend: PackageBackend,
     /// somebody said yes already, or this asks
     pub agreed: bool,
-    /// or somebody agreed to the file with this hash
-    pub agreed_file: Option<String>,
     pub allow_scripts: bool,
     pub allow_dangerous_scripts: bool,
     pub preview: bool,
@@ -152,9 +150,7 @@ pub fn run_package(request: PackageRunRequest) -> Result<()> {
             terminal_safe(&lifecycle_packages.join(", "))
         )));
     }
-    let same_file = request.agreed_file.is_some()
-        && matches!(resolved.as_slice(), [only] if only.version.dist.integrity == request.agreed_file);
-    if !request.agreed && !same_file {
+    if !request.agreed {
         let mut again = if request.packages.is_empty() {
             vec![format!(
                 "nodget run {}",

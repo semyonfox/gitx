@@ -4,7 +4,6 @@ use std::fs;
 
 use common::git_tool_remote;
 use common::registry::Computer;
-use common::seed_installed_npm_tool;
 use serde_json::json;
 
 fn next(body: &serde_json::Value) -> String {
@@ -128,9 +127,6 @@ fn an_agent_cannot_approve_its_own_plan() {
     pc.registry
         .edit("holler", |list| version = list["versions"]["1.0.0"].clone());
     pc.registry.serve("/holler/1.0.0", &version);
-    assert_eq!(pc.json(&["exec", "holler@1.0.0", "--yes"]).0, 10);
-    // an older install agreed to other bytes under the same name and version
-    seed_installed_npm_tool(&pc.path("home"), "old", "npm:holler", "npm:holler@1.0.0");
     assert_eq!(pc.json(&["exec", "holler@1.0.0", "--yes"]).0, 10);
     // adding to the project is its own business, running new code is not
     fs::write(pc.path("work/package.json"), "{}").unwrap();
@@ -345,20 +341,19 @@ fn install_never_hides_or_replaces_a_command_it_did_not_make() {
     assert_eq!(fs::read_to_string(&shim).unwrap(), "echo mine\n");
 }
 
-#[cfg(unix)]
 #[test]
-fn a_tool_from_an_older_nodget_is_listed_and_moved_over_by_update() {
+fn one_damaged_record_does_not_hide_the_other_tools() {
     let pc = Computer::new();
-    pc.registry.publish("demo", "1.0.0", json!({}));
-    seed_installed_npm_tool(&pc.path("home"), "demo", "npm:demo", "npm:demo@1.0.0");
+    pc.registry.publish("holler", "1.0.0", json!({}));
+    pc.nodget(&["install", "npm:holler", "--yes"])
+        .assert()
+        .success();
     fs::write(pc.path("home/installed/broken.json"), "{ not json").unwrap();
     pc.nodget(&["list"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("demo"))
-        .stderr(predicates::str::contains("skipping damaged install record"));
-    pc.nodget(&["update", "demo", "--yes"]).assert().success();
-    assert_eq!(pc.installed("demo", &["x"]).1, "demo 1.0.0 [\"x\"]");
+        .stdout(predicates::str::contains("holler"))
+        .stderr(predicates::str::contains("broken.json"));
 }
 
 #[test]

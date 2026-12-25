@@ -3,15 +3,11 @@
 use serde::Serialize;
 use serde_json::json;
 
-use super::{
-    Held, Installed, SCHEMA, is_our_shim, not_installed, paths, read, rows, save, shim_path,
-    write_shim,
-};
+use super::{Held, Installed, not_installed, read, rows, save, write_shim};
 use crate::{
     contract::{Stop, StopCode, answer, stop},
     display::{shell_quote, terminal_safe},
     error::Result,
-    install::legacy,
     time,
     tool::{
         adapter::{self, Options},
@@ -153,7 +149,7 @@ fn outcome_text(outcome: &Outcome) -> String {
 fn update_one(session: &Session, name: &str, request: &UpdateRequest) -> Result<Outcome> {
     let old = match read(&session.home, name)? {
         Some(record) => record,
-        None => return convert(session, name, request),
+        None => return Err(not_installed(name)),
     };
     let mut wanted = match spec::parse(&old.tool)? {
         Parsed::Tool(tool) => tool,
@@ -279,70 +275,4 @@ fn update_help(error: crate::error::NodgetError, name: &str) -> crate::error::No
             .into(),
         other => other,
     }
-}
-
-/// Move a tool an older Nodget installed over to the new layout.
-fn convert(session: &Session, name: &str, request: &UpdateRequest) -> Result<Outcome> {
-    let paths = paths(&session.home);
-    let old = legacy::records(&paths)?
-        .into_iter()
-        .find(|record| record.name == name)
-        .ok_or_else(|| not_installed(name))?;
-    let shim = shim_path(&session.home, name);
-    if shim.exists() && !is_our_shim(&shim) {
-        return stop(
-            StopCode::Refused,
-            format!("{} was not written by Nodget, so it stays", shim.display()),
-        );
-    }
-    let source = old.source.split("#sha512-").next().unwrap_or(&old.source);
-    let source = match spec::parse(source)? {
-        Parsed::Bare(name) => format!("npm:{name}"),
-        _ => source.to_string(),
-    };
-    let tool = session.exact_tool(&source, Action::Install)?;
-    let plan = session.plan(
-        Action::Install,
-        &tool,
-        Vec::new(),
-        Some(name.to_string()),
-        Options::default(),
-    )?;
-    let outcome = |result| Outcome {
-        next: Vec::new(),
-        name: name.to_string(),
-        from: old.pinned.clone(),
-        to: plan.resolved.contents.version.clone(),
-        result,
-        changes: Vec::new(),
-        message: None,
-        plan: Some(plan.id.clone()),
-    };
-    if request.check {
-        return Ok(outcome("available"));
-    }
-    session
-        .permit(&plan, request.yes)
-        .map_err(|error| update_help(error, name))?;
-    let (folder, _in_use) = session.folder(&plan.resolved, None)?;
-    let _lock = session.home.lock(&format!("name-{name}"))?;
-    if read(&session.home, name)?.is_some() || !paths.record_path(name).exists() {
-        return moved_on(name);
-    }
-    let record = Installed {
-        schema: SCHEMA.to_string(),
-        name: name.to_string(),
-        tool: plan.resolved.contents.tool.clone(),
-        follow: tool.requested.clone(),
-        engine: None,
-        current: Held {
-            tool_id: folder.built.tool_id,
-            at: time::unix_now(),
-            resolved: plan.resolved.clone(),
-        },
-        previous: None,
-    };
-    save(&session.home, &record)?;
-    write_shim(&session.home, name)?;
-    Ok(outcome("updated"))
 }

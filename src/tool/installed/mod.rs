@@ -14,7 +14,7 @@ use crate::{
     contract::{Stop, StopCode, answer, stop},
     display::{shell_quote, single_quote, terminal_safe},
     error::Result,
-    install::{InstallPaths, legacy},
+    install::{InstallPaths, names},
     time, toolchain,
 };
 
@@ -69,7 +69,7 @@ fn paths(home: &Home) -> InstallPaths {
 
 pub fn read(home: &Home, name: &str) -> Result<Option<Installed>> {
     // nothing can be installed under such a name, and it must not become a path
-    if legacy::validate_tool_name(name).is_err() {
+    if names::validate_tool_name(name).is_err() {
         return Ok(None);
     }
     read_path(&paths(home).record_path(name))
@@ -126,7 +126,7 @@ pub fn protected(home: &Home) -> Result<BTreeSet<String>> {
 pub fn install(mut request: Request) -> Result<String> {
     let session = Session::open()?;
     if let Some(name) = &request.name {
-        legacy::validate_tool_name(name)?;
+        names::validate_tool_name(name)?;
     }
     // old commands named npm packages without their source
     if let Ok(super::spec::Parsed::Bare(name)) = super::spec::parse(&request.tool) {
@@ -183,7 +183,7 @@ pub fn hides(home: &Home, name: &str) -> Option<PathBuf> {
 }
 
 fn free_name(home: &Home, name: &str, plan: &Plan) -> Result<()> {
-    legacy::validate_tool_name(name)?;
+    names::validate_tool_name(name)?;
     if replaced(home, name, plan)?.is_some() {
         return Ok(());
     }
@@ -314,7 +314,7 @@ fn shim_path(home: &Home, name: &str) -> PathBuf {
 }
 
 fn write_shim(home: &Home, name: &str) -> Result<()> {
-    let nodget = legacy::nodget_executable()?.display().to_string();
+    let nodget = names::nodget_executable()?.display().to_string();
     // a shortcut from a home of your choosing has to find it again
     let chosen = std::env::var_os("NODGET_HOME").is_some();
     let root = home.root().display().to_string();
@@ -345,7 +345,6 @@ fn is_our_shim(path: &Path) -> bool {
             .lines()
             .take(2)
             .any(|line| line.contains(MARK))
-            || legacy::is_generated_shim(&body)
     })
 }
 
@@ -423,7 +422,7 @@ pub fn undo(name: &str) -> Result<String> {
 }
 
 pub fn remove(name: &str) -> Result<String> {
-    legacy::validate_tool_name(name)?;
+    names::validate_tool_name(name)?;
     let session = Session::open()?;
     let _lock = session.home.lock(&format!("name-{name}"))?;
     let paths = paths(&session.home);
@@ -469,8 +468,6 @@ struct Row {
     version: String,
     previous: Option<String>,
     installed_at: String,
-    /// made by an older Nodget and changed over at the next update
-    old_format: bool,
 }
 
 fn rows(session: &Session) -> Result<Vec<Row>> {
@@ -482,21 +479,8 @@ fn rows(session: &Session) -> Result<Vec<Row>> {
             installed_at: time::rfc3339(record.current.at),
             name: record.name,
             tool: record.tool,
-            old_format: false,
         })
         .collect();
-    rows.extend(
-        legacy::records(&paths(&session.home))?
-            .into_iter()
-            .map(|old| Row {
-                name: old.name,
-                tool: old.pinned.clone(),
-                version: old.pinned,
-                previous: None,
-                installed_at: time::rfc3339(old.installed_at),
-                old_format: true,
-            }),
-    );
     rows.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(rows)
 }
@@ -510,11 +494,7 @@ pub fn list() -> Result<String> {
         }
         let mut lines = vec![format!("{:<20} {:<28} {}", "name", "tool", "version")];
         for row in &rows {
-            let version = if row.old_format {
-                "older Nodget, `nodget update --all` moves it over".to_string()
-            } else {
-                ask::short_version(&row.version)
-            };
+            let version = ask::short_version(&row.version);
             lines.push(format!(
                 "{:<20} {:<28} {}",
                 terminal_safe(&row.name),

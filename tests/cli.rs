@@ -403,7 +403,7 @@ fn search_limit_is_checked_before_network_access() {
 #[test]
 fn search_installed_scope_prints_a_pinned_next_command() {
     let home = tempfile::tempdir().unwrap();
-    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
+    seed_installed_npm_tool(home.path(), "demo-tool", "Team handbook formatter");
     let mut command = nodget();
 
     command
@@ -425,16 +425,7 @@ fn search_installed_scope_prints_a_pinned_next_command() {
 #[test]
 fn installed_search_uses_record_metadata_for_matching_and_details() {
     let home = tempfile::tempdir().unwrap();
-    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
-    let record_path = home.path().join("installed/demo-tool.json");
-    let mut record: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
-    record["description"] = serde_json::json!("Team handbook formatter");
-    record["homepage"] = serde_json::json!("https://example.test/demo");
-    record["license"] = serde_json::json!("MIT");
-    record["binaries"] = serde_json::json!(["demo", "demo-format"]);
-    record["metadata"] = serde_json::json!({"repository": "acme/demo"});
-    std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    seed_installed_npm_tool(home.path(), "demo-tool", "Team handbook formatter");
 
     nodget()
         .env("NODGET_HOME", home.path())
@@ -455,8 +446,7 @@ fn installed_search_uses_record_metadata_for_matching_and_details() {
             "Homepage: https://example.test/demo",
         ))
         .stdout(predicate::str::contains("License: MIT"))
-        .stdout(predicate::str::contains("Binaries: demo, demo-format"))
-        .stdout(predicate::str::contains("Metadata.repository: acme/demo"));
+        .stdout(predicate::str::contains("Binaries: demo, demo-format"));
 }
 
 #[test]
@@ -596,7 +586,7 @@ fn search_json_is_never_colored() {
 #[test]
 fn interactive_search_requires_a_terminal() {
     let home = tempfile::tempdir().unwrap();
-    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
+    seed_installed_npm_tool(home.path(), "demo-tool", "Team handbook formatter");
     let mut command = nodget();
 
     command
@@ -662,7 +652,7 @@ fn search_details_and_json_expose_metadata_without_network_access() {
 #[test]
 fn offline_search_finds_what_is_installed_and_says_what_it_skipped() {
     let home = tempfile::tempdir().unwrap();
-    seed_installed_npm_tool(home.path(), "demo-tool", "npm:demo@1.2.3", "npm:demo@1.2.3");
+    seed_installed_npm_tool(home.path(), "demo-tool", "Team handbook formatter");
 
     nodget()
         .env("NODGET_HOME", home.path())
