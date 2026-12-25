@@ -27,7 +27,8 @@ from terminal import plain, typed
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 OLD = "0.4.2"
-OLD_SUMS = f"https://github.com/semyonfox/nodget/releases/download/v{OLD}"
+# GitHub forwards the old address once the repository has its new name
+OLD_SUMS = f"https://github.com/semyonfox/gitx/releases/download/v{OLD}"
 
 
 class Person:
