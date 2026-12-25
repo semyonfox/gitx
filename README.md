@@ -1,18 +1,19 @@
 # Nodget
 
 Find, check and run developer tools from npm, PyPI, crates.io, Go, Git and
-GitHub releases with one command. You approve exact files once. After that the
-same files start without a question or a network.
+GitHub releases with one command. It is made for coding agents, and for the
+people who decide what may run. A person approves exact files once. After that
+the same files start without a question or a network.
 
 > **Status:** early. Expect commands to change before 1.0, and read
 > [what Nodget does not do](#what-nodget-does-not-do) before you run code you do
 > not trust.
 
 ```bash
-nodget search "pdf to markdown"             # what is there, and why it fits
+nodget search "pdf to markdown"                # what is there, and why it fits
 nodget run npm:prettier -- --check README.md   # asks once, runs, leaves nothing on PATH
-nodget install pypi:ruff                    # keep it as a command
-nodget update ruff && nodget undo ruff        # both show what changed
+nodget install pypi:ruff                       # keep it as a command
+nodget update ruff && nodget undo ruff         # both show what changed
 ```
 
 ## Why
@@ -44,7 +45,37 @@ A tool needs the runtime it was written for: Node.js and npm for npm tools,
 `uv` for PyPI, Cargo or cargo-binstall for crates, Go for Go modules, Git for
 repositories. `nodget doctor` says which are there.
 
-## Everyday commands
+## For agents
+
+Use Nodget wherever you would type `npx`, `uvx`, `pipx`, `bunx` or `go run`, and
+whenever you are not sure a tool exists. Add `--json`: you get one JSON document
+and never a question.
+
+```bash
+nodget search "convert heic to jpg" --json                 # by need. says when nothing fits
+nodget plan run npm:prettier --json -- --check README.md   # exact version and files. runs nothing
+nodget apply p_0123456789abcdef                            # does exactly that plan
+```
+
+| Exit code | Do this |
+| --- | --- |
+| 0 | Go on |
+| 10 | A person has to approve. Show them `nodget approve <plan>` and stop there |
+| 11 | A rule refuses this tool. Choose another |
+| 12 | No such name. Search by what the tool should do |
+
+Or connect it over MCP, with the same names and answers:
+
+```bash
+claude mcp add nodget -- nodget mcp
+codex mcp add nodget -- nodget mcp
+```
+
+An agent can search, plan and run what is allowed. It cannot approve anything.
+[Using Nodget from an agent](docs/agents.md) has every exit code and a short
+skill to copy.
+
+## For people
 
 | You want to | Command |
 | --- | --- |
@@ -58,26 +89,11 @@ repositories. `nodget doctor` says which are there.
 | Run a project task | `nodget task dev` |
 | Say what may run without asking | `nodget rules allow "npm:@acme/*"` |
 | Manage it all in a browser | `nodget page` |
-| Share a package or a script | `nodget publish ./tidy.sh --public` |
 
 Names carry their source: `npm:prettier@3.6.2`, `pypi:ruff`, `cargo:ripgrep`,
 `go:github.com/air-verse/air`, `github:owner/repo@v1.0.0`,
 `release:sharkdp/fd`, `brew:jq`. Every command is in the
 [CLI guide](docs/cli-guide.md).
-
-## For agents and scripts
-
-`--json` gives one JSON document and never asks a question.
-
-```bash
-nodget plan run npm:prettier --json -- --check README.md   # exit 10 means a person has to approve
-nodget apply p_0123456789abcdef                            # does exactly that plan
-```
-
-Or connect it over MCP with `claude mcp add nodget -- nodget mcp` or
-`codex mcp add nodget -- nodget mcp`. An agent can search, plan and run what is
-allowed. It cannot approve anything. [Using Nodget from an agent](docs/agents.md)
-has the exit codes and a short skill to copy.
 
 ## What Nodget does not do
 

@@ -3,12 +3,11 @@ name = "nodget"
 version = "0.5.0"
 edition = "2024"
 rust-version = "1.89"
-description = "A safer NPX-style runner for Git repositories and package tools."
+description = "Find, check and run developer tools from npm, PyPI, crates.io, Go, Git and GitHub releases"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/semyonfox/nodget"
-homepage = "https://github.com/semyonfox/nodget"
-keywords = ["cli", "git", "npm", "runner", "security"]
+keywords = ["cli", "agents", "mcp", "npm", "security"]
 categories = ["command-line-utilities", "development-tools"]
 publish = false
 

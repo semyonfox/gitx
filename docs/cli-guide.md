@@ -15,7 +15,7 @@ A tool's name starts with where it comes from.
 | `go:github.com/air-verse/air@v1.62.0` | A Go module | Go |
 | `github:owner/repo@v1.0.0`, `gitlab:`, `codeberg:`, `gitea:host/owner/repo` | A repository with a `nodget.toml`. `#` and 40 characters name one commit | Git, and what the tool is written in |
 | `release:owner/repo@v1.0.0` | The finished program on a GitHub release page | Nothing |
-| `nodget:mira/shipit` | A package on a Nodget registry | `nodget login` for private ones |
+| `nodget:mira/shipit` | A package on a Nodget registry. There is no public one yet | `nodget login` for private ones |
 | `brew:jq`, `apt:jq`, `dnf:jq`, `pacman:jq`, `winget:jqlang.jq` | A system package | That package manager |
 | `./folder` | A folder of yours with a `nodget.toml` | What the tool is written in |
 
@@ -40,8 +40,8 @@ away from a much more used one is marked. A retired tool comes with the
 replacement its author named. Search never runs anything.
 
 Nodget ships with a small list of tools and reads Homebrew's list once a day in
-the background. With a Nodget registry as shared cache it reads that registry's
-larger list instead.
+the background. `NODGET_INDEX` can name a larger list, in a file or at an
+address. `tools/index/build.py` makes one.
 
 `--device` searches only what is installed on this computer.
 `--catalog` searches a list of your own. Both are in [Catalogs](catalogs.md).
@@ -224,6 +224,10 @@ that login. Public packages need no account. `nodget source use
 https://registry.example` is enough.
 
 ## Share something
+
+`nodget publish` needs a Nodget registry, and there is no public one yet. The
+server is not part of this repository either, so for now this is for people who
+already run one.
 
 ```bash
 nodget publish --dry-run            # the files, and anything that looks like a secret
