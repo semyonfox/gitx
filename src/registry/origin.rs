@@ -16,11 +16,11 @@ use serde_json::Value;
 use super::{
     db::{Db, failed},
     files::Files,
-    keys::{self, PublicKey, Signature},
 };
 use crate::{
     contract::{Stop, StopCode},
     error::{GitxError, Result},
+    signatures::{self, PublicKey, Signature},
     time,
     tool::{Hasher, digest_from_sri, home},
 };
@@ -330,11 +330,11 @@ impl Origin {
         }
         let signatures: Vec<Signature> =
             serde_json::from_value(dist["signatures"].clone()).unwrap_or_default();
-        let text = keys::statement(name, version, integrity);
+        let text = signatures::statement(name, version, integrity);
         for attempt in 0..2 {
             let known = self.keys.read().await;
             // npm signed older releases later, with the key of that day
-            let good = keys::verify(&known, &signatures, text.as_bytes(), published);
+            let good = signatures::verify(&known, &signatures, text.as_bytes(), published);
             drop(known);
             if good {
                 return Ok(());

@@ -15,7 +15,7 @@ use crate::{
     display::terminal_safe,
     error::{GitxError, Result},
     http,
-    registry::keys::PublicKey,
+    signatures::PublicKey,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

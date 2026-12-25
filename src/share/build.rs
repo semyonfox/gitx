@@ -9,7 +9,7 @@ use crate::{
     contract::{Stop, StopCode, stop},
     error::{GitxError, Result},
     http,
-    registry::pack::{self, Pack},
+    pack::{self, Pack},
     tool::{
         self,
         home::{self, Home},

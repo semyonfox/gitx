@@ -11,7 +11,7 @@ use super::{Packument, Registry, lock::Entry};
 use crate::{
     contract::{Stop, StopCode},
     error::Result,
-    registry::keys::{self, PublicKey, Signature},
+    signatures::{self, PublicKey, Signature},
     tool::files::{FileCache, sri_from_digest},
 };
 
@@ -65,9 +65,9 @@ fn check_one(
         serde_json::from_value(document["dist"]["signatures"].clone()).unwrap_or_default();
     // the hash of the file that will run, not the one the list claims
     let integrity = sri_from_digest(&package.digest).unwrap_or_default();
-    let text = keys::statement(&package.name, &package.version, &integrity);
+    let text = signatures::statement(&package.name, &package.version, &integrity);
     let published = list.body["time"][&package.version].as_str();
-    if keys::verify(keys, &signatures, text.as_bytes(), published) {
+    if signatures::verify(keys, &signatures, text.as_bytes(), published) {
         return Ok(());
     }
     Err(Stop::new(

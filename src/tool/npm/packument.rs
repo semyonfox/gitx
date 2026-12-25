@@ -10,7 +10,7 @@ use crate::{
 };
 
 use super::text;
-use crate::registry::keys::PublicKey;
+use crate::signatures::PublicKey;
 use crate::tool::{
     adapter::Options,
     files::FileCache,

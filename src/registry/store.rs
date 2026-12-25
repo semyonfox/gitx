@@ -10,13 +10,13 @@ use super::{
     App,
     api::{Fail, fail},
     db::{Db, failed},
-    keys::Signature,
     lists,
-    pack::Changes,
     people::{self, Person},
 };
 use crate::{
     error::Result,
+    pack::Changes,
+    signatures::Signature,
     time,
     tool::{one_line, sri_from_digest},
 };

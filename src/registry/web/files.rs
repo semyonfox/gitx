@@ -13,10 +13,11 @@ use maud::html;
 
 use super::{package::chosen, page, shown};
 use crate::{
+    pack,
     registry::{
         App,
         api::{Fail, fail},
-        pack, people,
+        people,
         store::{self, Release, State as ReleaseState, missing},
     },
     tool::{count, size},

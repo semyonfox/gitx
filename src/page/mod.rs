@@ -102,7 +102,7 @@ pub fn serve(no_browser: bool) -> Result<()> {
             .route("/{secret}/do", post(act))
             .route("/{secret}/alive", post(alive))
             .route("/{secret}/close", post(close))
-            .route("/{secret}/site.css", get(async || ([(header::CONTENT_TYPE, "text/css")], include_str!("../registry/web/site.css"))))
+            .route("/{secret}/site.css", get(async || ([(header::CONTENT_TYPE, "text/css")], include_str!("site.css"))))
             .route("/{secret}/page.js", get(async || ([(header::CONTENT_TYPE, "text/javascript")], include_str!("page.js"))))
             .layer(middleware::from_fn_with_state(Arc::clone(&page), guard))
             .route("/open", get(open))

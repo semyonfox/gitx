@@ -17,7 +17,7 @@ use crate::{
     contract::{Stop, StopCode, answer, json_mode, stop},
     error::{GitxError, Result},
     http,
-    registry::pack::{self, Changes},
+    pack::{self, Changes},
     tool::{
         Hasher,
         home::{self, Home},

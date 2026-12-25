@@ -34,7 +34,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/-/status", get(status))
         .route(
             "/-/site.css",
-            get(async || asset("text/css", include_str!("site.css"))),
+            get(async || asset("text/css", include_str!("../../page/site.css"))),
         )
         .route(
             "/-/site.js",

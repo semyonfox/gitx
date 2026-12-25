@@ -10,15 +10,14 @@ use super::{
     App,
     api::{Fail, fail},
     db::failed,
-    keys,
-    pack::{self, Pack},
     people::{self, Person},
     receive::Upload,
     store::{self, Event, Release, State},
 };
 use crate::{
     error::Result,
-    time,
+    pack::{self, Pack},
+    signatures, time,
     tool::{Hasher, home, one_line, sri_from_digest},
 };
 
@@ -151,7 +150,7 @@ impl App {
         let integrity = sri_from_digest(&digest).unwrap_or_default();
         let signature = self
             .key
-            .sign(keys::statement(name, &version, &integrity).as_bytes())?;
+            .sign(signatures::statement(name, &version, &integrity).as_bytes())?;
         let mut temporary = tempfile::NamedTempFile::new_in(&self.data)
             .map_err(home::io(&self.data, "writing in"))?;
         temporary
