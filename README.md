@@ -1,10 +1,10 @@
 # Nodget
 
-Nodget is a tool manager and registry, previously called GitX. It finds, checks and runs developer tools from npm, PyPI, crates.io, Go, Git and GitHub releases with one command.
+Nodget is a tool manager, previously called GitX. It finds, checks and runs developer tools from npm, PyPI, crates.io, Go, Git and GitHub releases with one command.
 
 It is built for coding agents first, and for the people who decide what may run. An agent can search, plan and run tools that are allowed. A person approves exact files once in a terminal or browser. After that, the same files start with no question and no network.
 
-> Status: early, version 0.5.0. Commands may change before 1.0. Under the name Nodget, this build has only been run on Linux so far. Read [Limits](#limits) before you run code you do not trust.
+> Status: early, version 0.5.0. Commands may change before 1.0. Its automated checks pass on Linux, macOS and Windows, but most hands-on use has been on Linux. Read [Limits](#limits) before you run code you do not trust.
 
 ## Shortest working example
 
@@ -72,12 +72,12 @@ For a full walkthrough, read [Getting started](docs/getting-started.md).
 
 ## Install
 
-Once public, prebuilt archives for Linux, macOS and Windows on Intel and ARM will live on the [release page](https://github.com/semyonfox/nodget/releases). [Install, update and remove](docs/install.md) has the platform commands, checksum steps and GitX 0.4 migration instructions. Those release downloads were not run here because 0.5.0 is not published yet.
+Prebuilt archives for Linux, macOS and Windows on Intel and ARM are on the [release page](https://github.com/semyonfox/nodget/releases). [Install, update and remove](docs/install.md) has the platform commands, checksum steps and GitX 0.4 migration instructions.
 
-To build from a local checkout, you need Rust 1.89 or newer:
+To build it yourself, you need Rust 1.89 or newer:
 
 ```bash
-git clone https://github.com/semyonfox/nodget.git   # not run here: repository is not public under this name yet
+git clone https://github.com/semyonfox/nodget.git
 cd nodget
 cargo install --path . --locked
 ```
@@ -155,11 +155,11 @@ When a tool runs, stdout belongs to the tool and its own exit code is returned. 
 You can also connect Nodget over MCP. It exposes `search`, `plan`, `apply`, `prepare`, `installed`, `update`, `undo` and `remove` with the same answers, and no tool can approve a plan:
 
 ```bash
-claude mcp add nodget -- nodget mcp   # not run here: external CLI registration
-codex mcp add nodget -- nodget mcp    # not run here: external CLI registration
+claude mcp add nodget -- nodget mcp
+codex mcp add nodget -- nodget mcp    # untested
 ```
 
-We tested `nodget mcp` directly over JSON-RPC with `initialize` and `tools/list`, and it returned all 8 tools.
+We tested `nodget mcp` directly over JSON-RPC with `initialize` and `tools/list`, and it returned all 8 tools. Claude Code connects to it with the command above.
 
 For all exit codes, `nodget prepare` for multi-tool skills and a copy-paste agent skill, read [Using Nodget from an agent](docs/agents.md).
 
@@ -181,7 +181,7 @@ Use `mise` to manage language versions and when startup speed matters most. Use 
 
 ## Limits
 
-- **Linux only so far under the new name.** Release archives are configured for Linux, macOS and Windows, but Nodget 0.5.0 has only been run on Linux under the name Nodget. macOS and Windows binaries are unsigned.
+- **Mostly used on Linux so far.** Every release is built and tried on Linux, macOS and Windows, on Intel and ARM, before it is published. Those are GitHub's build machines, so expect rough edges on a real Mac or Windows PC. The macOS and Windows programs are unsigned, and [Install](docs/install.md) says what that means for you.
 - **No code judgement.** Nodget shows publisher data, package lists, diffs and [OSV](https://osv.dev) reports. An approved tool can still be malicious.
 - **No default sandbox.** Tools run with your account's access unless you pass `--sandbox` or `--no-network`. Sandboxing uses bubblewrap on Linux only, and the tool can still write to the current folder. If the host blocks user namespaces, Nodget exits `13` instead of running unsandboxed.
 - **Same user boundary.** Because Nodget and a local agent both run as you, a hostile program running as you can edit `~/.config/nodget/rules.toml` or call `npm` directly. Run untrusted agents under a separate user or container with read-only rules.

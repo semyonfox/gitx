@@ -1,6 +1,6 @@
 # Getting started with Nodget
 
-This guide takes you from a fresh Nodget 0.5.0 binary to running tools from an AI agent and from your own terminal. Every output below comes from Nodget 0.5.0 on Linux in a clean throwaway home folder. Commands that need external CLIs, a browser or an unpublished release are marked.
+This guide takes you from a fresh Nodget 0.5.0 binary to running tools from an AI agent and from your own terminal. Every output below comes from Nodget 0.5.0 on Linux in a clean throwaway home folder. Anything we have not tested is marked.
 
 ## 1. Check your setup
 
@@ -203,8 +203,8 @@ All matched files use Prettier code style!
 To give an agent Nodget as an MCP server with the same answers and no approve tool:
 
 ```bash
-claude mcp add nodget -- nodget mcp   # not run here: external CLI registration
-codex mcp add nodget -- nodget mcp    # not run here: external CLI registration
+claude mcp add nodget -- nodget mcp
+codex mcp add nodget -- nodget mcp    # untested
 ```
 
 We tested `nodget mcp` over stdin JSON-RPC with `initialize` and `tools/list`. It exposes `search`, `plan`, `apply`, `prepare`, `installed`, `update`, `undo` and `remove`.
@@ -415,7 +415,7 @@ nodget plan run npm:left-pad --json
 
 Take a rule back with `nodget rules forget npm:left-pad`. To review or clear individual approvals, run `nodget approvals` or `nodget approvals --forget npm:prettier`.
 
-To manage waiting plans, installed tools, approvals and rules in a local browser window, run `nodget page` from a terminal. Opening a browser was not run in this check, and starting `nodget page --no-browser` outside a terminal exits `10`.
+To manage waiting plans, installed tools, approvals and rules in a local browser window, run `nodget page` from a terminal. We did not test opening the browser for this guide. Starting `nodget page --no-browser` outside a terminal exits `10`.
 
 ## 6. Use Nodget in a project or skill
 
