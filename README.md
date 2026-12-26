@@ -1,134 +1,207 @@
 # Nodget
 
-Find, check and run developer tools from npm, PyPI, crates.io, Go, Git and
-GitHub releases with one command. It is made for coding agents, and for the
-people who decide what may run. A person approves exact files once. After that
-the same files start without a question or a network.
+Nodget is a tool manager and registry, previously called GitX. It finds, checks and runs developer tools from npm, PyPI, crates.io, Go, Git and GitHub releases with one command.
 
-> **Status:** early. Expect commands to change before 1.0, and read
-> [what Nodget does not do](#what-nodget-does-not-do) before you run code you do
-> not trust.
+It is built for coding agents first, and for the people who decide what may run. An agent can search, plan and run tools that are allowed. A person approves exact files once in a terminal or browser. After that, the same files start with no question and no network.
+
+> Status: early, version 0.5.0. Commands may change before 1.0. Under the name Nodget, this build has only been run on Linux so far. Read [Limits](#limits) before you run code you do not trust.
+
+## Shortest working example
+
+An agent plans a run without executing anything. Nodget returns JSON and exits with `10` because nobody has approved these exact files yet.
 
 ```bash
-nodget search "pdf to markdown"                # what is there, and why it fits
-nodget run npm:prettier -- --check README.md   # asks once, runs, leaves nothing on PATH
-nodget install pypi:ruff                       # keep it as a command
-nodget update ruff && nodget undo ruff         # both show what changed
+nodget plan run npm:prettier --json -- --check README.md
 ```
 
-## Why
+Real output from Nodget 0.5.0, trimmed to the main fields, exit code `10`:
 
-Running a tool once is a guess today. `npx name` fetches whatever has that
-name and starts it. Coding agents do this all day, and the names they recall
-are sometimes invented, renamed or retired.
+```json
+{
+  "action": "run",
+  "answer": "needs_approval",
+  "command": "prettier",
+  "download_bytes": 3320483,
+  "next": "nodget approve p_551ed79d01327b95",
+  "packages": 1,
+  "plan": "p_551ed79d01327b95",
+  "publisher": {
+    "from_ci": true,
+    "name": "GitHub Actions",
+    "proof": "reported"
+  },
+  "runs_install_scripts": false,
+  "schema": "nodget.plan/1",
+  "tool": "npm:prettier",
+  "version": "3.10.3"
+}
+```
 
-Nodget puts three steps in between. Search works by what a tool does and says
-when a name does not exist. A plan fixes the version, every file and every
-dependency before anyone is asked. A yes covers those files only, so a new
-owner, script or package asks again.
+A person reviews the card and approves that plan once in their terminal:
+
+```bash
+nodget approve p_551ed79d01327b95
+```
+
+```text
+Run npm:prettier 3.10.3
+First time on this computer
+What    Prettier is an opinionated code formatter
+Who     jlongster and lydell, through GitHub Actions, first release 9 years ago
+When    12 days ago, on 14 December 2026
+Size    3.3 MB, 1 package
+Reach   everything you can: your files, your programs and the network
+With    --check README.md
+Go ahead?  [y] yes, this version  [a] yes, and routine updates  [n] no  [?] more: y
+Allowed: you approved it just now
+Next: nodget apply p_551ed79d01327b95
+```
+
+The agent applies the plan. Future runs of those exact files start straight away, offline as well.
+
+```bash
+nodget apply p_551ed79d01327b95
+```
+
+```text
+Checking formatting...
+All matched files use Prettier code style!
+```
+
+For a full walkthrough, read [Getting started](docs/getting-started.md).
 
 ## Install
 
-Files for Linux, macOS and Windows, on Intel and ARM, are on the
-[release page](https://github.com/semyonfox/nodget/releases).
-[How to install, update and remove Nodget](docs/install.md) has the commands. Or
-build it with Rust 1.89 or newer:
+Once public, prebuilt archives for Linux, macOS and Windows on Intel and ARM will live on the [release page](https://github.com/semyonfox/nodget/releases). [Install, update and remove](docs/install.md) has the platform commands, checksum steps and GitX 0.4 migration instructions. Those release downloads were not run here because 0.5.0 is not published yet.
+
+To build from a local checkout, you need Rust 1.89 or newer:
 
 ```bash
-git clone https://github.com/semyonfox/nodget.git
+git clone https://github.com/semyonfox/nodget.git   # not run here: repository is not public under this name yet
 cd nodget
 cargo install --path . --locked
+```
+
+Check which sources and engines are usable on this computer:
+
+```bash
+nodget capabilities
 nodget doctor
 ```
 
-A tool needs the runtime it was written for: Node.js and npm for npm tools,
-`uv` for PyPI, Cargo or cargo-binstall for crates, Go for Go modules, Git for
-repositories. `nodget doctor` says which are there.
+Tools still need their own runtime: Node.js and npm for npm tools, `uv` for PyPI, Cargo for crates, Go for Go modules, and Git for repositories. `nodget capabilities` reports every source and what is missing. `nodget doctor` checks `git`, `node`, `bun`, `deno`, `python3`, `python`, `npm`, `pnpm` and `yarn`.
 
-## For agents
+## Everyday commands
 
-Use Nodget wherever you would type `npx`, `uvx`, `pipx`, `bunx` or `go run`, and
-whenever you are not sure a tool exists. Add `--json`: you get one JSON document
-and never a question.
+| Task | Command |
+| --- | --- |
+| Find a tool by what it does | `nodget search "pdf to markdown" --limit 3` |
+| Find a tool by author | `nodget search "by sharkdp" --limit 3` |
+| Plan a run for an agent | `nodget plan run npm:prettier --json -- --check README.md` |
+| Approve a waiting plan | `nodget approve <plan>` |
+| Run an approved plan | `nodget apply <plan>` |
+| Preview what would run | `nodget run npm:cowsay --preview` |
+| Run once, nothing on `PATH` | `nodget run npm:cowsay -- hello` |
+| Run inside a Linux sandbox | `nodget run --sandbox npm:cowsay -- hello` |
+| Keep a tool as a command | `nodget install npm:prettier@3.0.0` |
+| Check or apply updates | `nodget update prettier --check`, `nodget update prettier` |
+| Go back to the previous version | `nodget undo prettier` |
+| Add a dependency to this project | `nodget add zod` |
+| List or run project tasks | `nodget task`, `nodget task dev` |
+| Allow a scope without asking | `nodget rules allow "npm:@acme/*"` |
+| Pin tools for a skill or folder | `nodget prepare ./skill --add pypi:ruff` |
+| Manage tools and plans in a browser | `nodget page` |
 
-```bash
-nodget search "convert heic to jpg" --json                 # by need. says when nothing fits
-nodget plan run npm:prettier --json -- --check README.md   # exact version and files. runs nothing
-nodget apply p_0123456789abcdef                            # does exactly that plan
+Names carry their source: `npm:prettier@3.6.2`, `pypi:ruff@0.14.0`, `cargo:ripgrep`, `go:github.com/air-verse/air`, `github:owner/repo@v1.0.0`, `release:sharkdp/fd` and `brew:jq`. Without a version, Nodget picks the newest release that is at least 24 hours old to avoid freshly hijacked packages. Add `@latest` or a version to skip the wait.
+
+Real output from `nodget search "pdf to markdown" --limit 3`:
+
+```text
+ 1 npm:@opendocsg/pdf2md
+   A PDF to Markdown Converter
+   why: matches "pdf", "markdown"
+ 2 npm:md-to-pdf
+   CLI tool for converting Markdown files to PDF.
+   why: matches "pdf", "markdown"
+ 3 npm:@dudko.dev/pdf-to-md-cli
+   Command-line PDF → Markdown converter
+   why: matches "pdf", "markdown"
+
+Next: nodget plan run npm:@opendocsg/pdf2md
+Not checked: github (too slow to answer)
 ```
 
-| Exit code | Do this |
-| --- | --- |
-| 0 | Go on |
-| 10 | A person has to approve. Show them `nodget approve <plan>` and stop there |
-| 11 | A rule refuses this tool. Choose another |
-| 12 | No such name. Search by what the tool should do |
+Every command and setting is in the [CLI guide](docs/cli-guide.md).
 
-Or connect it over MCP, with the same names and answers:
+## How an agent uses Nodget
+
+Use Nodget wherever an agent would otherwise run `npx`, `uvx`, `pipx`, `bunx`, `go run` or `cargo install`, and whenever it is unsure a package exists. Pass `--json` so stdout holds one JSON object with a `schema` field and Nodget never blocks on a prompt.
 
 ```bash
-claude mcp add nodget -- nodget mcp
-codex mcp add nodget -- nodget mcp
+nodget search "convert heic to jpg" --limit 3 --json
+nodget plan run npm:prettier --json -- --check README.md
+nodget apply p_551ed79d01327b95 --report report.json
 ```
 
-An agent can search, plan and run what is allowed. It cannot approve anything.
-[Using Nodget from an agent](docs/agents.md) has every exit code and a short
-skill to copy.
+| Exit code | Meaning | What the agent does |
+| --- | --- | --- |
+| `0` | Done, or plan is already allowed | Continue |
+| `10` | Needs a person's approval | Show the person `nodget approve <plan>` and stop |
+| `11` | Refused by a rule | Pick another tool, do not work around it |
+| `12` | Name not found, or source missing | Search by what the tool should do |
 
-## For people
+When a tool runs, stdout belongs to the tool and its own exit code is returned. Pass `--report report.json` so the agent can check `"ended_by": "tool"` versus `"ended_by": "nodget"`.
 
-| You want to | Command |
-| --- | --- |
-| Find a tool | `nodget search "convert heic to jpg"` |
-| Run it once | `nodget run npm:cowsay -- hello` |
-| See what would run | `nodget run npm:cowsay --preview` |
-| Keep it as a command | `nodget install npm:prettier` |
-| Update, or go back | `nodget update prettier`, `nodget undo prettier` |
-| Run it with less access, on Linux | `nodget run --sandbox npm:cowsay -- hello` |
-| Add a package to your project | `nodget add zod` |
-| Run a project task | `nodget task dev` |
-| Say what may run without asking | `nodget rules allow "npm:@acme/*"` |
-| Manage it all in a browser | `nodget page` |
-
-Names carry their source: `npm:prettier@3.6.2`, `pypi:ruff`, `cargo:ripgrep`,
-`go:github.com/air-verse/air`, `github:owner/repo@v1.0.0`,
-`release:sharkdp/fd`, `brew:jq`. Every command is in the
-[CLI guide](docs/cli-guide.md).
-
-## What Nodget does not do
-
-- **It does not judge code.** It shows who published something, when, what it
-  contains, what changed and whether [OSV](https://osv.dev) lists a problem with
-  it. A tool you approve can still be harmful.
-- **It does not contain a running tool** unless you ask with `--sandbox`. That
-  works on Linux only, and the tool can still change the folder you start it in.
-- **It does not replace your project's package manager** or its lockfile.
-- **It does not take `--yes` for an answer.** Approval comes from a person or a
-  rule. A build server can [opt in](docs/cli-guide.md#build-servers).
-- **It cannot stop a program that runs as you** from editing Nodget's own files.
-  See [what an agent could still do](docs/agents.md#what-this-does-not-stop).
-
-## Work on Nodget
+You can also connect Nodget over MCP. It exposes `search`, `plan`, `apply`, `prepare`, `installed`, `update`, `undo` and `remove` with the same answers, and no tool can approve a plan:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo test --all-targets --locked
-git config core.hooksPath .githooks   # once per clone
+claude mcp add nodget -- nodget mcp   # not run here: external CLI registration
+codex mcp add nodget -- nodget mcp    # not run here: external CLI registration
 ```
 
-CI runs these on Linux, macOS and Windows, with Rust 1.89 and a RustSec audit.
-The commit hook refuses text files over 20,000 bytes, because they are hard to
-read for people and agents. Older files that are still too big are listed in
-`.githooks/token-baseline` and may only shrink: run
-`.githooks/pre-commit --tighten` after shrinking one.
+We tested `nodget mcp` directly over JSON-RPC with `initialize` and `tools/list`, and it returned all 8 tools.
 
-| Document | About |
+For all exit codes, `nodget prepare` for multi-tool skills and a copy-paste agent skill, read [Using Nodget from an agent](docs/agents.md).
+
+## How Nodget compares with npx and mise
+
+Nodget does not try to beat `npx` or `mise` at their own jobs. Pick the tool that fits what you need.
+
+| Area | Nodget | npx | mise |
+| --- | --- | --- | --- |
+| Ecosystems | npm, PyPI, crates.io, Go, Git, GitHub releases, system managers | npm | Many runtimes and tools via backends |
+| Language versions | Leaves Node, Python and Go to `mise`, `uv` or your system | None | Core job |
+| Startup speed | Slower on cold runs, 0.2.0 measured about 0.16 s extra on cold npm and pnpm | Direct via npm | Starts tools a little faster than Nodget |
+| Discovery by need | Built-in search finds 41 of 50 everyday phrases, flags missing and lookalike names | Exact package name only | Registry name search |
+| First-run approval | Fixes exact files, checks OSV, asks once, blocks `--yes` by default | Runs after prompt or `-y` | Installs and runs trusted config |
+| Agent contract | `--json`, fixed exit codes, plan/approve/apply split, MCP server | No approval split | No approval split |
+| Update safety | Diffs publisher, scripts and new packages, stopped on 4 of 55 popular tools, offline `undo` | Re-fetches on demand | Upgrades versions, no risk-diff prompt |
+
+Use `mise` to manage language versions and when startup speed matters most. Use `npx` when you already know an npm package and trust it. Use Nodget when an agent or developer needs to find tools across ecosystems and keep a human approval step between a name and running code.
+
+## Limits
+
+- **Linux only so far under the new name.** Release archives are configured for Linux, macOS and Windows, but Nodget 0.5.0 has only been run on Linux under the name Nodget. macOS and Windows binaries are unsigned.
+- **No code judgement.** Nodget shows publisher data, package lists, diffs and [OSV](https://osv.dev) reports. An approved tool can still be malicious.
+- **No default sandbox.** Tools run with your account's access unless you pass `--sandbox` or `--no-network`. Sandboxing uses bubblewrap on Linux only, and the tool can still write to the current folder. If the host blocks user namespaces, Nodget exits `13` instead of running unsandboxed.
+- **Same user boundary.** Because Nodget and a local agent both run as you, a hostile program running as you can edit `~/.config/nodget/rules.toml` or call `npm` directly. Run untrusted agents under a separate user or container with read-only rules.
+- **Search gaps.** Search finds 41 of 50 everyday phrases. Offline search ships with about 4,000 well-known tools and misses many smaller packages.
+- **No public Nodget registry yet.** `nodget:` packages and `nodget publish` need a self-hosted Nodget registry. The server is not in this repository.
+- **No `--yes` bypass.** `--yes` does not approve anything unless a person turns on `yes_flag = true` in their own rules file. See [Build servers](docs/cli-guide.md#build-servers).
+- **Project package managers stay in charge.** `nodget add` hands off to npm, pnpm, Yarn, Bun, uv, Poetry, PDM, Cargo or Go. Outside a terminal it skips npm install scripts, though Python source builds without wheels and npm versions older than 11.9 fetching Git dependencies can still run code while installing.
+
+## Where to get help
+
+Run `nodget --help` or `nodget <command> --help` for flags and examples.
+
+| Document | Covers |
 | --- | --- |
-| [Install, update, remove](docs/install.md) | On each kind of computer, and how to go back |
-| [CLI guide](docs/cli-guide.md) | Every command and setting |
-| [Using Nodget from an agent](docs/agents.md) | JSON, exit codes, MCP and a skill |
-| [Architecture](docs/architecture.md) | How a name becomes files that run, and where things are |
-| [Product scope](docs/product-scope.md) | What Nodget promises and leaves alone |
-| [Catalogs](docs/catalogs.md) | Searching this computer, your own lists and Git hosts |
-| [Decisions](docs/adr) | Why some things are the way they are |
+| [Getting started](docs/getting-started.md) | Step-by-step walkthrough with real 0.5.0 outputs |
+| [Using Nodget from an agent](docs/agents.md) | JSON contract, every exit code, MCP and a skill to copy |
+| [CLI guide](docs/cli-guide.md) | Every command, source prefix, rule and setting |
+| [Install, update and remove](docs/install.md) | Downloads, checksums, GitX 0.4 migration and uninstall |
+| [Architecture](docs/architecture.md) | How a name becomes checked files and where data lives |
+| [Product scope](docs/product-scope.md) | What Nodget promises and what it leaves alone |
+| [Catalogs](docs/catalogs.md) | On-device search, user catalogues and Git forges |
+| [Contributing](docs/contributing.md) | Formatting, lints, tests, commit hooks and CI checks |
+| [Decisions](docs/adr) | Architecture decision records |

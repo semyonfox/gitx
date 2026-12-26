@@ -31,7 +31,7 @@ tool's own.
 
 ```bash
 nodget search "convert heic to jpg" --json
-nodget plan run npm:heic-cli@1.2.0 --json -- photo.heic
+nodget plan run npm:heic-cli@1.1.1 --json -- photo.heic
 nodget apply p_0123456789abcdef --report report.json
 ```
 

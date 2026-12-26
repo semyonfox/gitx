@@ -29,7 +29,7 @@ to skip the wait, or change it with `nodget rules set wait-hours 0`.
 ```bash
 nodget search "convert heic to jpg"   # by what it does
 nodget search ripgrep                 # by name
-nodget search @biomejs                # by author
+nodget search "author:biomejs"        # by author (or "by sharkdp")
 nodget search "pdf tools" --source pypi,npm --limit 5
 nodget search "pdf tools" --offline   # only the lists saved here
 ```
